@@ -3,7 +3,7 @@
 // ------------------------------------------------------------
 // The info stage: `makemkvcon -r --noscan --minlength=0 info <source>`
 // run against the backup, logged to
-// <Destination>\Logs\<timestamp>\<DISC>\info.log, and its TINFO
+// <Backup>\Logs\<timestamp>\<DISC>\info.log, and its TINFO
 // lines read into the disc's titles. The source is `iso:<file>` for
 // a DVD's image and `file:<folder>` for a Blu-ray's BDMV folder.
 //

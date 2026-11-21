@@ -224,12 +224,12 @@ public static class TitleNaming
         StripExtension(row.Name) + (row.Type is { IsExtra: true } t ? "-" + t.Suffix : "");
 
     // Saves the row's name on its title. The caller saves the record.
-    public static void Apply(NamingRow row, DiscRecord disc, string destination)
+    public static void Apply(NamingRow row, DiscRecord disc, string backupFolder)
     {
         var old = row.Title.Name;
         row.Title.Name = TargetName(row);
         row.Applied();
-        Log(disc, destination, old.Length == 0
+        Log(disc, backupFolder, old.Length == 0
             ? $"title {row.Number} named \"{row.Title.Name}\""
             : $"title {row.Number} renamed \"{old}\" -> \"{row.Title.Name}\"");
     }
@@ -241,13 +241,12 @@ public static class TitleNaming
     // Adds a line to the disc's naming.log, in the log folder of its last
     // run. A record from before that folder was recorded gets a new run
     // folder, which is then kept on the record.
-    public static void Log(DiscRecord disc, string destination, string line)
+    public static void Log(DiscRecord disc, string backupFolder, string line)
     {
         if (string.IsNullOrEmpty(disc.RunLogFolder))
         {
-            disc.RunLogFolder = Path.GetDirectoryName(
-                DiscStore.StageLogPath(destination, DateTime.Now, disc.Name, LogFileName))!;
-            DiscStore.Save(destination, disc);
+            disc.RunLogFolder = DiscStore.RunLogFolder(backupFolder, DateTime.Now, disc.Name);
+            DiscStore.Save(backupFolder, disc);
         }
 
         Directory.CreateDirectory(disc.RunLogFolder);

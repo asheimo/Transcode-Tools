@@ -1,19 +1,19 @@
 // ============================================================
 // DiskSpace.cs
 // ------------------------------------------------------------
-// Rip mode's disk-space rule. Written for backups; a job's Start uses
-// the same rule with the ISO's size in place of the disc's, and its
-// reserve file shrinks as the rips are written.
+// Rip mode's disk-space rule, for backups only. The rip has no space
+// check: the user is responsible for space there.
 //
-//   - Checked when Backup is clicked: free space on the Destination
+//   - Checked when Backup is clicked: free space on the Backup folder
 //     must cover ReservationFactor x the size Windows reports for the
 //     disc. MEASURED: that size is the finished ISO minus one 2,048-byte
 //     sector, and the ISO grows as MakeMKV writes it (0 during the scan,
 //     then 32 MiB steps).
 //
-//   - Held while the backup runs: a file in <Destination>\Reserve\ is
-//     given that length up front, which on NTFS claims the disk space at
-//     once without writing any data. As the ISO grows the reserve file
+//   - Held while the backup runs: a hidden <DISC>.reserve file in the
+//     disc's own folder, <Backup>\Rip\<DISC>\, is given that length up
+//     front, which on NTFS claims the disk space at once without writing
+//     any data. As the ISO grows the reserve file
 //     is shortened by the same amount, which hands the space back, so
 //     reserve + ISO stays at the reservation until the backup ends.
 //     The file is opened delete-on-close: success, failure or cancel,
@@ -23,9 +23,9 @@
 //     already accounts for every running backup. No running totals are
 //     kept.
 //
-//   - A power cut leaves a reserve file behind, so Reserve\ is swept
-//     when a Destination loads. A file a running backup still holds
-//     cannot be deleted, so the sweep skips it on its own.
+//   - A power cut leaves a reserve file behind, so the disc folders are
+//     swept when a Backup folder loads. A file a running backup still
+//     holds cannot be deleted, so the sweep skips it on its own.
 // ============================================================
 
 using System.IO;
@@ -36,10 +36,7 @@ namespace TranscodeTools;
 public static class DiskSpace
 {
     public const double ReservationFactor = 1.25;
-    public const string ReserveFolderName = "Reserve";
-
-    public static string ReserveFolder(string destination) =>
-        Path.Combine(destination, ReserveFolderName);
+    public const string ReserveExtension  = ".reserve";
 
     public static long ReservationFor(long discBytes) =>
         (long)Math.Ceiling(discBytes * ReservationFactor);
@@ -51,7 +48,7 @@ public static class DiskSpace
 
     // Free space available to this user on the volume holding `path`.
     // GetDiskFreeSpaceEx rather than DriveInfo, because it also accepts
-    // a network path (\\server\share\...) as the Destination.
+    // a network path (\\server\share\...) as the Backup folder.
     // Throws Win32Exception with Windows' own message when it can't be read.
     public static long FreeBytes(string path)
     {
@@ -61,15 +58,15 @@ public static class DiskSpace
         return (long)Math.Min(available, long.MaxValue);
     }
 
-    // Deletes leftover reserve files. Files still open by a running
-    // backup refuse deletion and are left alone.
-    public static void SweepReserve(string destination)
+    // Deletes leftover reserve files in the disc folders. Files still open
+    // by a running backup refuse deletion and are left alone.
+    public static void SweepReserve(string backupFolder)
     {
-        var folder = ReserveFolder(destination);
-        if (!Directory.Exists(folder)) return;
+        var root = DiscStore.RipRoot(backupFolder);
+        if (!Directory.Exists(root)) return;
 
         string[] files;
-        try { files = Directory.GetFiles(folder); }
+        try { files = Directory.GetFiles(root, "*" + ReserveExtension, SearchOption.AllDirectories); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
 
         foreach (var file in files)
@@ -99,14 +96,12 @@ public sealed class SpaceReservation : IDisposable
 
     // Throws IOException (for example when the disk has less room than
     // `bytes` by the time the file is sized) or UnauthorizedAccessException.
-    public static SpaceReservation Create(string destination, string discName, long bytes)
+    public static SpaceReservation Create(string backupFolder, string discName, long bytes)
     {
-        var folder = DiskSpace.ReserveFolder(destination);
-        var dir    = Directory.CreateDirectory(folder);
-        if (!dir.Attributes.HasFlag(FileAttributes.Hidden))
-            dir.Attributes |= FileAttributes.Hidden;
+        var folder = DiscStore.DiscFolder(backupFolder, discName);
+        Directory.CreateDirectory(folder);
 
-        var path = System.IO.Path.Combine(folder, discName + ".reserve");
+        var path = System.IO.Path.Combine(folder, discName + DiskSpace.ReserveExtension);
         var file = new FileStream(path, new FileStreamOptions
         {
             Mode    = FileMode.Create,
@@ -114,9 +109,9 @@ public sealed class SpaceReservation : IDisposable
             Share   = FileShare.None,
             Options = FileOptions.DeleteOnClose,
         });
-
         try
         {
+            File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Hidden);
             file.SetLength(bytes);
         }
         catch

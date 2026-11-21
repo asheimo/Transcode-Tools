@@ -190,8 +190,10 @@ public sealed class AppSettings
     // Both lists share a single max size setting.
     public List<string> RecentInputFolders  { get; set; } = new();
     public List<string> RecentOutputFolders { get; set; } = new();
-    // Rip mode's Destination folder history. Shares the same max size.
-    public List<string> RecentDestinationFolders { get; set; } = new();
+    // Rip mode's Backup folder history, its own list. Rip's Output shares
+    // RecentInputFolders, since the folder Rip writes to is the folder
+    // Remux reads. Shares the same max size.
+    public List<string> RecentRipBackupFolders { get; set; } = new();
     public int RecentFolderHistorySize      { get; set; } = 6;
 
     // ── Rip mode window ──────────────────────────────────────────────
@@ -211,23 +213,17 @@ public sealed class AppSettings
     // disc list. The rows are only filtered out of view.
     public bool RipHideComplete { get; set; }
 
-    // When Rip mode deletes a disc's backup ISO: as soon as the rip and
-    // binding succeed (Rip), or when the disc is marked complete, after a
-    // confirmation (Naming). Set on the Rip tab of Preferences.
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public IsoDeleteAfter IsoDeleteAfter { get; set; } = IsoDeleteAfter.Naming;
-
     // The Plex extras types left out of the naming list's Type dropdown,
     // by suffix ("trailer"). Main title is always offered. Set on the Rip
     // tab of Preferences.
     public List<string> RipHiddenExtraTypes { get; set; } = new();
 
-    // Prepends a path to the recent input/output/destination list,
+    // Prepends a path to one of the recent folder lists,
     // deduplicates, and trims to RecentFolderHistorySize. Call after a
     // successful selection.
-    public void AddRecentInput(string folder)       => AddRecent(RecentInputFolders,       folder);
-    public void AddRecentOutput(string folder)      => AddRecent(RecentOutputFolders,      folder);
-    public void AddRecentDestination(string folder) => AddRecent(RecentDestinationFolders, folder);
+    public void AddRecentInput(string folder)     => AddRecent(RecentInputFolders,     folder);
+    public void AddRecentOutput(string folder)    => AddRecent(RecentOutputFolders,    folder);
+    public void AddRecentRipBackup(string folder) => AddRecent(RecentRipBackupFolders, folder);
 
     private void AddRecent(List<string> list, string folder)
     {
@@ -302,4 +298,3 @@ public sealed class AppSettings
         !string.IsNullOrWhiteSpace(MKVMerge_Path);
 }
 
-public enum IsoDeleteAfter { Rip, Naming }

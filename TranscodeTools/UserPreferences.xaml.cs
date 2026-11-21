@@ -38,7 +38,6 @@ public partial class UserPreferences : Window
         string MKVPropEdit_Path,
         string MKVMerge_Path,
         string MakeMKV_Path,
-        IsoDeleteAfter IsoDeleteAfter,
         List<string> RipHiddenExtraTypes,
         string MKVMerge_Defaults,
         string MKVMerge_Options,
@@ -80,7 +79,6 @@ public partial class UserPreferences : Window
             s.MKVPropEdit_Path,
             s.MKVMerge_Path,
             s.MakeMKV_Path,
-            s.IsoDeleteAfter,
             s.RipHiddenExtraTypes.ToList(),
             s.MKVMerge_Defaults,
             s.MKVMerge_Options,
@@ -133,8 +131,6 @@ public partial class UserPreferences : Window
         TbxMakeMKV.Text        = s.MakeMKV_Path;
 
         // Rip tab
-        RbIsoAfterRip.IsChecked    = s.IsoDeleteAfter == IsoDeleteAfter.Rip;
-        RbIsoAfterNaming.IsChecked = s.IsoDeleteAfter == IsoDeleteAfter.Naming;
         ExtraTypesPanel.Children.Clear();
         foreach (var type in TitleType.Extras)
         {
@@ -215,7 +211,6 @@ public partial class UserPreferences : Window
         s.MakeMKV_Path      = TbxMakeMKV.Text;
 
         // Rip
-        s.IsoDeleteAfter = RbIsoAfterRip.IsChecked == true ? IsoDeleteAfter.Rip : IsoDeleteAfter.Naming;
         s.RipHiddenExtraTypes = ExtraTypesPanel.Children.OfType<CheckBox>()
             .Where(c => c.IsChecked != true)
             .Select(c => (string)c.Tag)
@@ -297,7 +292,6 @@ public partial class UserPreferences : Window
         s.MKVPropEdit_Path        = _snapshot.MKVPropEdit_Path;
         s.MKVMerge_Path           = _snapshot.MKVMerge_Path;
         s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
-        s.IsoDeleteAfter          = _snapshot.IsoDeleteAfter;
         s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
         s.MKVMerge_Defaults       = _snapshot.MKVMerge_Defaults;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;

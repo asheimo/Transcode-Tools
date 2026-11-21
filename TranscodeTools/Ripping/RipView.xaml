@@ -4,17 +4,17 @@
      Remux/Transcode layout when the "Rip" mode button is checked.
 
      Layout, top to bottom:
-       Destination line  |  Hide complete discs
+       Backup Directory  |  Output Directory
        drives box        |  disc list (the jobs list)
        player
        the selected disc's titles
-       status line
+       status line       |  Hide complete discs
 
      Splitters sit between the top band and the player, and between
      the player and the titles, so either can be given more of the
      window's height. The top band has its own column splitter, which
-     moves the Destination line with the drives box, so the two tables
-     start and end on the same lines.
+     moves the Backup line with the drives box and the Output line with
+     the disc list, so the two tables start and end on the same lines.
 
      The player plays the disc loaded from the disc list (Load Disc).
      It takes the arrow keys and Enter while it has focus; clicking it
@@ -126,7 +126,7 @@
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="150" MinHeight="110"/>   <!-- Destination | hide; drives | discs -->
+            <RowDefinition Height="150" MinHeight="110"/>   <!-- Backup | Output; drives | discs -->
             <RowDefinition Height="8"/>                     <!-- Splitter -->
             <RowDefinition Height="*" MinHeight="180"/>     <!-- Player -->
             <RowDefinition Height="8"/>                     <!-- Splitter -->
@@ -137,7 +137,7 @@
         <!-- Top band: two columns and one splitter -->
         <Grid Grid.Row="0">
             <Grid.RowDefinitions>
-                <RowDefinition Height="32"/>   <!-- Destination | Hide complete discs -->
+                <RowDefinition Height="32"/>   <!-- Backup | Output -->
                 <RowDefinition Height="8"/>
                 <RowDefinition Height="*"/>    <!-- Drives | discs -->
             </Grid.RowDefinitions>
@@ -147,32 +147,45 @@
                 <ColumnDefinition Width="*" MinWidth="240"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Destination line: same picker design as Input/Output Directory,
-                 with the button sized to its text -->
+            <!-- Backup and Output Directory pickers: the same design as Remux and
+                 Transcode. Backup above the drives, Output above the disc list.
+                 Backup is Rip's working folder (ISO\, Rip\, Logs\); Output is
+                 where the rips land, the folder Remux reads. -->
             <Grid Grid.Row="0" Grid.Column="0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <Button Grid.Column="0"
-                        Content="Destination"
+                        Content="Backup Directory"
                         Style="{StaticResource FlatButton}"
+                        Width="130"
                         Margin="0,0,6,0"
-                        Click="DestinationButton_Click"/>
+                        Click="BackupButton_Click"/>
                 <ComboBox Grid.Column="1"
-                          x:Name="DestinationBox"
+                          x:Name="BackupBox"
                           IsEditable="True"
                           IsReadOnly="True"
-                          SelectionChanged="DestinationBox_SelectionChanged"/>
+                          SelectionChanged="BackupBox_SelectionChanged"/>
             </Grid>
 
-            <!-- Filters complete discs out of the list below. Saved in settings. -->
-            <CheckBox Grid.Row="0" Grid.Column="2"
-                      x:Name="HideCompleteCheck"
-                      Content="Hide complete discs"
-                      HorizontalAlignment="Left"
-                      Checked="HideComplete_Changed"
-                      Unchecked="HideComplete_Changed"/>
+            <Grid Grid.Row="0" Grid.Column="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Button Grid.Column="0"
+                        Content="Output Directory"
+                        Style="{StaticResource FlatButton}"
+                        Width="130"
+                        Margin="0,0,6,0"
+                        Click="OutputButton_Click"/>
+                <ComboBox Grid.Column="1"
+                          x:Name="OutputBox"
+                          IsEditable="True"
+                          IsReadOnly="True"
+                          SelectionChanged="OutputBox_SelectionChanged"/>
+            </Grid>
 
             <!-- Drives box. The button stays visible on every row; it is
                  disabled only for a drive with no disc, and its tooltip
@@ -218,13 +231,13 @@
                           Background="Transparent"
                           Template="{StaticResource GripSplitter}"/>
 
-            <!-- Discs: one row per disc on the Destination, rebuilt from disk
-                 when a Destination loads. Selecting a row does nothing more
+            <!-- Discs: one row per disc in the Backup folder, rebuilt from disk
+                 when a Backup folder loads. Selecting a row does nothing more
                  than select it. Status is Ready or Playing (a running or
                  failed job's message while there is one); Tracks is the number
                  of titles VLC lists, once the disc has been loaded. Load Disc
                  plays the disc and lists its titles below; Stop stops it. The
-                 right-click menu runs the chain again from Analyse. -->
+                 right-click menu opens the disc's folder or cancels its job. -->
             <ListView Grid.Row="2" Grid.Column="2"
                       x:Name="JobList"
                       SelectionMode="Single"
@@ -449,12 +462,25 @@
             </DataGrid>
         </Grid>
 
-        <!-- Status line -->
-        <TextBlock Grid.Row="5"
-                   x:Name="StatusText"
-                   Foreground="{DynamicResource SubtleForeground}"
-                   FontSize="12"
-                   Margin="0,6,0,0"
-                   TextTrimming="CharacterEllipsis"/>
+        <!-- Status line, with Hide complete discs at its right end. The box
+             filters complete discs out of the disc list; saved in settings. -->
+        <Grid Grid.Row="5" Margin="0,6,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0"
+                       x:Name="StatusText"
+                       Foreground="{DynamicResource SubtleForeground}"
+                       FontSize="12"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"/>
+            <CheckBox Grid.Column="1"
+                      x:Name="HideCompleteCheck"
+                      Content="Hide complete discs"
+                      Margin="12,0,0,0"
+                      Checked="HideComplete_Changed"
+                      Unchecked="HideComplete_Changed"/>
+        </Grid>
     </Grid>
 </UserControl>

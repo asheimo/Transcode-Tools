@@ -1,10 +1,10 @@
 // ============================================================
 // RipView.xaml.cs
 // ------------------------------------------------------------
-// Rip mode's content. The Destination picker and its history, the
-// optical drive list, and one list of the Destination's discs (the
-// jobs list), each with its next step; the disc records under
-// <Destination>\Rip\<DISC>\Menu\ back it. A disc row's Load Disc
+// Rip mode's content. The Backup and Output Directory pickers and their
+// history, the optical drive list, and one list of the Backup folder's
+// discs (the jobs list), each with its next step; the disc records
+// under <Backup>\Rip\<DISC>\ back it (DiscStore has the layout). A disc row's Load Disc
 // lists its titles below and plays its backup in the player
 // (DiscPlayer) in the middle panel; Stop stops it. The player takes the
 // arrow keys and Enter while it has focus (click it to give it focus);
@@ -36,7 +36,7 @@
 // letter by IsoMount, VIDEO_TS.IFO is read, the ISO is unmounted. Then
 // `makemkvcon info` on the backup (MakeMkvInfo), which for a Blu-ray
 // also checks each playlist's chapters with mkvmerge. The record is
-// saved when it finishes. A Destination load starts the same job for
+// saved when it finishes. A Backup folder load starts the same job for
 // any disc whose info never finished. The disc is not needed after its
 // backup, so Eject is safe at any time.
 // ============================================================
@@ -65,12 +65,15 @@ public partial class RipView : UserControl
     public ObservableCollection<RipJob>          Jobs   { get; } = new();
     public ObservableCollection<NamingRow>       TitleRows { get; } = new();
 
-    // The disc records under the Destination. The jobs list shows one row
+    // The disc records in the Backup folder. The jobs list shows one row
     // per disc; a selected row's record supplies its titles.
     private readonly List<DiscRecord> _records = new();
 
-    // The Destination currently loaded, or "" before one is chosen.
-    private string _destination = "";
+    // The Backup folder currently loaded, or "" before one is chosen: Rip's
+    // working folder (ISO\, Rip\, Logs\). The Output folder, where the
+    // rips land: the folder Remux reads.
+    private string _backupFolder = "";
+    private string _output       = "";
 
     // The disc whose titles are listed, while the left column shows titles.
     private DiscRecord? _selectedDisc;
@@ -84,9 +87,9 @@ public partial class RipView : UserControl
     // or ejected. Held so it can be removed when the view unloads.
     private HwndSource? _hwndSource;
 
-    // Guards DestinationBox_SelectionChanged while the history list is
-    // being repopulated from code (same pattern as the Input/Output boxes).
-    private bool _suppressDestinationSelection;
+    // Guards the pickers' SelectionChanged while their history lists are
+    // being repopulated from code (same pattern as MainWindow's boxes).
+    private bool _suppressFolderSelection;
 
     // ISOs with a job reading them. A second job on the same ISO waits
     // its turn: both would share one mount, and the first to finish
@@ -141,7 +144,7 @@ public partial class RipView : UserControl
     // collapsed, so the drive list is ready before Rip mode is shown.
     private void RipView_Loaded(object sender, RoutedEventArgs e)
     {
-        RefreshDestinationHistory();
+        RefreshFolderHistory();
         HookDeviceChanges();
         _ = RefreshDrivesAsync();
     }
@@ -152,48 +155,69 @@ public partial class RipView : UserControl
         _hwndSource = null;
     }
 
-    // ── Destination ──────────────────────────────────────────────────
-    // Public so the main window's File menu can call them.
+    // ── Backup / Output folders ──────────────────────────────────────
+    // Public so the main window's File menu can call them. Backup keeps its
+    // own history list; Output shares Remux's Input history, since the
+    // folder Rip writes to is the folder Remux reads.
 
-    public void BrowseDestination()
+    public void BrowseBackup()
     {
-        var dialog = new OpenFolderDialog { Title = "Select Destination" };
+        var dialog = new OpenFolderDialog { Title = "Select Backup Directory" };
         if (dialog.ShowDialog() != true) return;
-        LoadDestination(dialog.FolderName);
+        LoadBackup(dialog.FolderName);
     }
 
-    public void ClearDestinationHistory()
+    public void BrowseOutput()
     {
-        var result = MessageBox.Show(
-            "Clear the destination directory history?",
-            "Clear Destination History",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+        var dialog = new OpenFolderDialog { Title = "Select Output Directory" };
+        if (dialog.ShowDialog() != true) return;
+        LoadOutput(dialog.FolderName);
+    }
 
-        if (result != MessageBoxResult.Yes) return;
+    public void ClearBackupHistory()
+    {
+        if (!Confirm("Clear the backup directory history?", "Clear Backup History")) return;
 
-        AppSettings.Instance.RecentDestinationFolders.Clear();
+        AppSettings.Instance.RecentRipBackupFolders.Clear();
         AppSettings.Instance.Save();
-        RefreshDestinationHistory();
+        RefreshFolderHistory();
     }
 
-    private void DestinationButton_Click(object sender, RoutedEventArgs e) => BrowseDestination();
-
-    private void DestinationBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    // The list it clears is Remux's Input history too.
+    public void ClearOutputHistory()
     {
-        if (_suppressDestinationSelection) return;
-        if (DestinationBox.SelectedItem is not string selected) return;
-        LoadDestination(selected);
+        if (!Confirm("Clear the output directory history?", "Clear Output History")) return;
+
+        AppSettings.Instance.RecentInputFolders.Clear();
+        AppSettings.Instance.Save();
+        RefreshFolderHistory();
+    }
+
+    private void BackupButton_Click(object sender, RoutedEventArgs e) => BrowseBackup();
+    private void OutputButton_Click(object sender, RoutedEventArgs e) => BrowseOutput();
+
+    private void BackupBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressFolderSelection) return;
+        if (BackupBox.SelectedItem is not string selected) return;
+        LoadBackup(selected);
+    }
+
+    private void OutputBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressFolderSelection) return;
+        if (OutputBox.SelectedItem is not string selected) return;
+        LoadOutput(selected);
     }
 
     // Shared by Browse and history selection so both behave the same.
-    private void LoadDestination(string folder)
+    private void LoadBackup(string folder)
     {
-        AppSettings.Instance.AddRecentDestination(folder);
+        AppSettings.Instance.AddRecentRipBackup(folder);
         AppSettings.Instance.Save();
-        RefreshDestinationHistory(folder);
+        RefreshFolderHistory(backupText: folder);
 
-        _destination = folder;
+        _backupFolder = folder;
 
         // Reserve files left by a power cut; ones a running backup holds
         // refuse deletion and stay.
@@ -203,18 +227,31 @@ public partial class RipView : UserControl
         RebuildJobs();
     }
 
-    // Repopulates the dropdown from saved history. Text is set inside the
+    // Nothing is read from the Output folder until the rip writes to it.
+    private void LoadOutput(string folder)
+    {
+        AppSettings.Instance.AddRecentInput(folder);
+        AppSettings.Instance.Save();
+        RefreshFolderHistory(outputText: folder);
+
+        _output = folder;
+    }
+
+    // Repopulates both dropdowns from saved history. Text is set inside the
     // suppress block; clearing SelectedItem instead would also clear Text
     // on an editable ComboBox (see RefreshHistoryDropdowns in MainWindow).
-    private void RefreshDestinationHistory(string? text = null)
+    private void RefreshFolderHistory(string? backupText = null, string? outputText = null)
     {
-        _suppressDestinationSelection = true;
+        _suppressFolderSelection = true;
 
-        var current = text ?? DestinationBox.Text;
-        DestinationBox.ItemsSource = AppSettings.Instance.RecentDestinationFolders.ToList();
-        DestinationBox.Text = current;
+        var currentBackup = backupText ?? BackupBox.Text;
+        var currentOutput = outputText ?? OutputBox.Text;
+        BackupBox.ItemsSource = AppSettings.Instance.RecentRipBackupFolders.ToList();
+        OutputBox.ItemsSource = AppSettings.Instance.RecentInputFolders.ToList();
+        BackupBox.Text = currentBackup;
+        OutputBox.Text = currentOutput;
 
-        _suppressDestinationSelection = false;
+        _suppressFolderSelection = false;
     }
 
     // ── Disc records ─────────────────────────────────────────────────
@@ -225,7 +262,7 @@ public partial class RipView : UserControl
         _records.Clear();
 
         var problems = new List<string>();
-        foreach (var disc in DiscStore.LoadAll(_destination, problems))
+        foreach (var disc in DiscStore.LoadAll(_backupFolder, problems))
             _records.Add(disc);
 
         var loaded = DiscCountText();
@@ -278,10 +315,10 @@ public partial class RipView : UserControl
             Drives.Insert(at, row);
         }
 
-        // The disc count from LoadDiscs takes the status line once a
-        // Destination is loaded; until then it reports the drives and
+        // The disc count from LoadDiscs takes the status line once an
+        // Backup folder is loaded; until then it reports the drives and
         // says what is needed before a disc can start.
-        if (_destination.Length == 0)
+        if (_backupFolder.Length == 0)
         {
             var found = readings.Count switch
             {
@@ -289,7 +326,7 @@ public partial class RipView : UserControl
                 1 => "1 optical drive found.",
                 _ => $"{readings.Count} optical drives found."
             };
-            StatusText.Text = readings.Count == 0 ? found : $"{found} Choose a Destination to start a disc.";
+            StatusText.Text = readings.Count == 0 ? found : $"{found} Choose a Backup Directory to start a disc.";
         }
     }
 
@@ -320,11 +357,11 @@ public partial class RipView : UserControl
             StatusText.Text = $"{drive.Letter} reports no disc. Eject and reinsert it, or wait for the drive to spin up.";
             return;
         }
-        if (_destination.Length == 0)
+        if (_backupFolder.Length == 0)
         {
             MessageBox.Show(
-                "Please set a destination folder.",
-                "No Destination",
+                "Please set a backup folder.",
+                "No Backup Directory",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             return;
@@ -342,13 +379,12 @@ public partial class RipView : UserControl
             return;
         }
 
-        var destination = _destination;
-        var isoPath     = DiscStore.IsoPath(destination, name);
-        var logPath     = DiscStore.BackupLogPath(destination, name);
+        var backupFolder   = _backupFolder;
+        var isoPath = DiscStore.IsoPath(backupFolder, name);
 
         // A new backup redoes everything after it, and a running read of
         // this disc would have its ISO pulled out from under it.
-        if (FindJob(name, destination) is { IsRunning: true })
+        if (FindJob(name, backupFolder) is { IsRunning: true })
         {
             StatusText.Text = $"{name} is being read. Back it up again once the read finishes.";
             return;
@@ -367,7 +403,7 @@ public partial class RipView : UserControl
             }
             overwrite = true;
         }
-        else if (File.Exists(logPath))
+        else if (DiscStore.RecordExists(backupFolder, name))
         {
             if (!Confirm($"{name} has been processed before. Back it up again?", "Backup"))
             {
@@ -384,7 +420,7 @@ public partial class RipView : UserControl
         try
         {
             needed = DiskSpace.ReservationFor(new DriveInfo(drive.Letter).TotalSize);
-            free   = DiskSpace.FreeBytes(destination);
+            free   = DiskSpace.FreeBytes(backupFolder);
             if (overwrite) free += DiscStore.BackupBytes(isoPath);
         }
         catch (Exception ex) when (ex is IOException or Win32Exception or UnauthorizedAccessException)
@@ -420,18 +456,18 @@ public partial class RipView : UserControl
         // leaves the jobs list and its record is deleted now, so neither
         // shows the previous run's results while the new backup runs. A
         // row comes back, ready, when the new backup completes.
-        if (FindJob(name, destination) is { } oldJob)
+        if (FindJob(name, backupFolder) is { } oldJob)
             Jobs.Remove(oldJob);
         try
         {
-            DiscStore.DeleteRecord(destination, name);
+            DiscStore.DeleteRecord(backupFolder, name);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             StatusText.Text = $"{name}: the old record could not be deleted: {ex.Message}";
             return;
         }
-        if (destination.Equals(_destination, StringComparison.OrdinalIgnoreCase) &&
+        if (backupFolder.Equals(_backupFolder, StringComparison.OrdinalIgnoreCase) &&
             _records.FirstOrDefault(d => d.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } oldDisc)
         {
             if (ReferenceEquals(_selectedDisc, oldDisc)) ClearTitles(SelectDiscText);
@@ -444,7 +480,7 @@ public partial class RipView : UserControl
         SpaceReservation reservation;
         try
         {
-            reservation = SpaceReservation.Create(destination, name, needed);
+            reservation = SpaceReservation.Create(backupFolder, name, needed);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -452,6 +488,10 @@ public partial class RipView : UserControl
             return;
         }
 
+        // The backup starts the disc's run: its log folder holds backup.log,
+        // and the info job that follows writes info.log beside it.
+        var runLogFolder = DiscStore.RunLogFolder(backupFolder, DateTime.Now, name);
+        var logPath      = System.IO.Path.Combine(runLogFolder, BackupJob.LogFileName);
         drive.BeginBackup(name, logPath);
         StatusText.Text = $"Backing up {name} from {drive.Letter}.";
 
@@ -468,7 +508,8 @@ public partial class RipView : UserControl
                 makeMkv, drive.Letter, name, isoPath, logPath, progress, drive.BackupToken));
 
             drive.FinishBackup(DriveState.Done);
-            var job = AddOrResetJob(name, drive.Letter, destination);
+            var job = AddOrResetJob(name, drive.Letter, backupFolder);
+            job.RunLogFolder = runLogFolder;
             StatusText.Text = $"{name} backed up to {isoPath}.";
             _ = RunInfoJobAsync(job);
         }
@@ -605,37 +646,36 @@ public partial class RipView : UserControl
         PlayDisc(job);
     }
 
-    // Rebuilds the disc list from what is on disk under the Destination:
-    // one row per disc with a record, and one per disc backed up but with
-    // no record yet (its backup log ends "Backup complete" and its backup
-    // is still in ISO\). A row stays after its backup is deleted. Running
-    // jobs are left alone, since they are real work in progress; every
-    // other row is rebuilt. A disc whose info never finished (no record,
-    // or a record with no title joined) gets its info job started, as it
-    // would have after its backup.
+    // Rebuilds the disc list from what is on disk in the Backup folder: one
+    // row per disc with a record in Rip\, and one per backup in ISO\ with no
+    // record yet. A disc whose backup is still being written by a drive row
+    // is left out until that backup completes. A row stays after its backup
+    // has moved to Completed\. Running jobs are left alone, since they are
+    // real work in progress; every other row is rebuilt. A disc whose info
+    // never finished (no record, or a record with no title joined) gets its
+    // info job started, as it would have after its backup. A backup a crash
+    // left half-written fails that info run, and its row turns red.
     private void RebuildJobs()
     {
         foreach (var job in Jobs.Where(j => !j.IsRunning).ToList())
             Jobs.Remove(job);
 
-        var problems = new List<string>();
-        var backups  = DiscStore.ReadBackupLogs(_destination, problems)
-                                .Where(l => l.Completed)
-                                .ToDictionary(l => l.DiscName, StringComparer.OrdinalIgnoreCase);
-
+        var backingUp = Drives.Where(d => d.State == DriveState.BackingUp)
+                              .Select(d => d.BackupDisc)
+                              .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var names = _records.Select(r => r.Name)
-                            .Concat(backups.Keys)
-                            .Distinct(StringComparer.OrdinalIgnoreCase);
+                            .Concat(DiscStore.BackupNames(_backupFolder))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .Where(n => !backingUp.Contains(n));
         var unfinished = new List<RipJob>();
         foreach (var name in names)
         {
-            if (FindJob(name, _destination) != null) continue;   // running
+            if (FindJob(name, _backupFolder) != null) continue;   // running
 
-            var hasBackup = DiscStore.BackupExists(DiscStore.IsoPath(_destination, name));
+            var hasBackup = DiscStore.BackupExists(DiscStore.IsoPath(_backupFolder, name));
             var record    = _records.FirstOrDefault(d => d.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-            if (record == null && !hasBackup) continue;
 
-            var job = new RipJob(name, backups.GetValueOrDefault(name)?.Drive ?? "", _destination);
+            var job = new RipJob(name, "", _backupFolder);
             if (record != null)
             {
                 job.Status = RecordCounts(record);
@@ -645,24 +685,18 @@ public partial class RipView : UserControl
             if (job.Step == JobStep.Info && hasBackup) unfinished.Add(job);
         }
 
-        if (problems.Count > 0)
-        {
-            StatusText.Text    = $"{StatusText.Text} Could not read {problems.Count} backup log(s): {string.Join("; ", problems)}";
-            StatusText.ToolTip = string.Join("\n", problems);
-        }
-
         foreach (var job in unfinished)
             _ = RunInfoJobAsync(job);
     }
 
     // A backup of a disc that already has a row resets that row rather
     // than adding a second one for the same backup.
-    private RipJob AddOrResetJob(string disc, string drive, string destination)
+    private RipJob AddOrResetJob(string disc, string drive, string backupFolder)
     {
-        var existing = FindJob(disc, destination);
+        var existing = FindJob(disc, backupFolder);
         if (existing != null && !existing.IsRunning)
             Jobs.Remove(existing);
-        var job = new RipJob(disc, drive, destination);
+        var job = new RipJob(disc, drive, backupFolder);
         AddJob(job);
         return job;
     }
@@ -691,10 +725,10 @@ public partial class RipView : UserControl
 
     private void RefreshJobFilter() => CollectionViewSource.GetDefaultView(Jobs).Refresh();
 
-    private RipJob? FindJob(string disc, string destination) =>
+    private RipJob? FindJob(string disc, string backupFolder) =>
         Jobs.FirstOrDefault(j =>
             j.Disc.Equals(disc, StringComparison.OrdinalIgnoreCase) &&
-            j.Destination.Equals(destination, StringComparison.OrdinalIgnoreCase));
+            j.BackupFolder.Equals(backupFolder, StringComparison.OrdinalIgnoreCase));
 
     // The next step for a disc with a record: Info until MakeMKV's info run
     // has joined a title, then Naming. A disc is Complete only once it has
@@ -723,7 +757,7 @@ public partial class RipView : UserControl
     // and saved when the job finishes.
     private async Task RunInfoJobAsync(RipJob job)
     {
-        var backup = DiscStore.IsoPath(job.Destination, job.Disc);
+        var backup = DiscStore.IsoPath(job.BackupFolder, job.Disc);
 
         if (_busyIsos.Contains(backup))
         {
@@ -759,12 +793,14 @@ public partial class RipView : UserControl
             if (!record.BluRay)
                 record.Titles = await ReadDvdTitlesAsync(job, backup);
 
-            var infoLog = DiscStore.StageLogPath(job.Destination, DateTime.Now, job.Disc, MakeMkvInfo.LogFileName);
-            record.RunLogFolder = System.IO.Path.GetDirectoryName(infoLog);
+            // Beside backup.log when the backup just ran; a row rebuilt from
+            // disk starts a run folder of its own.
+            record.RunLogFolder = job.RunLogFolder ?? DiscStore.RunLogFolder(job.BackupFolder, DateTime.Now, job.Disc);
+            var infoLog = System.IO.Path.Combine(record.RunLogFolder, MakeMkvInfo.LogFileName);
 
             job.Status = "running MakeMKV info";
             await Task.Run(() => MakeMkvInfo.RunAsync(makeMkv, mkvMerge, backup, infoLog, record, progress, job.Token));
-            await Task.Run(() => DiscStore.Save(job.Destination, record));
+            await Task.Run(() => DiscStore.Save(job.BackupFolder, record));
 
             job.Step = NextStep(record);
             job.Finish(RecordCounts(record), false);
@@ -787,7 +823,7 @@ public partial class RipView : UserControl
             // another disc are kept.
             // The status line's disc count follows, since the job may have
             // just created the disc's record.
-            if (job.Destination.Equals(_destination, StringComparison.OrdinalIgnoreCase) &&
+            if (job.BackupFolder.Equals(_backupFolder, StringComparison.OrdinalIgnoreCase) &&
                 RefreshDiscEntry(job.Disc))
                 StatusText.Text = DiscCountText();
         }
@@ -800,7 +836,7 @@ public partial class RipView : UserControl
     private bool RefreshDiscEntry(string discName)
     {
         var problems = new List<string>();
-        var fresh = DiscStore.LoadAll(_destination, problems)
+        var fresh = DiscStore.LoadAll(_backupFolder, problems)
                              .FirstOrDefault(d => d.Name.Equals(discName, StringComparison.OrdinalIgnoreCase));
         if (problems.Count > 0)
             StatusText.Text = $"Could not read {problems.Count} record(s): {string.Join("; ", problems)}";
@@ -967,17 +1003,17 @@ public partial class RipView : UserControl
         TitlesPlaceholder.Visibility = Visibility.Visible;
     }
 
-    // Right-click on a disc row: open its rip folder. The menu item's
-    // DataContext is the row's RipJob, inherited from the row.
+    // Right-click on a disc row: open its folder, <Backup>\Rip\<DISC>\. The
+    // menu item's DataContext is the row's RipJob, inherited from the row.
     private void OpenDiscFolder_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not RipJob job) return;
 
-        var folder = DiscStore.RipFolder(job.Destination, job.Disc);
+        var folder = DiscStore.DiscFolder(job.BackupFolder, job.Disc);
         if (!Directory.Exists(folder))
         {
             MessageBox.Show(
-                $"The rip folder for {job.Disc} was not found:\n{folder}",
+                $"The folder for {job.Disc} was not found:\n{folder}",
                 "Folder Not Found",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -1049,7 +1085,7 @@ public partial class RipView : UserControl
         if (_selectedDisc is not { } disc) return;
 
         // A running info job rewrites this disc's record under the rows.
-        if (FindJob(disc.Name, _destination) is { IsRunning: true })
+        if (FindJob(disc.Name, _backupFolder) is { IsRunning: true })
         {
             StatusText.Text = $"{disc.Name} is being read. Apply once it finishes.";
             return;
@@ -1090,8 +1126,8 @@ public partial class RipView : UserControl
         try
         {
             foreach (var row in changed)
-                TitleNaming.Apply(row, disc, _destination);
-            DiscStore.Save(_destination, disc);
+                TitleNaming.Apply(row, disc, _backupFolder);
+            DiscStore.Save(_backupFolder, disc);
             StatusText.Text = $"Saved {Count(changed.Count, "name")}.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1107,23 +1143,24 @@ public partial class RipView : UserControl
     // hidden; its titles stay listed below.
     private void UpdateJobRow(DiscRecord disc)
     {
-        if (FindJob(disc.Name, _destination) is not { } job) return;
+        if (FindJob(disc.Name, _backupFolder) is not { } job) return;
         job.Status = RecordCounts(disc);
         job.Step   = NextStep(disc);
         RefreshJobFilter();
     }
 
     // Marks the disc complete. Every named title must have been ripped
-    // first. With the "when the disc is marked complete" setting and the
-    // ISO still there,
-    // the ISO is deleted too, after Confirm; Cancel leaves everything as it
-    // was. The ISO goes before the mark, so a delete that fails changes
-    // nothing. The row stays.
+    // first. The disc's backup then moves from ISO\ to Completed\, the way
+    // Remux moves a finished folder, unless the "Disable automatic move of
+    // completed folders" preference is ticked; with a backup to move, the
+    // mark waits for Confirm, and Cancel leaves everything as it was. The
+    // backup moves before the mark, so a move that fails changes nothing.
+    // The row stays.
     private void Complete_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedDisc is not { } disc) return;
 
-        if (FindJob(disc.Name, _destination) is { IsRunning: true })
+        if (FindJob(disc.Name, _backupFolder) is { IsRunning: true })
         {
             StatusText.Text = $"{disc.Name} is being read. Mark it complete once it finishes.";
             return;
@@ -1140,23 +1177,24 @@ public partial class RipView : UserControl
             return;
         }
 
-        var iso       = DiscStore.IsoPath(_destination, disc.Name);
-        var deleteIso = AppSettings.Instance.IsoDeleteAfter == IsoDeleteAfter.Naming && DiscStore.BackupExists(iso);
-        if (deleteIso &&
-            !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be deleted.", "Complete"))
+        var iso       = DiscStore.IsoPath(_backupFolder, disc.Name);
+        var completed = DiscStore.CompletedPath(_backupFolder, disc.Name);
+        var moveIso   = !AppSettings.Instance.DisableMoveCompleted && DiscStore.BackupExists(iso);
+        if (moveIso &&
+            !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be moved to Completed.", "Complete"))
             return;
 
         try
         {
-            if (deleteIso)
+            if (moveIso)
             {
                 if (ReferenceEquals(_playerDisc, disc)) ClosePlayer();
-                DiscStore.DeleteBackup(iso);
-                TitleNaming.Log(disc, _destination, $"ISO deleted: {iso}");
+                DiscStore.MoveBackup(iso, completed);
+                TitleNaming.Log(disc, _backupFolder, $"ISO moved: {iso} -> {completed}");
             }
             disc.Complete = true;
-            DiscStore.Save(_destination, disc);
-            TitleNaming.Log(disc, _destination, "marked complete");
+            DiscStore.Save(_backupFolder, disc);
+            TitleNaming.Log(disc, _backupFolder, "marked complete");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1165,19 +1203,30 @@ public partial class RipView : UserControl
         }
 
         TitleList.IsReadOnly = true;
-        StatusText.Text = deleteIso ? $"{disc.Name} is complete; its ISO was deleted." : $"{disc.Name} is complete.";
+        StatusText.Text = moveIso ? $"{disc.Name} is complete; its ISO was moved to Completed." : $"{disc.Name} is complete.";
         UpdateJobRow(disc);
         UpdatePanelButtons();
     }
 
-    // Edit on a complete disc: back to Naming, with the titles editable.
+    // Edit on a complete disc: back to Naming, with the titles editable. A
+    // backup in Completed\ moves back to ISO\ first, so the player can play
+    // it again; a move that fails changes nothing.
     private void EditDisc(DiscRecord disc)
     {
+        var iso       = DiscStore.IsoPath(_backupFolder, disc.Name);
+        var completed = DiscStore.CompletedPath(_backupFolder, disc.Name);
+        var moveBack  = DiscStore.BackupExists(completed);
+
         try
         {
+            if (moveBack)
+            {
+                DiscStore.MoveBackup(completed, iso);
+                TitleNaming.Log(disc, _backupFolder, $"ISO moved back: {completed} -> {iso}");
+            }
             disc.Complete = false;
-            DiscStore.Save(_destination, disc);
-            TitleNaming.Log(disc, _destination, "reopened for editing");
+            DiscStore.Save(_backupFolder, disc);
+            TitleNaming.Log(disc, _backupFolder, "reopened for editing");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1204,7 +1253,7 @@ public partial class RipView : UserControl
         var disc = _records.FirstOrDefault(d => d.Name.Equals(job.Disc, StringComparison.OrdinalIgnoreCase));
         if (disc == null) return;
 
-        var backup = DiscStore.IsoPath(job.Destination, job.Disc);
+        var backup = DiscStore.IsoPath(job.BackupFolder, job.Disc);
         if (!DiscStore.BackupExists(backup))
         {
             ShowPlayerPlaceholder($"{job.Disc} has no backup to play: {backup} was not found.");
@@ -1223,7 +1272,7 @@ public partial class RipView : UserControl
 
         _playerDisc    = disc;
         _playerJob     = job;
-        _playerLogPath = PlayerLogPath(disc, job.Destination);
+        _playerLogPath = PlayerLogPath(disc, job.BackupFolder);
         WritePlayerLog($"opened {backup}");
 
         // The cover goes black and stays up until VLC is playing
@@ -1289,16 +1338,15 @@ public partial class RipView : UserControl
         PlayerCover.Visibility = Visibility.Visible;
     }
 
-    // player.log in the disc's run log folder, beside info.log and rip.log.
+    // player.log in the disc's run log folder, beside backup.log and info.log.
     // A record from before that folder was recorded gets a new run folder,
     // kept on the record, as naming.log does.
-    private static string PlayerLogPath(DiscRecord disc, string destination)
+    private static string PlayerLogPath(DiscRecord disc, string backupFolder)
     {
         if (string.IsNullOrEmpty(disc.RunLogFolder))
         {
-            disc.RunLogFolder = System.IO.Path.GetDirectoryName(
-                DiscStore.StageLogPath(destination, DateTime.Now, disc.Name, PlayerLogFileName))!;
-            DiscStore.Save(destination, disc);
+            disc.RunLogFolder = DiscStore.RunLogFolder(backupFolder, DateTime.Now, disc.Name);
+            DiscStore.Save(backupFolder, disc);
         }
         Directory.CreateDirectory(disc.RunLogFolder);
         return System.IO.Path.Combine(disc.RunLogFolder, PlayerLogFileName);
@@ -1570,7 +1618,7 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
         _                    => "Backup",
     };
 
-    // Disabled only for a drive with no disc. A missing Destination
+    // Disabled only for a drive with no disc. A missing Backup folder
     // does not disable it: a disabled button raises no click, so all it
     // could offer is a tooltip, which is too quiet for that mistake.
     public bool CanPress => State != DriveState.Idle || HasDisc;

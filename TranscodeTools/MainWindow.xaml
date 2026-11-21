@@ -123,18 +123,14 @@
               BorderBrush="{DynamicResource SeparatorColor}"
               BorderThickness="0,0,0,1">
             <MenuItem Header="File">
-                <!-- Rip mode shows only the Destination items; Remux/Transcode show
-                     only the Input/Output items and Run. ApplyModeLayout() sets visibility. -->
-                <MenuItem x:Name="OpenDestinationMenuItem" Header="Open Destination Directory"
-                          Visibility="Collapsed" Click="OpenDestinationDirectory_Click"/>
+                <!-- The Input/Output items act on the mode showing: Rip's own pickers
+                     in Rip mode, where Input reads Backup (ApplyModeLayout). Run is hidden in Rip mode (ApplyModeLayout). -->
                 <MenuItem x:Name="OpenInputMenuItem"  Header="Open Input Directory"  Click="OpenInputDirectory_Click"/>
                 <MenuItem x:Name="OpenOutputMenuItem" Header="Open Output Directory" Click="OpenOutputDirectory_Click"/>
                 <Separator Style="{StaticResource {x:Static MenuItem.SeparatorStyleKey}}"/>
                 <MenuItem x:Name="RunMenuItem" Header="Run Remux" Click="Run_Click"/>
                 <Separator x:Name="RunSeparator" Style="{StaticResource {x:Static MenuItem.SeparatorStyleKey}}"/>
                 <MenuItem Header="History">
-                    <MenuItem x:Name="ClearDestinationHistoryMenuItem" Header="Clear Destination History"
-                              Visibility="Collapsed" Click="ClearDestinationHistory_Click"/>
                     <MenuItem x:Name="ClearInputHistoryMenuItem"  Header="Clear Input History"  Click="ClearInputHistory_Click"/>
                     <MenuItem x:Name="ClearOutputHistoryMenuItem" Header="Clear Output History" Click="ClearOutputHistory_Click"/>
                 </MenuItem>

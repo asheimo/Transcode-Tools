@@ -67,7 +67,7 @@ public static class MakeMkv
             UseShellExecute        = false,
             CreateNoWindow         = true,
         };
-        // ArgumentList quotes each argument itself, so a Destination
+        // ArgumentList quotes each argument itself, so a folder path
         // with spaces needs no hand-built quoting.
         foreach (var a in args) psi.ArgumentList.Add(a);
 

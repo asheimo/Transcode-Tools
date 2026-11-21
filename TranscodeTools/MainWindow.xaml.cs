@@ -164,14 +164,16 @@ public partial class MainWindow : Window
         _selectedMovieFolder = "";
         InputDirectoryBox.Text  = "";
         OutputDirectoryBox.Text = "";
+        // Rip mode adds to the Input history list (its Output shares it), so
+        // the lists are reloaded on every switch.
+        RefreshHistoryDropdowns();
         FolderList.Items.Clear();
         FileTree.Items.Clear();
         ClearTrackTables();
         HideSelectedFileBar();
     }
 
-    // Swaps between the Rip view and the shared Remux/Transcode layout, and
-    // shows only the File menu items that belong to the current mode.
+    // Swaps between the Rip view and the shared Remux/Transcode layout.
     // Rip has no Run window, so Run and its separator are hidden there.
     private void ApplyModeLayout()
     {
@@ -183,15 +185,12 @@ public partial class MainWindow : Window
         FileModeContent.Visibility = fileOnly;
         BottomButtonBar.Visibility = fileOnly;
 
-        OpenDestinationMenuItem.Visibility         = ripOnly;
-        ClearDestinationHistoryMenuItem.Visibility = ripOnly;
+        RunMenuItem.Visibility  = fileOnly;
+        RunSeparator.Visibility = fileOnly;
 
-        OpenInputMenuItem.Visibility          = fileOnly;
-        OpenOutputMenuItem.Visibility         = fileOnly;
-        RunMenuItem.Visibility                = fileOnly;
-        RunSeparator.Visibility               = fileOnly;
-        ClearInputHistoryMenuItem.Visibility  = fileOnly;
-        ClearOutputHistoryMenuItem.Visibility = fileOnly;
+        // Rip's Input is where new backups are written, so it is named Backup.
+        OpenInputMenuItem.Header         = rip ? "Open Backup Directory" : "Open Input Directory";
+        ClearInputHistoryMenuItem.Header = rip ? "Clear Backup History"  : "Clear Input History";
     }
 
     // Rip mode has its own window size, remembered between runs; Remux and
@@ -247,11 +246,16 @@ public partial class MainWindow : Window
     }
 
     // ── Directory selection ──────────────────────────────────────────
-    private void OpenDestinationDirectory_Click(object sender, RoutedEventArgs e)
-        => RipContent.BrowseDestination();
-
+    // The File menu's Open/Clear items are shared by every mode; in Rip mode
+    // they act on Rip's own pickers.
     private void OpenInputDirectory_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == UserMode.Rip)
+        {
+            RipContent.BrowseBackup();
+            return;
+        }
+
         var path = BrowseFolder("Select Input Directory");
         if (path == null) return;
 
@@ -260,6 +264,12 @@ public partial class MainWindow : Window
 
     private void OpenOutputDirectory_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == UserMode.Rip)
+        {
+            RipContent.BrowseOutput();
+            return;
+        }
+
         var path = BrowseFolder("Select Output Directory");
         if (path == null) return;
 
@@ -343,8 +353,9 @@ public partial class MainWindow : Window
     }
 
     // ── Load movie folders into the left list ────────────────────────
-    // Scans the input directory for subfolders, skipping "Remux" and
-    // "Transcode" which are used for settings files, not source material.
+    // Scans the input directory for subfolders, skipping the app's own
+    // folders (ExcludedFolders), which hold settings and logs, not source
+    // material.
     // Regex to detect a (YYYY) year pattern anywhere in a folder name.
     internal static readonly Regex YearPattern = new(@"\(\d{4}\)", RegexOptions.Compiled);
 
@@ -369,11 +380,7 @@ public partial class MainWindow : Window
         {
             var folders = Directory.GetDirectories(rootPath)
                 .Select(Path.GetFileName)
-                .Where(name => name != null &&
-                               !name.Equals("Remux",     StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Transcode", StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Logs",      StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Completed", StringComparison.OrdinalIgnoreCase))
+                .Where(name => name != null && !ExcludedFolders.Contains(name))
                 .OrderBy(name => name);
 
             foreach (var folderName in folders)
@@ -484,15 +491,7 @@ public partial class MainWindow : Window
         var acronyms = AppSettings.Instance.TitleCaseAcronyms;
 
         var topFolders = Directory.GetDirectories(rootPath)
-            .Where(p =>
-            {
-                var n = Path.GetFileName(p);
-                return n != null &&
-                       !n.Equals("Remux",     StringComparison.OrdinalIgnoreCase) &&
-                       !n.Equals("Transcode", StringComparison.OrdinalIgnoreCase) &&
-                       !n.Equals("Logs",      StringComparison.OrdinalIgnoreCase) &&
-                       !n.Equals("Completed", StringComparison.OrdinalIgnoreCase);
-            });
+            .Where(p => !ExcludedFolders.Contains(Path.GetFileName(p)));
 
         foreach (var topPath in topFolders)
         {
@@ -3035,6 +3034,12 @@ public partial class MainWindow : Window
 
     private void ClearInputHistory_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == UserMode.Rip)
+        {
+            RipContent.ClearBackupHistory();
+            return;
+        }
+
         var result = MessageBox.Show(
             "Clear the input directory history?",
             "Clear Input History",
@@ -3048,11 +3053,16 @@ public partial class MainWindow : Window
         RefreshHistoryDropdowns();
     }
 
-    private void ClearDestinationHistory_Click(object sender, RoutedEventArgs e)
-        => RipContent.ClearDestinationHistory();
-
+    // In Rip mode this clears Rip's Output history, which is the list
+    // Remux's Input uses (RipView.ClearOutputHistory).
     private void ClearOutputHistory_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == UserMode.Rip)
+        {
+            RipContent.ClearOutputHistory();
+            return;
+        }
+
         var result = MessageBox.Show(
             "Clear the output directory history?",
             "Clear Output History",

@@ -3,14 +3,14 @@
 // ------------------------------------------------------------
 // One row in the disc list, and the info job behind it.
 //
-// One row per disc on the Destination: added when a disc's backup
-// completes, and rebuilt from disk when a Destination loads (see
+// One row per disc in the Backup folder: added when a disc's backup
+// completes, and rebuilt from disk when a Backup folder loads (see
 // RipView.RebuildJobs). The row shows Ready or Playing, the number
 // of titles VLC lists once the disc has been loaded (Tracks), and one
 // button, Load Disc / Stop. Step is the disc's next step (Info,
 // Naming, then Complete), kept for Hide complete discs.
 //
-// The info job runs by itself after a backup, and on a Destination
+// The info job runs by itself after a backup, and on a Backup folder
 // load for a disc whose info never finished: for a DVD the title table
 // (DiscTitles.ReadDvd) and then MakeMKV's info, for a Blu-ray MakeMKV's
 // info with mkvmerge's chapter check (MakeMkvInfo). It works from the
@@ -32,15 +32,20 @@ public sealed class RipJob : INotifyPropertyChanged
     public string Disc  { get; }
     public string Drive { get; }
 
-    // The Destination the disc was backed up under. Kept on the job
-    // because the view's Destination can be changed while it runs.
-    public string Destination { get; }
+    // The Backup folder the disc was backed up under. Kept on the job
+    // because the view's Backup folder can be changed while it runs.
+    public string BackupFolder { get; }
 
-    public RipJob(string disc, string drive, string destination)
+    // The log folder of the run the backup started, so the info job's log
+    // lands beside backup.log. Null for a row rebuilt from disk; its info
+    // job then starts a run folder of its own.
+    public string? RunLogFolder { get; set; }
+
+    public RipJob(string disc, string drive, string backupFolder)
     {
-        Disc        = disc;
-        Drive       = drive;
-        Destination = destination;
+        Disc         = disc;
+        Drive        = drive;
+        BackupFolder = backupFolder;
     }
 
     // While the job runs, Info. Otherwise the disc's next step.

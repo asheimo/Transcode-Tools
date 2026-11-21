@@ -3,7 +3,7 @@
      ============================================================
      Tabbed preferences window. Six tabs:
        1. Tool Paths   — external executable paths
-       2. Rip          — when the backup ISO is deleted, extras types
+       2. Rip          — extras types
        3. Remux        — MKVMerge and RoboCopy defaults
        4. Encode       — GPU vendor, presets, quality flags, HEVC default
        5. File Management — title case, resolution append, auto-move
@@ -148,37 +148,12 @@
 
             <!-- ════════════════════════════════════════════════════
                  TAB 2 — RIP
-                 When Rip mode deletes a disc's backup ISO, and which
-                 Plex extras types the naming list offers.
+                 Which Plex extras types the naming list offers.
                  ════════════════════════════════════════════════════ -->
             <TabItem Header="Rip">
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                               Padding="20,16,20,16">
                     <StackPanel>
-                        <TextBlock Text="Delete the backup ISO"
-                                   Style="{StaticResource PrefLabel}"
-                                   Margin="0,0,0,8"/>
-
-                        <RadioButton x:Name="RbIsoAfterRip"
-                                     Content="After Rip"
-                                     GroupName="IsoDeleteAfter"
-                                     HorizontalAlignment="Left"
-                                     Margin="22,0,0,4"/>
-                        <TextBlock Style="{StaticResource HintText}"
-                                   Margin="44,0,0,10"
-                                   Text="Deleted as soon as the rip and binding succeed."/>
-
-                        <RadioButton x:Name="RbIsoAfterNaming"
-                                     Content="When the disc is marked complete"
-                                     GroupName="IsoDeleteAfter"
-                                     HorizontalAlignment="Left"
-                                     Margin="22,0,0,4"/>
-                        <TextBlock Style="{StaticResource HintText}"
-                                   Margin="44,0,0,10"
-                                   Text="Deleted when you mark the disc complete, after you confirm."/>
-
-                        <Border Height="1" Background="{DynamicResource SeparatorColor}" Margin="0,6,0,16"/>
-
                         <TextBlock Text="Extras types offered when naming"
                                    Style="{StaticResource PrefLabel}"
                                    Margin="0,0,0,8"/>
@@ -468,7 +443,7 @@
                                   Checked="ChkAutoMoveCompleted_Changed"
                                   Unchecked="ChkAutoMoveCompleted_Changed"/>
                         <TextBlock Style="{StaticResource HintText}"
-                                   Text="By default, output folders whose files all succeeded are moved to a Completed\ subfolder after each run. Check this to disable that behaviour."/>
+                                   Text="By default, output folders whose files all succeeded are moved to a Completed\ subfolder after each run, and in Rip mode a disc's backup ISO is moved there when the disc is marked complete. Check this to disable that behaviour."/>
 
                     </StackPanel>
                 </ScrollViewer>

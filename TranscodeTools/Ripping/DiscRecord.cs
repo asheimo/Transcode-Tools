@@ -3,9 +3,9 @@
 // ------------------------------------------------------------
 // The per-disc record: everything the info stage and naming learn
 // about one disc. It is the ripping "config" -- saved as
-// <Destination>\Rip\<DISC>\Menu\disc.json (see DiscStore) and
-// reloaded on the next run, the way Remux and Transcode keep their
-// settings files. Apply in the title list saves the names to it.
+// <Backup>\Rip\<DISC>\disc.json (see DiscStore) and reloaded on the
+// next run, the way Remux and Transcode keep their settings files.
+// Apply in the title list saves the names to it.
 //
 // A DVD's titles come from its title table (the IFO), filled in by
 // MakeMKV's info run; a Blu-ray's titles come from MakeMKV's info
@@ -13,8 +13,6 @@
 // built from. Records saved before this layout carry extra fields
 // (menu screens, button targets); they are ignored on load.
 // ============================================================
-
-using System.Text.Json.Serialization;
 
 namespace TranscodeTools;
 
@@ -36,15 +34,9 @@ public sealed class DiscRecord
 
     public DateTime CreatedUtc { get; set; }
 
-    // Full path of this disc's rip folder, <Destination>\Rip\<DISC>.
-    // Not saved: it is the folder the record was found in, set by
-    // DiscStore on load and save, so moving the folder cannot leave a
-    // stale path in the record.
-    [JsonIgnore]
-    public string RipFolder { get; set; } = "";
-
-    // The log folder of the disc's last run, Logs\<timestamp>\<DISC>\,
-    // holding its info.log. Naming and the player add their logs here.
+    // The log folder of the disc's last run, <Backup>\Logs\<timestamp>\<DISC>\,
+    // holding its backup.log and info.log. Naming and the player add their
+    // logs here.
     public string? RunLogFolder { get; set; }
 
     // Every .mkv the last finished rip wrote. Null until a rip finishes.

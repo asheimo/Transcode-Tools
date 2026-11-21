@@ -3,8 +3,8 @@
 // ------------------------------------------------------------
 // The first pipeline stage: one decrypted backup of a disc, made
 // by makemkvcon in robot mode (-r), written as
-// <Destination>\ISO\<DISC>.iso, logged to
-// <Destination>\Logs\Backup\<DISC>.log.
+// <Backup>\ISO\<DISC>.iso, logged to backup.log in the disc's run log
+// folder, <Backup>\Logs\<timestamp>\<DISC>\.
 //
 // Two makemkvcon runs (through MakeMkv.RunAsync):
 //   1. `-r --cache=1 info disc:9999` lists the drives. MakeMKV
@@ -37,6 +37,8 @@ namespace TranscodeTools;
 
 public static class BackupJob
 {
+    public const string LogFileName = "backup.log";
+
     // Runs the whole backup for the disc in `driveLetter` ("D:").
     // Throws MakeMkvException on failure, OperationCanceledException on
     // cancel; in both cases the partial backup has been removed.
@@ -52,7 +54,6 @@ public static class BackupJob
         Directory.CreateDirectory(Path.GetDirectoryName(isoPath)!);
         Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
 
-        // Overwritten by a repeat: one log per disc, the latest attempt.
         await using var log = new StreamWriter(logPath, append: false, Encoding.UTF8) { AutoFlush = true };
         log.WriteLine("TranscodeTools Backup Log");
         log.WriteLine($"Run:   {DateTime.Now:yyyy-MM-dd HH:mm:ss}");

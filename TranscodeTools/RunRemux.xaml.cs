@@ -341,11 +341,7 @@ public partial class RunRemux : Window
         {
             var folders = Directory.GetDirectories(_inputDirectory)
                 .Select(Path.GetFileName)
-                .Where(name => name != null &&
-                               !name.Equals("Remux",     StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Transcode", StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Logs",      StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Completed", StringComparison.OrdinalIgnoreCase))
+                .Where(name => name != null && !ExcludedFolders.Contains(name))
                 .OrderBy(name => name);
 
             foreach (var folderName in folders)
