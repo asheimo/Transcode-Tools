@@ -15,7 +15,9 @@
 //   11  the title's size on the disc, in bytes (the rip's size guard;
 //       a DVD rip comes out at 0.978-0.981 of it)
 //   16  the source it was built from: a playlist ("00800.mpls") or a
-//       loose clip ("50201.m2ts"); the Blu-ray key
+//       loose clip ("50201.m2ts"); the Blu-ray key. A playlist can
+//       carry a suffix, "00006.mpls(1)" (seen on STAR TREK PICARD S1
+//       D1); it is still that playlist (PlaylistFile)
 //   24  the DVD title number it comes from (the DVD key)
 //   26  the cell segments it covers, e.g. "1-5,6-9" (play-all check)
 //   27  the file name its rip will be written under
@@ -40,7 +42,7 @@
 // log.
 //
 // A title that fails its check stays Verified = false and is never
-// bound to a file. Every title or row that could not be joined is
+// ripped (MakeMkvRip). Every title or row that could not be joined is
 // written to the log and reported; nothing is guessed. Then a title
 // made of several segment ranges whose runtime is the sum of 2-4
 // other titles (within 2 s) is flagged as a play-all, not hidden.
@@ -51,6 +53,7 @@
 
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace TranscodeTools;
 
@@ -66,7 +69,15 @@ public static class MakeMkvInfo
 
     private const string SkippedAsEqualMessage = "3027";
 
-    private const string PlaylistExtension = ".mpls";
+    // "00800.mpls", or one with MakeMKV's suffix, "00006.mpls(1)".
+    private static readonly Regex PlaylistSource =
+        new(@"^(?<file>\d+\.mpls)(\(\d+\))?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // The playlist file a title was built from ("00006.mpls" for
+    // "00006.mpls(1)"), or null for a loose clip or no source. A Blu-ray
+    // title with none is hidden from the title list (TitleNaming.IsListed).
+    public static string? PlaylistFile(string? source) =>
+        source != null && PlaylistSource.Match(source) is { Success: true } m ? m.Groups["file"].Value : null;
 
     // One title as MakeMKV lists it. SourceTitle is field 24, which only
     // a DVD's rows carry.
@@ -286,7 +297,7 @@ public static class MakeMkvInfo
         {
             token.ThrowIfCancellationRequested();
 
-            if (!info.Source.EndsWith(PlaylistExtension, StringComparison.OrdinalIgnoreCase))
+            if (PlaylistFile(info.Source) is not { } playlist)
             {
                 title.Note = info.Source.Length == 0
                     ? "MakeMKV named no source for it, so its chapters could not be checked"
@@ -296,7 +307,7 @@ public static class MakeMkvInfo
             }
 
             progress.Report($"checking chapters of {info.Source}");
-            var mpls = Path.Combine(backupPath, "BDMV", "PLAYLIST", info.Source);
+            var mpls = Path.Combine(backupPath, "BDMV", "PLAYLIST", playlist);
             title.Chapters = await PlaylistChapters.ReadAsync(mkvMergePath, mpls, token);
             // MakeMKV's extra end chapter: one higher is the same title.
             title.Verified = info.Chapters == title.Chapters || info.Chapters == title.Chapters + 1;

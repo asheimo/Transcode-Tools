@@ -39,15 +39,33 @@ public sealed class DiscRecord
     // logs here.
     public string? RunLogFolder { get; set; }
 
-    // Every .mkv the last finished rip wrote. Null until a rip finishes.
-    public List<RipFileRecord>? RipFiles { get; set; }
-
     // Set when the disc is marked complete, cleared by Edit. Only this
     // makes a disc Complete; the app never infers it.
     public bool Complete { get; set; }
 
+    // The name shown above the title list: the movie's name, typed to fix
+    // a badly labelled disc. It is what TMDB is searched with and what the
+    // main title is named from when there is no match. Null until typed;
+    // the list shows the volume label (Name) until then. Changing it
+    // renames nothing on disk: the volume label still names the backup,
+    // Rip\<DISC>\ and the logs.
+    public string? DisplayName { get; set; }
+
+    // The disc holds more than one movie (a double feature): each main
+    // title is named and matched on its own (TitleRecord.MovieName and
+    // TitleRecord.Tmdb), and only Main title is offered as a type.
+    public bool MultipleTitles { get; set; }
+
+    // The TMDB movie picked with Find for DisplayName. Null when no match
+    // was picked; the main title is then named from DisplayName alone.
+    public TmdbMatch? Tmdb { get; set; }
+
     public List<TitleRecord> Titles { get; set; } = new();
 }
+
+// A movie picked from a TMDB search. Year is "" when TMDB has no release
+// date for it.
+public sealed record TmdbMatch(int Id, string Title, string Year);
 
 // One title: from the DVD's title table, or one MakeMKV lists on a
 // Blu-ray, plus what MakeMKV's info run and naming add.
@@ -85,10 +103,13 @@ public sealed class TitleRecord
     // did not skip.
     public int? SameAs { get; set; }
 
-    // Binding, once the title is ripped
-    public string? FileName  { get; set; }  // actual file on disk
-    public bool    Bound     { get; set; }  // key matched and size inside the band
-    public long    FileBytes { get; set; }  // written file's size, measured at bind time
+    // Set by Complete's rip (MakeMkvRip). FileName is the ripped file's
+    // full path, under its Plex name in its movie folder; null until the
+    // title has ripped. RipError is why its last rip failed; null when it
+    // has not failed.
+    public string? FileName  { get; set; }
+    public long    FileBytes { get; set; }  // the ripped file's size
+    public string? RipError  { get; set; }
 
     public TitleFlags Flags { get; set; } = new();
 
@@ -97,17 +118,14 @@ public sealed class TitleRecord
     // The name given in naming, without ".mkv", an extra's Plex suffix
     // included ("Making Of-featurette"). Empty until named.
     public string Name { get; set; } = "";
+
+    // On a Multiple Titles disc only: this main title's own movie name and
+    // TMDB match, in place of the disc's DisplayName and Tmdb.
+    public string?    MovieName { get; set; }
+    public TmdbMatch? Tmdb      { get; set; }
 }
 
 public sealed class TitleFlags
 {
     public bool PlayAll { get; set; }
-}
-
-// One file the rip wrote.
-public sealed class RipFileRecord
-{
-    public string Name    { get; set; } = "";   // current file name, with ".mkv"
-    public long   Bytes   { get; set; }         // size when the rip wrote it
-    public bool   Deleted { get; set; }         // deleted in the naming step
 }

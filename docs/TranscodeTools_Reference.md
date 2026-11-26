@@ -60,6 +60,7 @@ All three features are grouped under 'File Name Corrections' in User Preferences
 - User-editable acronym list in preferences (HDR, UHD, DTS, etc.)
 - Preference checkbox to disable (default: on)
 - Case-only renames use two-step temp folder as intermediate step (Windows case-insensitive FS)
+- Plex tags in braces (`{tmdb-9334}`, `{edition-Extended}`) are left exactly as written; a dash inside one is never taken for the category dash (2026-11-23, for Rip mode's TMDB names)
 - Extras/featurette .mkv files auto-renamed on folder select (no dialog) — applies `ToTitleCase` to files with a known category suffix (`-featurette`, `-deleted`, `-behindthescenes`, etc.) in both movie and TV season folders. Skips main title files and S##E## episode files. Matching .txt settings files renamed automatically.
 
 ### Auto-Append Resolution
@@ -197,6 +198,7 @@ A lossless track must be used as the source when encoding to lossy, even when an
 ## Known Issues
 
 - **MakeMKV counts one chapter more than the Blu-ray playlist.** MakeMKV adds a chapter mark at the very end of a title, so on a Blu-ray its chapter count (TINFO field 8) is one higher than the playlist's own count from `mkvmerge -J`. Reported on the MakeMKV forum as an empty chapter at the end of Blu-ray rips (Ash vs Evil Dead S1, The Walking Dead S6, "seen this on a few blu-rays") and, for DVDs, as an extra chapter mark at the very end of each file since 1.10.3. Measured 2026-11-18 on five Blu-rays: every chapter mismatch was MakeMKV exactly one higher (BLUES_BROTHERS_DOM `00300`; LEGEND OF DRUNKEN MASTER `00001`, `00012`, `00022`; LOGICAL_VOLUME_ID `00002`, `00004`), never any other difference. The info stage's Blu-ray chapter check therefore accepts MakeMKV's count equal to mkvmerge's or one higher (`MakeMkvInfo`).
+- **Rip mode: no extras on a Multiple Titles disc.** A disc holding more than one movie (Multiple Titles ticked) takes main titles only; its extras can't be named, since there is no way yet to say which movie each belongs to. The box can't be ticked while any title is saved as an extra or edition.
 - **MakeMKV counts one chapter fewer than the DVD title table.** On a DVD MakeMKV drops the trailing menu-jump cell, so its count is TT_SRPT's or one fewer; the DVD chapter check accepts both.
 
 ## Active Backlog

@@ -218,6 +218,11 @@ public sealed class AppSettings
     // tab of Preferences.
     public List<string> RipHiddenExtraTypes { get; set; } = new();
 
+    // The user's own TMDB API Read Access Token, used by Rip mode's Find
+    // (Tmdb.cs). Each user brings their own; it is kept here in
+    // settings.json, never in the repo. Set on the Rip tab of Preferences.
+    public string TmdbReadAccessToken { get; set; } = "";
+
     // Prepends a path to one of the recent folder lists,
     // deduplicates, and trims to RecentFolderHistorySize. Call after a
     // successful selection.

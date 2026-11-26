@@ -15,11 +15,22 @@
 // closed when Rip mode is left, and disposed when the app closes.
 //
 // The title list (a DataGrid) is where titles are named. It has one row
-// per title MakeMKV's info run joined, from the disc's record
-// (TitleNaming.BuildRows): the Name cell edits in place, the Type
-// dropdown picks Main title or a Plex extras type, and one Apply button
-// above the list saves every changed row to the record. Only named
-// titles are ripped.
+// per listed title, from the disc's record (TitleNaming.BuildRows): the
+// Name cell edits in place, the Type dropdown picks Main title, Edition
+// or a Plex extras type, and one Apply button above the list saves every
+// changed row to the record. Complete rips the named titles into the
+// Output folder under their Plex names (MakeMkvRip) and then marks the
+// disc complete; each title's # cell turns green or red as it rips.
+//
+// Above the list sit the disc's name (the movie's name, typed to fix a
+// badly labelled disc), Find, the Multiple Titles box and the TMDB match.
+// Find searches TMDB (Tmdb.cs) for the disc's name and lists the matches
+// to pick from (TmdbPickDialog); the main title and its editions are
+// named from the pick, "Title (Year) {tmdb-N}". Typing in the name drops
+// the match, since it was found for the old name. On a Multiple Titles
+// disc each main title takes its own name in its row, and Find works on
+// the selected row. With no match, the main title is named from the
+// typed name alone. These are saved by Apply with the names.
 //
 // The drive row owns the backup. Its button reads Backup, then
 // Cancel while MakeMKV runs (the row fills green with MakeMKV's own
@@ -77,6 +88,14 @@ public partial class RipView : UserControl
 
     // The disc whose titles are listed, while the left column shows titles.
     private DiscRecord? _selectedDisc;
+
+    // The listed disc's name, match and Multiple Titles box, as being
+    // edited above the list. Null while no disc's titles are listed.
+    private DiscIdentity? _identity;
+
+    // Guards the disc name box and the Multiple Titles box while they are
+    // set from code, so only the user's own changes count.
+    private bool _suppressDiscHeader;
 
     // Each refresh takes a ticket. A slow refresh that finishes after a
     // newer one started throws its result away, so the list always shows
@@ -615,10 +634,16 @@ public partial class RipView : UserControl
 
     // Load Disc lists the disc's titles and plays it; Stop stops it and
     // clears the titles, so the panel never shows a disc that isn't loaded.
+    // Load Disc / Stop, or Cancel while the disc's job runs.
     private void PlayButton_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not RipJob job) return;
 
+        if (job.IsRunning)
+        {
+            job.Cancel();
+            return;
+        }
         if (job.IsPlaying)
         {
             ClearTitles(SelectDiscText);   // also stops the player
@@ -628,6 +653,20 @@ public partial class RipView : UserControl
         {
             OpenTitles(job);
         }
+    }
+
+    // Clicking the row of a disc whose job runs lists its titles, locked,
+    // so a rip can be watched after leaving it. Its backup is busy, so it
+    // is not played; Load Disc plays it once the job finishes. Any other
+    // row is only selected.
+    private void JobList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (JobList.SelectedItem is not RipJob { IsRunning: true } job) return;
+        if (_selectedDisc?.Name.Equals(job.Disc, StringComparison.OrdinalIgnoreCase) == true) return;
+
+        ClosePlayer();
+        ShowTitlesFor(job);
+        ShowPlayerPlaceholder($"{job.Disc} is busy. Load Disc plays it once its job finishes.");
     }
 
     private void CancelJob_Click(object sender, RoutedEventArgs e)
@@ -741,7 +780,7 @@ public partial class RipView : UserControl
     // The row's counts: the titles the list shows, and how many are named.
     private static string RecordCounts(DiscRecord record)
     {
-        var titles = record.Titles.Where(t => t.RipName != null && t.SameAs == null).ToList();
+        var titles = record.Titles.Where(t => TitleNaming.IsListed(t, record)).ToList();
         var named  = titles.Count(t => t.Name.Length > 0);
         return named == 0 ? Count(titles.Count, "title") : $"{Count(titles.Count, "title")}, {named} named";
     }
@@ -965,13 +1004,19 @@ public partial class RipView : UserControl
     private void ShowDiscTitles(DiscRecord disc)
     {
         _selectedDisc = disc;
-        SelectedDiscName.Text = disc.Name;
+        _identity     = new DiscIdentity(disc);
+        _identity.PropertyChanged += Identity_PropertyChanged;
+
+        _suppressDiscHeader = true;
+        DiscNameBox.Text              = _identity.ShownName;
+        MultipleTitlesCheck.IsChecked = _identity.Multiple;
+        _suppressDiscHeader = false;
 
         TitleRows.Clear();
         try
         {
             var shownExtras = TitleType.ShownExtras(AppSettings.Instance.RipHiddenExtraTypes);
-            foreach (var row in TitleNaming.BuildRows(disc, shownExtras))
+            foreach (var row in TitleNaming.BuildRows(disc, _identity, shownExtras))
             {
                 row.PropertyChanged += NamingRow_PropertyChanged;
                 TitleRows.Add(row);
@@ -985,8 +1030,9 @@ public partial class RipView : UserControl
         DiscTitlesHeader.Visibility  = Visibility.Visible;
         TitlesPlaceholder.Visibility = Visibility.Collapsed;
         TitleList.Visibility         = Visibility.Visible;
-        TitleList.IsReadOnly         = disc.Complete;
+        TitleList.IsReadOnly         = disc.Complete || IsBusy(disc);
         TitleList.SelectedIndex     = TitleRows.Count > 0 ? 0 : -1;
+        UpdateDiscHeader();
         UpdatePanelButtons();
     }
 
@@ -994,6 +1040,7 @@ public partial class RipView : UserControl
     private void ClearTitles(string message)
     {
         _selectedDisc = null;
+        _identity     = null;
         TitleRows.Clear();
         ClosePlayer();
 
@@ -1049,45 +1096,270 @@ public partial class RipView : UserControl
     // for the whole edit; Apply ends the edit first and then looks at the
     // rows. When an edit ends any other way, the button is set again once the
     // grid has written the value back.
+    // The edit box gets the keys with the caret at the end of the name.
     private void TitleList_PreparingCellForEdit(object? sender, DataGridPreparingCellForEditEventArgs e)
     {
         ApplyButton.IsEnabled    = true;
         CompleteButton.IsEnabled = false;
+
+        // The editing template is laid out after this event, so the box is
+        // looked for once it has been.
+        var element = e.EditingElement;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (NameEditBox(element) is not { } box) return;
+            box.Focus();
+            box.CaretIndex = box.Text.Length;
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private void TitleList_CellEditEnding(object? sender, DataGridCellEditEndingEventArgs e) =>
+    // A main title on an ordinary disc is named from the disc's name, so its
+    // Name cell doesn't edit.
+    private void TitleList_BeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
+    {
+        if (e.Column == NameColumn && e.Row.Item is NamingRow { IsNameLocked: true })
+            e.Cancel = true;
+    }
+
+    // The edit box's binding is explicit, so the typed name reaches the row
+    // only here, when the edit is kept; Esc ends the edit without it.
+    private void TitleList_CellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
+    {
+        if (e.EditAction == DataGridEditAction.Commit && e.Column == NameColumn)
+            NameEditBox(e.EditingElement)?.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
         Dispatcher.InvokeAsync(UpdatePanelButtons);
+    }
+
+    // The text box inside the Name cell's editing template.
+    private static TextBox? NameEditBox(DependencyObject element)
+    {
+        if (element is TextBox box) return box;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+            if (NameEditBox(VisualTreeHelper.GetChild(element, i)) is { } found)
+                return found;
+        return null;
+    }
+
+    private void TitleList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateMatchText();
 
     private void NamingRow_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(NamingRow.HasChanges))
             UpdatePanelButtons();
+        else if (e.PropertyName == nameof(NamingRow.Match))
+            UpdateMatchText();
+    }
+
+    private void Identity_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(DiscIdentity.HasChanges))
+            UpdatePanelButtons();
+        UpdateMatchText();
+    }
+
+    // Typing in the disc's name drops its match: the match was found for
+    // the name as it was.
+    private void DiscNameBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressDiscHeader || _identity == null) return;
+        _identity.Name  = DiscNameBox.Text.Trim();
+        _identity.Match = null;
+    }
+
+    // A disc with titles already saved as extras or editions can't be made
+    // Multiple Titles: that disc takes main titles only.
+    private void MultipleTitles_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressDiscHeader || _identity == null || _selectedDisc is not { } disc) return;
+
+        var multiple = MultipleTitlesCheck.IsChecked == true;
+        if (multiple)
+        {
+            var notMain = disc.Titles
+                .Where(t => TitleType.SuffixOf(t.Name) != null || TitleNaming.EditionOf(t.Name) != null)
+                .Select(t => t.Number.ToString())
+                .ToList();
+            if (notMain.Count > 0)
+            {
+                MessageBox.Show(
+                    $"Titles {string.Join(", ", notMain)} are named as extras or editions. A Multiple Titles disc takes main titles only.",
+                    "Multiple Titles",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                _suppressDiscHeader = true;
+                MultipleTitlesCheck.IsChecked = false;
+                _suppressDiscHeader = false;
+                return;
+            }
+        }
+
+        TitleList.CommitEdit(DataGridEditingUnit.Row, true);
+        _identity.Multiple = multiple;
+        UpdateDiscHeader();
+    }
+
+    // Searches TMDB and lets the user pick the movie: for the disc's name,
+    // or on a Multiple Titles disc for the selected main title's name. The
+    // volume label is never searched: the name has to have been typed.
+    private async void Find_Click(object sender, RoutedEventArgs e)
+    {
+        if (_identity is not { } identity || _selectedDisc is not { } disc) return;
+
+        var token = AppSettings.Instance.TmdbReadAccessToken;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            MessageBox.Show(
+                "Please set your TMDB Read Access Token in Preferences.",
+                "TMDB Token Not Set",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        TitleList.CommitEdit(DataGridEditingUnit.Row, true);
+
+        NamingRow? row = null;
+        string query;
+        if (identity.Multiple)
+        {
+            row = TitleList.SelectedItem as NamingRow;
+            if (row?.Type != TitleType.MainTitle)
+            {
+                MessageBox.Show("Select a main title row to find its movie.", "Find",
+                                MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            query = TitleNaming.StripExtension(row.Name).Trim();
+            if (query.Length == 0)
+            {
+                MessageBox.Show("Type the movie's name in its row first.", "Find",
+                                MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+        }
+        else
+        {
+            query = identity.Name;
+            if (query.Length == 0)
+            {
+                MessageBox.Show("Type the movie's name first.", "Find",
+                                MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+        }
+
+        List<TmdbResult> results;
+        FindButton.IsEnabled = false;
+        StatusText.Text = $"Searching TMDB for \"{query}\".";
+        try
+        {
+            results = await Tmdb.SearchMovieAsync(token.Trim(), query);
+        }
+        catch (TmdbException ex)
+        {
+            StatusText.Text = $"Find failed: {ex.Message}";
+            MessageBox.Show(ex.Message, "Find", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        finally
+        {
+            UpdateDiscHeader();
+        }
+
+        // Another disc may have been opened while the search ran.
+        if (!ReferenceEquals(_selectedDisc, disc)) return;
+
+        if (results.Count == 0)
+        {
+            StatusText.Text = $"TMDB has no movie matching \"{query}\".";
+            MessageBox.Show($"TMDB has no movie matching \"{query}\".", "Find",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        StatusText.Text = $"TMDB found {Count(results.Count, "match")} for \"{query}\".";
+        if (TmdbPickDialog.Show(Window.GetWindow(this), query, results) is not { } pick) return;
+
+        if (row != null) row.Match = pick;
+        else             identity.Match = pick;
+        StatusText.Text = $"Matched {MatchLabel(pick)}. Apply to save it.";
+    }
+
+    private static string MatchLabel(TmdbMatch match) =>
+        match.Year.Length > 0 ? $"{match.Title} ({match.Year})" : match.Title;
+
+    // The match beside the disc's name: the disc's, or on a Multiple Titles
+    // disc the selected main title's. Nothing for a row of another type.
+    private void UpdateMatchText()
+    {
+        if (_identity is not { } identity)
+        {
+            MatchText.Text = "";
+            return;
+        }
+
+        TmdbMatch? match;
+        if (identity.Multiple)
+        {
+            if (TitleList.SelectedItem is not NamingRow { Type: var type } row || type != TitleType.MainTitle)
+            {
+                MatchText.Text = "";
+                return;
+            }
+            match = row.Match;
+        }
+        else
+        {
+            match = identity.Match;
+        }
+        MatchText.Text = match is null ? "Not matched" : $"Matched: {MatchLabel(match)}";
+    }
+
+    // What the header above the list allows: nothing on a complete disc.
+    // On a Multiple Titles disc the disc's name gives way to a line saying
+    // how each main title is named in its own row.
+    private void UpdateDiscHeader()
+    {
+        var complete = _selectedDisc is { } disc && (disc.Complete || IsBusy(disc));
+        var multiple = _identity?.Multiple == true;
+
+        DiscNameBox.Visibility        = multiple ? Visibility.Collapsed : Visibility.Visible;
+        MultipleTitlesHint.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
+        DiscNameBox.IsEnabled         = !complete;
+        MultipleTitlesCheck.IsEnabled = !complete;
+        FindButton.IsEnabled          = !complete;
+        UpdateMatchText();
     }
 
     // Naming: Apply while there are changes, Complete while there are none.
     // A complete disc: Edit, and Complete disabled.
+    // Both disabled while a job runs on the disc.
     private void UpdatePanelButtons()
     {
         var complete = _selectedDisc?.Complete == true;
-        var changes  = TitleRows.Any(r => r.HasChanges);
+        var busy     = _selectedDisc is { } disc && IsBusy(disc);
+        var changes  = TitleRows.Any(r => r.HasChanges) || _identity?.HasChanges == true;
 
         ApplyButton.Content      = complete ? "Edit" : "Apply";
-        ApplyButton.IsEnabled    = complete || changes;
-        CompleteButton.IsEnabled = !complete && !changes;
+        ApplyButton.IsEnabled    = !busy && (complete || changes);
+        CompleteButton.IsEnabled = !busy && !complete && !changes;
     }
 
-    // Saves every changed row's name and type to the disc's record, the way
-    // Remux and Transcode save their settings file. Every changed row is
-    // checked first, and the names across all rows; any problem stops the
-    // whole Apply and lists them. One confirm covers the lot.
+    // Saves every changed row's name and type, and the disc's name, match
+    // and Multiple Titles box, to the disc's record, the way Remux and
+    // Transcode save their settings file. A change to the disc's name or
+    // match re-saves the main title and editions built from it. Every row
+    // being saved is checked first, and the names across all rows; any
+    // problem stops the whole Apply and lists them. One confirm covers the
+    // lot.
     private void Apply_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedDisc is not { } disc) return;
+        if (_selectedDisc is not { } disc || _identity is not { } identity) return;
 
-        // A running info job rewrites this disc's record under the rows.
-        if (FindJob(disc.Name, _backupFolder) is { IsRunning: true })
+        // A running job rewrites this disc's record under the rows.
+        if (IsBusy(disc))
         {
-            StatusText.Text = $"{disc.Name} is being read. Apply once it finishes.";
+            StatusText.Text = $"{disc.Name} is busy. Apply once its job finishes.";
             return;
         }
 
@@ -1100,8 +1372,9 @@ public partial class RipView : UserControl
 
         TitleList.CommitEdit(DataGridEditingUnit.Row, true);
 
-        var changed = TitleRows.Where(r => r.HasChanges).ToList();
-        if (changed.Count == 0) return;
+        var changed      = TitleRows.Where(TitleNaming.NeedsSave).ToList();
+        var discChanged  = identity.HasChanges;
+        if (changed.Count == 0 && !discChanged) return;
 
         var problems = changed
             .Select(r => (Row: r, Problem: TitleNaming.Problem(r)))
@@ -1115,20 +1388,22 @@ public partial class RipView : UserControl
             return;
         }
 
-        var message = $"Save {Count(changed.Count, "name")}?";
-        var untagged = changed
-            .Where(r => r.Type == TitleType.MainTitle && !TitleNaming.LooksPlexReady(TitleNaming.StripExtension(r.Name)))
-            .ToList();
-        if (untagged.Count > 0)
-            message += $"\n\nNo year or episode number in: {string.Join(", ", untagged.Select(r => TitleNaming.StripExtension(r.Name)))}";
+        var message = changed.Count > 0 ? $"Save {Count(changed.Count, "name")}?" : "Save the disc's name?";
         if (!Confirm(message, "Apply")) return;
 
         try
         {
+            identity.SaveTo(disc);
+            if (discChanged)
+                TitleNaming.Log(disc, _backupFolder,
+                    $"disc name \"{disc.DisplayName ?? disc.Name}\", " +
+                    (disc.Tmdb is { } m ? $"TMDB {MatchLabel(m)} id {m.Id}" : "no TMDB match") +
+                    (disc.MultipleTitles ? ", multiple titles" : ""));
             foreach (var row in changed)
                 TitleNaming.Apply(row, disc, _backupFolder);
+            identity.Applied();
             DiscStore.Save(_backupFolder, disc);
-            StatusText.Text = $"Saved {Count(changed.Count, "name")}.";
+            StatusText.Text = changed.Count > 0 ? $"Saved {Count(changed.Count, "name")}." : "Saved the disc's name.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1149,41 +1424,184 @@ public partial class RipView : UserControl
         RefreshJobFilter();
     }
 
-    // Marks the disc complete. Every named title must have been ripped
-    // first. The disc's backup then moves from ISO\ to Completed\, the way
-    // Remux moves a finished folder, unless the "Disable automatic move of
-    // completed folders" preference is ticked; with a backup to move, the
-    // mark waits for Confirm, and Cancel leaves everything as it was. The
-    // backup moves before the mark, so a move that fails changes nothing.
-    // The row stays.
-    private void Complete_Click(object sender, RoutedEventArgs e)
+    // Complete finishes the disc: it rips every named title not yet ripped
+    // (MakeMkvRip), each under its Plex name in its movie folder under the
+    // Output folder, then marks the disc complete. One confirm covers it,
+    // after an overwrite confirm when target files already exist. The rip
+    // runs as the disc's job, so the row shows its progress and its Cancel
+    // stops it, and the title list is locked while it runs. A title that
+    // fails is rejected and the rest go ahead; the disc is marked complete
+    // only once every named title has ripped, and the result is announced
+    // in a message, not only on the status line. With nothing left to rip,
+    // Complete only marks the disc complete.
+    private async void Complete_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedDisc is not { } disc) return;
 
-        if (FindJob(disc.Name, _backupFolder) is { IsRunning: true })
+        if (FindJob(disc.Name, _backupFolder) is not { } job) return;
+        if (job.IsRunning)
         {
-            StatusText.Text = $"{disc.Name} is being read. Mark it complete once it finishes.";
+            StatusText.Text = $"{disc.Name} is busy. Complete it once its job finishes.";
             return;
         }
 
-        var notRipped = TitleNaming.NamedNotRipped(disc);
-        if (notRipped.Count > 0)
+        var toRip = TitleNaming.NamedNotRipped(disc).OrderBy(t => t.Number).ToList();
+        var moveIso = !AppSettings.Instance.DisableMoveCompleted &&
+                      DiscStore.BackupExists(DiscStore.IsoPath(_backupFolder, disc.Name));
+        if (toRip.Count == 0)
+        {
+            if (moveIso &&
+                !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be moved to Completed.", "Complete"))
+                return;
+            if (MarkComplete(disc, moveIso))
+                StatusText.Text = moveIso ? $"{disc.Name} is complete; its ISO was moved to Completed." : $"{disc.Name} is complete.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_output) || !Directory.Exists(_output))
+        {
+            MessageBox.Show("Choose an Output Directory to rip into first.", "Complete",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (MakeMkvPathOrWarn() is not { } makeMkv) return;
+
+        var backupFolder = _backupFolder;
+        var output       = _output;
+        var backup       = DiscStore.IsoPath(backupFolder, disc.Name);
+        if (!DiscStore.BackupExists(backup))
+        {
+            MessageBox.Show($"{disc.Name} has no backup to rip: {backup} was not found.", "Complete",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var noFolder = toRip.Where(t => TitleNaming.MovieFolder(t, disc).Length == 0).ToList();
+        if (noFolder.Count > 0)
         {
             MessageBox.Show(
-                $"These named titles have not been ripped yet:\n{string.Join("\n", notRipped.Select(t => $"Title {t.Number}: {t.Name}"))}",
-                "Cannot Complete",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                $"Titles {string.Join(", ", noFolder.Select(t => t.Number))} have no movie name to make their folder from. " +
+                "Type the movie's name above the title list, or Find it, and Apply.",
+                "Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        var iso       = DiscStore.IsoPath(_backupFolder, disc.Name);
-        var completed = DiscStore.CompletedPath(_backupFolder, disc.Name);
-        var moveIso   = !AppSettings.Instance.DisableMoveCompleted && DiscStore.BackupExists(iso);
-        if (moveIso &&
-            !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be moved to Completed.", "Complete"))
+        var items = toRip
+            .Select(t => new RipItem(t, Path.Combine(output, TitleNaming.MovieFolder(t, disc), t.Name + ".mkv")))
+            .ToList();
+
+        var existing = items.Where(i => File.Exists(i.Target)).Select(i => i.Target).ToList();
+        if (existing.Count > 0 &&
+            !Confirm($"These files already exist:\n{string.Join("\n", existing)}\n\nOverwrite them?", "Complete"))
             return;
 
+        var folders = items.Select(i => Path.GetDirectoryName(i.Target)!)
+                           .Distinct(StringComparer.OrdinalIgnoreCase)
+                           .ToList();
+        var question = $"Rip {Count(items.Count, "title")} into:\n{string.Join("\n", folders)}\n\n" +
+                       $"and mark {disc.Name} complete?" +
+                       (moveIso ? " Its ISO will be moved to Completed." : "");
+        if (!ConfirmDialog.Show(Window.GetWindow(this), question, "Complete")) return;
+
+        string logPath;
+        try
+        {
+            logPath = Path.Combine(TitleNaming.LogFolder(disc, backupFolder), MakeMkvRip.LogFileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(ex.Message, "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        if (ReferenceEquals(_playerDisc, disc)) ClosePlayer();
+
+        job.Begin();
+        _busyIsos.Add(backup);
+        job.Status = $"(1/{items.Count}) ripping";
+        UpdateForJob(disc);
+
+        // Created here, on the UI thread, so its callbacks come back to it.
+        var progress = new Progress<RipProgress>(p =>
+        {
+            if (job.IsRunning) job.Status = $"({p.Index}/{p.Count}) ripping {p.Fraction:P0}";
+        });
+
+        // After each title: the record is saved, and the title's row (if the
+        // disc is still listed) shows green or red.
+        void TitleDone(TitleRecord title)
+        {
+            DiscStore.Save(backupFolder, disc);
+            Dispatcher.Invoke(() =>
+                TitleRows.FirstOrDefault(r => ReferenceEquals(r.Title, title))?.RipChanged());
+        }
+
+        var cancelled = false;
+        string? error = null;
+        try
+        {
+            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, disc, backup, output, logPath, items, progress, TitleDone, job.Token));
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            _busyIsos.Remove(backup);
+        }
+
+        var ripped = items.Where(i => i.Title.FileName != null).ToList();
+        var failed = items.Where(i => i.Title.RipError != null).ToList();
+
+        if (cancelled)
+        {
+            job.Finish("Cancelled.", false);
+            UpdateForJob(disc);
+            MessageBox.Show($"The rip of {disc.Name} was cancelled. {ripped.Count} of {items.Count} titles ripped.",
+                            "Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (error != null)
+        {
+            job.Finish(error, true);
+            UpdateForJob(disc);
+            MessageBox.Show(error, "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        if (failed.Count > 0)
+        {
+            job.Finish($"{ripped.Count} of {items.Count} ripped, {failed.Count} failed", true);
+            UpdateForJob(disc);
+            MessageBox.Show(
+                $"{disc.Name} is not complete: {ripped.Count} of {items.Count} titles ripped.\n\n" +
+                string.Join("\n", failed.Select(i => $"Title {i.Title.Number}: {i.Title.RipError}")) +
+                $"\n\nDetails are in {logPath}. Complete again rips only the titles not yet ripped.",
+                "Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        job.Finish(RecordCounts(disc), false);
+        UpdateForJob(disc);
+        if (!MarkComplete(disc, moveIso)) return;
+        MessageBox.Show(
+            $"{disc.Name} is complete. {Count(ripped.Count, "title")} ripped into:\n{string.Join("\n", folders)}" +
+            (moveIso ? "\n\nIts ISO was moved to Completed." : ""),
+            "Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    // Marks the disc complete. Its backup moves from ISO\ to Completed\
+    // first, the way Remux moves a finished folder, when `moveIso`; the move
+    // comes before the mark, so a move that fails changes nothing. The row
+    // stays. False, after saying why, when it could not be done.
+    private bool MarkComplete(DiscRecord disc, bool moveIso)
+    {
+        var iso       = DiscStore.IsoPath(_backupFolder, disc.Name);
+        var completed = DiscStore.CompletedPath(_backupFolder, disc.Name);
         try
         {
             if (moveIso)
@@ -1199,14 +1617,27 @@ public partial class RipView : UserControl
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             MessageBox.Show(ex.Message, "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
+            return false;
         }
 
-        TitleList.IsReadOnly = true;
-        StatusText.Text = moveIso ? $"{disc.Name} is complete; its ISO was moved to Completed." : $"{disc.Name} is complete.";
         UpdateJobRow(disc);
+        UpdateForJob(disc);
+        return true;
+    }
+
+    // The disc's title list, if listed, after its job started or stopped or
+    // it was marked complete: a disc with a running job, or a complete one,
+    // can't be named.
+    private void UpdateForJob(DiscRecord disc)
+    {
+        if (!ReferenceEquals(_selectedDisc, disc)) return;
+        TitleList.IsReadOnly = disc.Complete || IsBusy(disc);
+        UpdateDiscHeader();
         UpdatePanelButtons();
     }
+
+    // A job (info or rip) is running on the disc.
+    private bool IsBusy(DiscRecord disc) => FindJob(disc.Name, _backupFolder) is { IsRunning: true };
 
     // Edit on a complete disc: back to Naming, with the titles editable. A
     // backup in Completed\ moves back to ISO\ first, so the player can play
@@ -1236,6 +1667,7 @@ public partial class RipView : UserControl
         }
 
         TitleList.IsReadOnly = false;
+        UpdateDiscHeader();
         StatusText.Text = $"{disc.Name} is open for editing.";
         UpdateJobRow(disc);
         UpdatePanelButtons();
@@ -1509,7 +1941,8 @@ public static class RipColors
     public static readonly Color BackupFill = Color.FromArgb(0x59, 0x43, 0xA0, 0x47);
     public static readonly Color Failed     = Color.FromArgb(0x59, 0xD6, 0x45, 0x45);
 
-    public static readonly SolidColorBrush FailedRow = Frozen(new SolidColorBrush(Failed));
+    public static readonly SolidColorBrush FailedRow  = Frozen(new SolidColorBrush(Failed));
+    public static readonly SolidColorBrush RippedCell = Frozen(new SolidColorBrush(BackupFill));
 
     private static T Frozen<T>(T brush) where T : Freezable
     {

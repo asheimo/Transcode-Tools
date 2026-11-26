@@ -35,7 +35,6 @@
 
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
-        <local:InverseBoolConverter x:Key="InverseBool"/>
 
         <!-- Right-click menu on a disc row. x:Shared="False" gives each row
              its own instance; one shared ContextMenu can only have one parent.
@@ -233,15 +232,19 @@
 
             <!-- Discs: one row per disc in the Backup folder, rebuilt from disk
                  when a Backup folder loads. Selecting a row does nothing more
-                 than select it. Status is Ready or Playing (a running or
-                 failed job's message while there is one); Tracks is the number
-                 of titles VLC lists, once the disc has been loaded. Load Disc
-                 plays the disc and lists its titles below; Stop stops it. The
-                 right-click menu opens the disc's folder or cancels its job. -->
+                 than select it, except on a disc whose job runs: that lists its
+                 titles below, locked, without playing it. Status is Ready or
+                 Playing (a running or failed job's message while there is one);
+                 Tracks is the number of titles VLC lists, once the disc has been
+                 loaded. Load Disc plays the disc and lists its titles below;
+                 Stop stops it; Cancel, shown while the disc's job runs, stops
+                 the job. The right-click menu opens the disc's folder or
+                 cancels its job. -->
             <ListView Grid.Row="2" Grid.Column="2"
                       x:Name="JobList"
                       SelectionMode="Single"
                       ItemContainerStyle="{StaticResource JobRowStyle}"
+                      SelectionChanged="JobList_SelectionChanged"
                       ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListView.View>
                     <GridView>
@@ -258,14 +261,13 @@
                         </GridViewColumn>
                         <GridViewColumn Header="Tracks" Width="60"
                                         DisplayMemberBinding="{Binding Tracks, TargetNullValue=''}"/>
-                        <!-- Load Disc / Stop. Disabled while the disc's chain runs. -->
+                        <!-- Load Disc / Stop, or Cancel while the disc's job runs. -->
                         <GridViewColumn Header="" Width="110">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
                                     <Button Content="{Binding PlayText}"
                                             Style="{StaticResource FlatButton}"
                                             Padding="12,2"
-                                            IsEnabled="{Binding IsRunning, Converter={StaticResource InverseBool}}"
                                             Click="PlayButton_Click"/>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
@@ -358,21 +360,66 @@
                   Margin="0,0,0,6"
                   Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="320"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
+                <!-- The disc's name: the movie's name, typed to fix a badly
+                     labelled disc. Shows the volume label until changed. It is
+                     what Find searches with and what the main title is named
+                     from. Hidden on a Multiple Titles disc, where each main
+                     title takes its own name in the list. -->
+                <TextBox Grid.Column="0"
+                         x:Name="DiscNameBox"
+                         FontSize="13"
+                         FontWeight="SemiBold"
+                         VerticalContentAlignment="Center"
+                         Padding="6,2"
+                         ToolTip="The movie's name. Find searches TMDB with it."
+                         TextChanged="DiscNameBox_TextChanged"/>
+                <!-- Takes the name box's place on a Multiple Titles disc, to
+                     say where each movie's name and match are made. -->
                 <TextBlock Grid.Column="0"
-                           x:Name="SelectedDiscName"
+                           x:Name="MultipleTitlesHint"
+                           Text="Select a main title, type its movie name in the Name column, then click Find."
                            Foreground="{DynamicResource ForegroundColor}"
-                           FontSize="13"
-                           FontWeight="SemiBold"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Visibility="Collapsed"/>
+                <!-- Searches TMDB for the disc's name, or on a Multiple Titles
+                     disc for the selected main title's name. -->
+                <Button Grid.Column="1"
+                        x:Name="FindButton"
+                        Content="Find"
+                        Style="{StaticResource FlatButton}"
+                        Padding="14,3"
+                        Margin="8,0,0,0"
+                        Click="Find_Click"/>
+                <CheckBox Grid.Column="2"
+                          x:Name="MultipleTitlesCheck"
+                          Content="Multiple Titles"
+                          VerticalAlignment="Center"
+                          Margin="12,0,0,0"
+                          ToolTip="The disc holds more than one movie: each main title gets its own name and match."
+                          Checked="MultipleTitles_Changed"
+                          Unchecked="MultipleTitles_Changed"/>
+                <!-- The TMDB match: the disc's, or the selected main title's on
+                     a Multiple Titles disc. -->
+                <TextBlock Grid.Column="3"
+                           x:Name="MatchText"
+                           Foreground="{DynamicResource SubtleForeground}"
+                           FontSize="12"
+                           Margin="12,0,8,0"
                            VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis"/>
                 <!-- Saves every changed row's name and type to the disc's record.
                      Enabled only while there is a change. On a complete disc it
                      reads Edit and reopens the disc. -->
-                <Button Grid.Column="1"
+                <Button Grid.Column="4"
                         x:Name="ApplyButton"
                         Content="Apply"
                         Style="{StaticResource AccentButton}"
@@ -381,7 +428,7 @@
                         Click="Apply_Click"/>
                 <!-- Marks the disc complete. Disabled while there are changes
                      not yet applied, and on a disc already complete. -->
-                <Button Grid.Column="2"
+                <Button Grid.Column="5"
                         x:Name="CompleteButton"
                         Content="Complete"
                         Style="{StaticResource AccentButton}"
@@ -405,8 +452,11 @@
             <!-- One row per title MakeMKV's info run joined, in title order,
                  from the disc's record. The Name cell edits in place (one click
                  or F2, Enter to keep, Esc to undo) and the Type dropdown sets
-                 Main title or a Plex extras type. A click anywhere else in the
-                 row only selects it. Runtime is fixed-width and centred. -->
+                 Main title, Edition or a Plex extras type. A main title's Name
+                 cell shows its whole name greyed and doesn't edit, except on a
+                 Multiple Titles disc; an empty cell shows a hint, greyed. A
+                 click anywhere else in the row only selects it. Runtime is
+                 fixed-width and centred. -->
             <DataGrid Grid.Row="1"
                       x:Name="TitleList"
                       Visibility="Collapsed"
@@ -414,29 +464,73 @@
                       SelectionMode="Single"
                       SelectionUnit="FullRow"
                       ScrollViewer.VerticalScrollBarVisibility="Auto"
+                      BeginningEdit="TitleList_BeginningEdit"
                       PreparingCellForEdit="TitleList_PreparingCellForEdit"
-                      CellEditEnding="TitleList_CellEditEnding">
+                      CellEditEnding="TitleList_CellEditEnding"
+                      SelectionChanged="TitleList_SelectionChanged">
                 <DataGrid.Columns>
+                    <!-- Green once the title has ripped, red when its rip
+                         failed (the reason is in the row's tooltip). -->
                     <DataGridTextColumn Header="#" Width="50" IsReadOnly="True"
-                                        Binding="{Binding Number}"/>
+                                        Binding="{Binding Number}">
+                        <DataGridTextColumn.CellStyle>
+                            <Style TargetType="DataGridCell"
+                                   BasedOn="{StaticResource {x:Type DataGridCell}}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding RipState}" Value="Ripped">
+                                        <Setter Property="Background" Value="{x:Static local:RipColors.RippedCell}"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding RipState}" Value="Failed">
+                                        <Setter Property="Background" Value="{x:Static local:RipColors.FailedRow}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGridTextColumn.CellStyle>
+                    </DataGridTextColumn>
                     <DataGridTextColumn Header="Runtime" Width="80" IsReadOnly="True" CanUserResize="False"
                                         Binding="{Binding Runtime}"
                                         HeaderStyle="{StaticResource CenteredColumnHeader}"
                                         ElementStyle="{StaticResource CenteredCellText}"/>
-                    <DataGridTextColumn x:Name="NameColumn" Header="Name" Width="*"
-                                        Binding="{Binding Name}"
-                                        EditingElementStyle="{StaticResource DataGridEditingTextBox}">
-                        <DataGridTextColumn.CellStyle>
+                    <!-- Shows ShownName; edits Name. The edit box's text reaches
+                         the row only when the edit is kept
+                         (TitleList_CellEditEnding), so Esc undoes it. -->
+                    <DataGridTemplateColumn x:Name="NameColumn" Header="Name" Width="*">
+                        <DataGridTemplateColumn.CellStyle>
                             <Style TargetType="DataGridCell"
                                    BasedOn="{StaticResource {x:Type DataGridCell}}">
                                 <!-- One click in a Name cell starts editing it -->
                                 <EventSetter Event="PreviewMouseLeftButtonDown"
                                              Handler="NameCell_PreviewMouseLeftButtonDown"/>
                             </Style>
-                        </DataGridTextColumn.CellStyle>
-                    </DataGridTextColumn>
-                    <!-- Main title or a Plex extras type. Empty until chosen;
-                         disabled on a complete disc. -->
+                        </DataGridTemplateColumn.CellStyle>
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding ShownName}"
+                                           VerticalAlignment="Center"
+                                           Margin="2,0"
+                                           TextTrimming="CharacterEllipsis">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSubtle}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource SubtleForeground}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                        <DataGridTemplateColumn.CellEditingTemplate>
+                            <DataTemplate>
+                                <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=Explicit}"
+                                         Style="{StaticResource DataGridEditingTextBox}"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellEditingTemplate>
+                    </DataGridTemplateColumn>
+                    <!-- Main title, Edition or a Plex extras type. Empty until
+                         chosen; disabled on a complete disc and while a job
+                         runs on the disc. -->
                     <DataGridTemplateColumn Header="Type" Width="160" CanUserResize="False">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>

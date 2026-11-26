@@ -3,7 +3,7 @@
      ============================================================
      Tabbed preferences window. Six tabs:
        1. Tool Paths   — external executable paths
-       2. Rip          — extras types
+       2. Rip          — extras types, TMDB token
        3. Remux        — MKVMerge and RoboCopy defaults
        4. Encode       — GPU vendor, presets, quality flags, HEVC default
        5. File Management — title case, resolution append, auto-move
@@ -148,7 +148,8 @@
 
             <!-- ════════════════════════════════════════════════════
                  TAB 2 — RIP
-                 Which Plex extras types the naming list offers.
+                 Which Plex extras types the naming list offers, and the
+                 user's TMDB token for Find.
                  ════════════════════════════════════════════════════ -->
             <TabItem Header="Rip">
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -163,6 +164,19 @@
                         <TextBlock Style="{StaticResource HintText}"
                                    Margin="22,0,0,10"
                                    Text="Main title is always offered. A file that already has a type keeps it in its list."/>
+
+                        <!-- The user's own TMDB token, used by Find in Rip mode -->
+                        <TextBlock Text="TMDB Read Access Token"
+                                   Style="{StaticResource PrefLabel}"
+                                   Margin="0,12,0,8"/>
+                        <TextBox x:Name="TbxTmdbToken"
+                                 VerticalContentAlignment="Center"
+                                 Padding="6,4"
+                                 Margin="22,0,0,4"/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Margin="22,0,0,10"
+                                   TextWrapping="Wrap"
+                                   Text="Used by Find to look up movies on TMDB. Use your own token: the API Read Access Token from your account's API settings on themoviedb.org, not the shorter API Key."/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

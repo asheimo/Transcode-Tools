@@ -628,12 +628,25 @@ public partial class MainWindow : Window
         }
     }
 
+    // Plex tags such as {tmdb-9334} and {edition-Extended}: left exactly as
+    // written by title case, since Plex reads them as typed.
+    private static readonly Regex PlexTag = new(@"\{[^{}]*\}", RegexOptions.Compiled);
+
+    // Stands in for a Plex tag while the rest of the name is title cased.
+    // A private-use character: case changes leave it alone.
+    private const char TagMark = '\uE000';
+
     // Applies ToTitleCase to the title portion of a folder name.
     // Splits on the last dash to preserve category labels (e.g. "-featurette").
-    // Restores acronyms that ToTitleCase would mangle.
+    // Restores acronyms that ToTitleCase would mangle. Plex tags in braces
+    // are lifted out first and put back unchanged, so a dash inside one
+    // ({tmdb-9334}) is never taken for the category dash.
     private static string ApplyTitleCaseToFolderName(
         string name, TextInfo ti, List<string> acronyms)
     {
+        var tags = PlexTag.Matches(name).Select(m => m.Value).ToList();
+        name = PlexTag.Replace(name, TagMark.ToString());
+
         // Split on last dash — preserve label if it's a known category
         // For folder names we don't strip categories, but we do preserve
         // anything after the last dash as-is.
@@ -662,7 +675,13 @@ public partial class MainWindow : Window
                 acronym, RegexOptions.IgnoreCase);
         }
 
-        return corrected + labelPart;
+        var result = corrected + labelPart;
+        foreach (var tag in tags)
+        {
+            var at = result.IndexOf(TagMark);
+            result = result[..at] + tag + result[(at + 1)..];
+        }
+        return result;
     }
 
     // Shows the title case summary dialog with per-item checkboxes.
@@ -3080,8 +3099,10 @@ public partial class MainWindow : Window
 
     private void About_Click(object sender, RoutedEventArgs e)
     {
-        MessageBox.Show("Transcode Tools\nModern WPF Edition", "About",
-            MessageBoxButton.OK, MessageBoxImage.Information);
+        // The TMDB notice is required by TMDB's API terms (Rip mode's Find).
+        MessageBox.Show("Transcode Tools\nModern WPF Edition\n\n" +
+                        "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+            "About", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void Preferences_Click(object sender, RoutedEventArgs e) => OpenPreferences();

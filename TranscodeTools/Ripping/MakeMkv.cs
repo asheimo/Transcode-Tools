@@ -48,14 +48,16 @@ public static class MakeMkv
     // arrives, on the thread reading MakeMKV's output. Throws
     // MakeMkvException if it cannot be started, OperationCanceledException
     // on cancel (the process is killed and waited for first, so the caller
-    // can clean up its files).
+    // can clean up its files). `onStarted`, when given, is handed the process
+    // once it has started (RipMonitor samples its CPU).
     public static async Task<MakeMkvResult> RunAsync(
         string makeMkvPath,
         IReadOnlyList<string> args,
         StreamWriter log,
         IProgress<MakeMkvProgress>? progress,
         CancellationToken token,
-        Action<string>? onLine = null)
+        Action<string>? onLine = null,
+        Action<Process>? onStarted = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -114,6 +116,7 @@ public static class MakeMkv
         {
             throw new MakeMkvException($"MakeMKV could not be started from {makeMkvPath}: {ex.Message}");
         }
+        onStarted?.Invoke(process);
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();

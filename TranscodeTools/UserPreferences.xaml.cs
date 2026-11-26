@@ -39,6 +39,7 @@ public partial class UserPreferences : Window
         string MKVMerge_Path,
         string MakeMKV_Path,
         List<string> RipHiddenExtraTypes,
+        string TmdbReadAccessToken,
         string MKVMerge_Defaults,
         string MKVMerge_Options,
         string RoboCopy_Defaults,
@@ -80,6 +81,7 @@ public partial class UserPreferences : Window
             s.MKVMerge_Path,
             s.MakeMKV_Path,
             s.RipHiddenExtraTypes.ToList(),
+            s.TmdbReadAccessToken,
             s.MKVMerge_Defaults,
             s.MKVMerge_Options,
             s.RoboCopy_Defaults,
@@ -143,6 +145,7 @@ public partial class UserPreferences : Window
                 Margin              = new Thickness(0, 0, 0, 4),
             });
         }
+        TbxTmdbToken.Text = s.TmdbReadAccessToken;
 
         // Encode tab — vendor selector (triggers panel swap via SelectionChanged)
         CbxGpuVendor.SelectedItem = s.GpuVendor;
@@ -215,6 +218,7 @@ public partial class UserPreferences : Window
             .Where(c => c.IsChecked != true)
             .Select(c => (string)c.Tag)
             .ToList();
+        s.TmdbReadAccessToken = TbxTmdbToken.Text.Trim();
 
         // Encode
         s.GpuVendor = CbxGpuVendor.SelectedItem as string ?? "NVIDIA";
@@ -293,6 +297,7 @@ public partial class UserPreferences : Window
         s.MKVMerge_Path           = _snapshot.MKVMerge_Path;
         s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
         s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
+        s.TmdbReadAccessToken     = _snapshot.TmdbReadAccessToken;
         s.MKVMerge_Defaults       = _snapshot.MKVMerge_Defaults;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;
         s.RoboCopy_Defaults       = _snapshot.RoboCopy_Defaults;

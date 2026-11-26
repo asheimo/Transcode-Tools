@@ -1,13 +1,14 @@
 // ============================================================
 // RipJob.cs
 // ------------------------------------------------------------
-// One row in the disc list, and the info job behind it.
+// One row in the disc list, and the job behind it: the info job, or
+// Complete's rip (RipView.Complete_Click).
 //
 // One row per disc in the Backup folder: added when a disc's backup
 // completes, and rebuilt from disk when a Backup folder loads (see
 // RipView.RebuildJobs). The row shows Ready or Playing, the number
 // of titles VLC lists once the disc has been loaded (Tracks), and one
-// button, Load Disc / Stop. Step is the disc's next step (Info,
+// button: Load Disc / Stop, or Cancel while the disc's job runs. Step is the disc's next step (Info,
 // Naming, then Complete), kept for Hide complete discs.
 //
 // The info job runs by itself after a backup, and on a Backup folder
@@ -104,7 +105,12 @@ public sealed class RipJob : INotifyPropertyChanged
         : IsPlaying          ? "Playing"
         :                      "Ready";
 
-    public string PlayText => IsPlaying ? "Stop" : "Load Disc";
+    // The row's button: Cancel while the job runs, the way the drive row's
+    // Backup button turns to Cancel during a backup.
+    public string PlayText =>
+        IsRunning ? "Cancel"
+        : IsPlaying ? "Stop"
+        : "Load Disc";
 
     private JobState _state = JobState.Ready;
     public JobState State
@@ -117,6 +123,7 @@ public sealed class RipJob : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsRunning));
             OnPropertyChanged(nameof(ShownStatus));
+            OnPropertyChanged(nameof(PlayText));
         }
     }
 
