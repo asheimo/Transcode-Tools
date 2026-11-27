@@ -8,7 +8,7 @@
        drives box        |  disc list (the jobs list)
        player
        the selected disc's titles
-       status line       |  Hide complete discs
+       status line
 
      Splitters sit between the top band and the player, and between
      the player and the titles, so either can be given more of the
@@ -320,7 +320,13 @@
             </Border.Style>
             <Grid>
                 <vlc:VideoView x:Name="PlayerVideo">
-                    <Grid Background="#01000000"
+                    <!-- Collapsed while Rip mode is hidden (RipView's
+                         IsVisibleChanged): the overlay lives in LibVLCSharp's
+                         own floating window, which only hides when the
+                         VideoView unloads, and a mode switch only collapses
+                         the view. -->
+                    <Grid x:Name="PlayerOverlay"
+                          Background="#01000000"
                           PreviewKeyDown="Player_PreviewKeyDown"
                           MouseDown="Player_MouseDown">
                         <Border x:Name="PlayerCover"
@@ -469,8 +475,10 @@
                       CellEditEnding="TitleList_CellEditEnding"
                       SelectionChanged="TitleList_SelectionChanged">
                 <DataGrid.Columns>
-                    <!-- Green once the title has ripped, red when its rip
-                         failed (the reason is in the row's tooltip). -->
+                    <!-- Solid green once the title has ripped, solid red when
+                         its rip failed (the reason is in the row's tooltip),
+                         white number. Solid, so a selected row's blue doesn't
+                         mix into it. -->
                     <DataGridTextColumn Header="#" Width="50" IsReadOnly="True"
                                         Binding="{Binding Number}">
                         <DataGridTextColumn.CellStyle>
@@ -479,9 +487,11 @@
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding RipState}" Value="Ripped">
                                         <Setter Property="Background" Value="{x:Static local:RipColors.RippedCell}"/>
+                                        <Setter Property="Foreground" Value="White"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding RipState}" Value="Failed">
-                                        <Setter Property="Background" Value="{x:Static local:RipColors.FailedRow}"/>
+                                        <Setter Property="Background" Value="{x:Static local:RipColors.FailedCell}"/>
+                                        <Setter Property="Foreground" Value="White"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -556,25 +566,13 @@
             </DataGrid>
         </Grid>
 
-        <!-- Status line, with Hide complete discs at its right end. The box
-             filters complete discs out of the disc list; saved in settings. -->
-        <Grid Grid.Row="5" Margin="0,6,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0"
-                       x:Name="StatusText"
-                       Foreground="{DynamicResource SubtleForeground}"
-                       FontSize="12"
-                       VerticalAlignment="Center"
-                       TextTrimming="CharacterEllipsis"/>
-            <CheckBox Grid.Column="1"
-                      x:Name="HideCompleteCheck"
-                      Content="Hide complete discs"
-                      Margin="12,0,0,0"
-                      Checked="HideComplete_Changed"
-                      Unchecked="HideComplete_Changed"/>
-        </Grid>
+        <!-- Status line -->
+        <TextBlock Grid.Row="5"
+                   x:Name="StatusText"
+                   Margin="0,6,0,0"
+                   Foreground="{DynamicResource SubtleForeground}"
+                   FontSize="12"
+                   VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis"/>
     </Grid>
 </UserControl>

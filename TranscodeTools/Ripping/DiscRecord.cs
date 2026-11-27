@@ -91,7 +91,17 @@ public sealed class TitleRecord
     public long   SourceBytes  { get; set; }        // TINFO field 11: title size on the disc
     public string? RipName     { get; set; }        // TINFO field 27: the name MakeMKV gives this title's rip
 
-    // The chapter check passed: MakeMKV's count against the disc's own.
+    // Blu-ray: some playlist on the disc plays this title, and the playlist
+    // made of exactly this title: the one MakeMKV built it from, or for a
+    // title MakeMKV built from a clip, the playlist of that clip alone
+    // (null when the clip is only played inside longer playlists). See
+    // MakeMkvInfo. A title no playlist plays is hidden from the list.
+    public bool    OnPlaylist   { get; set; }
+    public string? DiscPlaylist { get; set; }
+
+    // The info run's check passed: MakeMKV's chapter count against the
+    // disc's own, or for a Blu-ray title built from a clip, its runtime
+    // against its own playlist's.
     public bool Verified { get; set; }
 
     // For a play-all title: the titles whose runtimes add up to this one.

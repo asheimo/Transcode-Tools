@@ -6,9 +6,10 @@
 // The list is built from the disc's record: one NamingRow per title
 // MakeMKV's info run joined (it has a rip name) (IsListed). A copy
 // MakeMKV skipped gets no row of its own; a pick of it lands on the
-// kept title's row. On a Blu-ray a title built from a loose clip, not
-// a playlist, gets no row either (Andy, 2026-11-19: "if it's not on a
-// playlist we don't care"). Only the titles named here are ripped, by
+// kept title's row. On a Blu-ray a title no playlist on the disc plays
+// gets no row either (Andy, 2026-11-19: "if it's not on a playlist we
+// don't care"); MakeMKV's own label is not the test, since it labels
+// titles by clip that a playlist does play (MakeMkvInfo). Only the titles named here are ripped, by
 // Complete (MakeMkvRip), and a title left unnamed simply isn't. Once
 // ripped, or once its rip has failed, a row's # cell turns green or
 // red (RipState).
@@ -239,8 +240,21 @@ public sealed class NamingRow : INotifyPropertyChanged
             .Concat(TitleType.Extras.Where(t => shownExtras.Contains(t) || t == _appliedType))
             .ToList();
 
-        Disc.PropertyChanged += (_, _) => ShownChanged();
+        // The choices change only with the Multiple Titles box; raising them on
+        // any other change would hand the Type dropdown a new list mid-pick.
+        Disc.PropertyChanged += (_, e) =>
+        {
+            ShownChanged();
+            if (e.PropertyName == nameof(DiscIdentity.Multiple))
+                OnPropertyChanged(nameof(TypeChoices));
+        };
     }
+
+    // The one list offered on a Multiple Titles disc. Kept, not rebuilt per
+    // read: a new list each time is a new ItemsSource for the Type dropdown,
+    // which resets its selection, which sets Type, which raised TypeChoices
+    // again - the stack overflow of 2026-11-26.
+    private static readonly IReadOnlyList<TitleType> MainTitleOnly = new[] { TitleType.MainTitle };
 
     public string Number  => Title.Number.ToString();
     public string Runtime => Title.Duration;
@@ -277,20 +291,20 @@ public sealed class NamingRow : INotifyPropertyChanged
     public string Name
     {
         get => _name;
-        set { _name = value; Changed(); ShownChanged(); }
+        set { if (_name == value) return; _name = value; Changed(); ShownChanged(); }
     }
 
     // The Type dropdown's choices: Main title, Edition, then the shown
     // extras types; Main title only on a Multiple Titles disc.
     public IReadOnlyList<TitleType> TypeChoices =>
-        Disc.Multiple ? new[] { TitleType.MainTitle } : _allChoices;
+        Disc.Multiple ? MainTitleOnly : _allChoices;
 
     // Null until a type is chosen.
     private TitleType? _type;
     public TitleType? Type
     {
         get => _type;
-        set { _type = value; Changed(); ShownChanged(); }
+        set { if (_type == value) return; _type = value; Changed(); ShownChanged(); }
     }
 
     // On a Multiple Titles disc, the TMDB movie picked for this main title.
@@ -298,7 +312,7 @@ public sealed class NamingRow : INotifyPropertyChanged
     public TmdbMatch? Match
     {
         get => _match;
-        set { _match = value; Changed(); }
+        set { if (_match == value) return; _match = value; Changed(); }
     }
 
     // A main title on an ordinary disc: named from the disc's name, so
@@ -341,7 +355,6 @@ public sealed class NamingRow : INotifyPropertyChanged
         OnPropertyChanged(nameof(ShownName));
         OnPropertyChanged(nameof(IsNameLocked));
         OnPropertyChanged(nameof(IsSubtle));
-        OnPropertyChanged(nameof(TypeChoices));
     }
 
     private void Changed([CallerMemberName] string? name = null)
@@ -377,11 +390,13 @@ public static class TitleNaming
             .ToList();
 
     // A title the list shows: MakeMKV's info run joined it, it is not a
-    // copy MakeMKV skipped, and on a Blu-ray it was built from a playlist.
+    // copy MakeMKV skipped, and on a Blu-ray some playlist on the disc
+    // plays it. A record from before playlists were read (no OnPlaylist)
+    // counts the titles MakeMKV built from a playlist.
     public static bool IsListed(TitleRecord title, DiscRecord disc) =>
         title.RipName != null &&
         title.SameAs == null &&
-        (!disc.BluRay || MakeMkvInfo.PlaylistFile(title.Playlist) != null);
+        (!disc.BluRay || title.OnPlaylist || MakeMkvInfo.PlaylistFile(title.Playlist) != null);
 
     // The listed titles never named, for rip.log: whether anything worth
     // keeping gets left unnamed is read from these on real discs.

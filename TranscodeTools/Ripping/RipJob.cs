@@ -9,7 +9,7 @@
 // RipView.RebuildJobs). The row shows Ready or Playing, the number
 // of titles VLC lists once the disc has been loaded (Tracks), and one
 // button: Load Disc / Stop, or Cancel while the disc's job runs. Step is the disc's next step (Info,
-// Naming, then Complete), kept for Hide complete discs.
+// Naming, then Complete).
 //
 // The info job runs by itself after a backup, and on a Backup folder
 // load for a disc whose info never finished: for a DVD the title table

@@ -37,9 +37,23 @@
 // chapter at the very end of a title (a known MakeMKV behaviour; see
 // Known Issues in the reference doc); measured 2026-11-18, every
 // mismatch on five Blu-rays was MakeMKV one higher, never any other
-// difference. A row built from a loose clip has no playlist to check
-// against, so it stays unverified, with the reason in its note and the
-// log.
+// difference.
+//
+// A row MakeMKV built from a clip ("00024.m2ts") is still played by the
+// disc through a playlist: every such row on six Blu-rays measured
+// 2026-11-26 was in at least one .mpls (MakeMKV labels a title by its
+// clip when it builds it from the clip rather than from a playlist,
+// e.g. 1776's single trailers, of which it lists only the play-all
+// playlist). So the disc's own playlists are read (MplsReader) and each
+// such row is matched to them: it is on a playlist (TitleRecord.
+// OnPlaylist) when any playlist plays its clip, and its own playlist
+// (DiscPlaylist) is the lowest-numbered one made of that clip alone.
+// Its check is by runtime, not chapters: MakeMKV reports 0 chapters for
+// every clip row (a bare clip has no marks; measured on all 182), while
+// its runtime matched its own playlist's length within 1 second on all
+// 182 (MakeMKV prints whole seconds). A clip row played only inside
+// longer playlists has nothing of its own to check against and stays
+// unverified, with the reason in its note and the log.
 //
 // A title that fails its check stays Verified = false and is never
 // ripped (MakeMkvRip). Every title or row that could not be joined is
@@ -70,12 +84,14 @@ public static class MakeMkvInfo
     private const string SkippedAsEqualMessage = "3027";
 
     // "00800.mpls", or one with MakeMKV's suffix, "00006.mpls(1)".
+    private const string PlaylistExtension = ".mpls";
+    private const string ClipExtension     = ".m2ts";
+
     private static readonly Regex PlaylistSource =
         new(@"^(?<file>\d+\.mpls)(\(\d+\))?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // The playlist file a title was built from ("00006.mpls" for
-    // "00006.mpls(1)"), or null for a loose clip or no source. A Blu-ray
-    // title with none is hidden from the title list (TitleNaming.IsListed).
+    // "00006.mpls(1)"), or null for a clip or no source.
     public static string? PlaylistFile(string? source) =>
         source != null && PlaylistSource.Match(source) is { Success: true } m ? m.Groups["file"].Value : null;
 
@@ -293,19 +309,20 @@ public static class MakeMkvInfo
             return title;
         }).ToList();
 
+        var discPlaylists = ReadPlaylists(backupPath, log, problems);
+
         foreach (var (title, info) in record.Titles.Zip(titles))
         {
             token.ThrowIfCancellationRequested();
 
             if (PlaylistFile(info.Source) is not { } playlist)
             {
-                title.Note = info.Source.Length == 0
-                    ? "MakeMKV named no source for it, so its chapters could not be checked"
-                    : $"built from clip {info.Source}, with no playlist to check its chapters against";
-                problems.Add($"title {title.Number}: {title.Note}");
+                CheckClip(title, info, discPlaylists, log, problems);
                 continue;
             }
 
+            title.OnPlaylist   = true;
+            title.DiscPlaylist = playlist;
             progress.Report($"checking chapters of {info.Source}");
             var mpls = Path.Combine(backupPath, "BDMV", "PLAYLIST", playlist);
             title.Chapters = await PlaylistChapters.ReadAsync(mkvMergePath, mpls, token);
@@ -319,6 +336,72 @@ public static class MakeMkvInfo
                 title.Note = $"chapter mismatch: {info.Source} has {title.Chapters}, MakeMKV says {info.Chapters}";
         }
         return problems;
+    }
+
+    // Every playlist on the Blu-ray by file name, in name order. One that
+    // can't be read is reported and left out.
+    private static SortedDictionary<string, MplsPlaylist> ReadPlaylists(
+        string backupPath, StreamWriter log, List<string> problems)
+    {
+        var playlists = new SortedDictionary<string, MplsPlaylist>(StringComparer.OrdinalIgnoreCase);
+        var folder = Path.Combine(backupPath, "BDMV", "PLAYLIST");
+        foreach (var file in Directory.GetFiles(folder, "*" + PlaylistExtension))
+        {
+            try
+            {
+                playlists[Path.GetFileName(file)] = MplsReader.Read(file);
+            }
+            catch (InvalidDataException ex)
+            {
+                problems.Add($"{Path.GetFileName(file)} could not be read: {ex.Message}");
+            }
+        }
+        log.WriteLine($"{playlists.Count} playlists read from {folder}");
+        return playlists;
+    }
+
+    // A row MakeMKV built from a clip, or from no named source: matched to
+    // the disc's playlists and checked by runtime against the one made of
+    // its clip alone. See the header.
+    private static void CheckClip(
+        TitleRecord title, InfoTitle info, SortedDictionary<string, MplsPlaylist> playlists,
+        StreamWriter log, List<string> problems)
+    {
+        if (!info.Source.EndsWith(ClipExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            title.Note = info.Source.Length == 0
+                ? "MakeMKV named no source for it, so it could not be checked"
+                : $"built from {info.Source}, which is neither a playlist nor a clip";
+            problems.Add($"title {title.Number}: {title.Note}");
+            return;
+        }
+
+        var clip       = info.Source[..^ClipExtension.Length];
+        var containing = playlists.Where(p => p.Value.Clips.Contains(clip, StringComparer.OrdinalIgnoreCase)).ToList();
+        title.OnPlaylist = containing.Count > 0;
+        if (containing.Count == 0)
+        {
+            title.Note = $"built from clip {info.Source}, which no playlist on the disc plays";
+            problems.Add($"title {title.Number}: {title.Note}");
+            return;
+        }
+
+        var own = containing.FirstOrDefault(p => p.Value.Clips.Count == 1);
+        if (own.Key == null)
+        {
+            title.Note = $"built from clip {info.Source}, played only inside longer playlists " +
+                         $"({string.Join(", ", containing.Select(p => p.Key))}), so it can't be checked on its own";
+            problems.Add($"title {title.Number}: {title.Note}");
+            return;
+        }
+
+        title.DiscPlaylist = own.Key;
+        var length = own.Value.Length.TotalSeconds;
+        title.Verified = Math.Abs(info.Seconds - length) < 1;
+        log.WriteLine($"title {title.Number} {info.Source}: runtime {info.Seconds} s, {own.Key} {length:0.00} s" +
+                      (title.Verified ? "" : " - MISMATCH"));
+        if (!title.Verified)
+            title.Note = $"runtime mismatch: {own.Key} runs {length:0.00} s, MakeMKV says {info.Seconds} s";
     }
 
     // What every row adds to its title, on either kind of disc.

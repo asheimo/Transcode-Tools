@@ -209,10 +209,6 @@ public sealed class AppSettings
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public PictureFit RipPictureFit { get; set; } = PictureFit.Width;
 
-    // Hides complete discs (every file named or deleted) from Rip mode's
-    // disc list. The rows are only filtered out of view.
-    public bool RipHideComplete { get; set; }
-
     // The Plex extras types left out of the naming list's Type dropdown,
     // by suffix ("trailer"). Main title is always offered. Set on the Rip
     // tab of Preferences.

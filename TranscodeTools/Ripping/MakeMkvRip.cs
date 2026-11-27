@@ -24,7 +24,7 @@
 //
 // A title is rejected, and its reason kept on the title (RipError) and
 // logged, when: MakeMKV has no number for it; it failed the info run's
-// chapter check; MakeMKV can't be started or exits with an error; the
+// check (chapters, or runtime for a Blu-ray title built from a clip); MakeMKV can't be started or exits with an error; the
 // run leaves anything other than exactly one new file; or, on a DVD,
 // the file is outside 0.95-1.00 of the title's size on the disc (TINFO
 // field 11; measured 0.978-0.981 on DVD rips). A Blu-ray's ratio is
@@ -134,7 +134,7 @@ public static class MakeMkvRip
             ? "Every listed title is named."
             : $"Listed titles left unnamed ({unnamed.Count}):");
         foreach (var t in unnamed)
-            log.WriteLine($"  title {t.Number}  {t.Duration,8}  {t.Playlist ?? ""}");
+            log.WriteLine($"  title {t.Number}  {t.Duration,8}  {t.DiscPlaylist ?? t.Playlist ?? ""}");
     }
 
     // Rips one title to `target`. Null when it ripped; otherwise why not.
@@ -146,7 +146,7 @@ public static class MakeMkvRip
         if (title.MakeMkvTitle is not int makeMkvTitle)
             return "MakeMKV listed no title number for it";
         if (!title.Verified)
-            return title.Note.Length > 0 ? $"it failed the chapter check: {title.Note}" : "it failed the chapter check";
+            return title.Note.Length > 0 ? $"it failed the info run's check: {title.Note}" : "it failed the info run's check";
 
         var before = MkvFiles(outputFolder);
         var args = new[]

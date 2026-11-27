@@ -86,9 +86,15 @@ public sealed class DiscPlayer : IDisposable
 
     // Ends the open disc: playback stops, the Blu-ray log reader stops and the disc's pick tracking is
     // dropped, so the next Open starts clean. Safe to call with no disc open.
-    public void Close()
+    // VLC's Stop runs on a worker thread: stopping closes VLC's video window,
+    // which the UI thread owns, so a Stop called on the UI thread can wait
+    // forever for the UI thread to answer (the Rip view froze that way on
+    // 2026-11-26, switching from BLUES_BROTHERS_DOM to Picard). The rest
+    // runs back on the caller's (UI) thread once the stop is done. Open only
+    // after the returned task has finished.
+    public async Task CloseAsync()
     {
-        MediaPlayer.Stop();
+        await Task.Run(() => MediaPlayer.Stop());
         _bdLog.Stop();
         _picks?.Dispose();
         _picks = null;
