@@ -9,6 +9,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "docs", "docs", "{5708C2BE-C
 	ProjectSection(SolutionItems) = preProject
 		docs\Creating_a_Release.md = docs\Creating_a_Release.md
 		docs\Development_Rules.md = docs\Development_Rules.md
+		docs\Test_Plan.md = docs\Test_Plan.md
 		docs\TranscodeTools_Reference.md = docs\TranscodeTools_Reference.md
 	EndProjectSection
 EndProject

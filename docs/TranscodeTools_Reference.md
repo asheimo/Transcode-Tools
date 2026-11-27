@@ -195,10 +195,27 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Output file is renamed with a `[test-qsv]` or `[test-nvenc]` moniker (e.g. `Beetlejuice (1998)-480p [test-qsv].mkv`) and written to the normal output folder
 - If the user checks a second file while test mode is on, a warning is shown and test mode is cleared
 
+## Rip Mode — Complete
+
+- Complete stays disabled until the disc has names saved by Apply, and refuses a disc with none (2026-11-27)
+- Its confirm lists what has no TMDB match (the disc's name, or each main title on a Multiple Titles disc): those are named from the typed name with no year or id. A warning, not a block
+- Each title rips into its own folder, `<Output>\Ripping\<DISC>\t<N>\`, emptied first, so the one `.mkv` that appears there is that title's whatever else is ripping. It is renamed to its Plex name and moved into its movie folder, and the title's folder is deleted; a rejected or cancelled title's folder is deleted with whatever is in it. `Ripping\` is in the global exclusion list and is removed once empty
+- Every disc's Complete runs on its own, so several discs can rip at once. Preferences → Rip → *Titles ripped at once* sets how many of one disc's titles rip side by side (default 1). Each title's MakeMKV output reaches `rip.log` as one block when the title ends, so titles ripping together don't interleave
+
+## Errors and Settings Recovery
+
+- Errors the code expects are handled where they happen: the message says what failed and things are left as they were (2026-11-27)
+- An app-wide handler (`App.HookUnexpectedErrors`) catches whatever gets past that and appends it to `%LocalAppData%\TranscodeTools\crash.log`. Judged by type: a recoverable error (file, access, process, network, TMDB, MakeMKV, ISO mount, DVD read) shows a message and the app keeps running; anything else is a bug, so the app shows a message and closes, since its own data can no longer be trusted. An error on a background thread always ends the process; it is logged and shown first
+- Tasks started without being awaited go through `App.Forget`, so a failure in one reaches the handler straight away
+- `settings.json` is written to a temporary file and swapped into place. A file that can't be read whole is recovered setting by setting: when it still parses as JSON each setting is read on its own; when it is cut off, the lines are read for single-line values and complete lists. The damaged file is kept as `settings.json.bad-<date>`, a message lists the settings that went back to defaults, and Preferences opens to confirm or fix them
+- Rip mode's Apply writes `disc.json` first; only a saved record moves the rows on and writes `naming.log`. A failed save puts the record back and leaves every change showing. Complete moves the ISO, then saves; a failed save moves the ISO back. A `naming.log` or `player.log` that can't be written undoes nothing and is reported on the status line
+- libbluray's debug log, `bd_debug.log`, is in `%LocalAppData%\TranscodeTools`, not beside the exe
+
 ## Known Issues
 
 - **MakeMKV counts one chapter more than the Blu-ray playlist.** MakeMKV adds a chapter mark at the very end of a title, so on a Blu-ray its chapter count (TINFO field 8) is one higher than the playlist's own count from `mkvmerge -J`. Reported on the MakeMKV forum as an empty chapter at the end of Blu-ray rips (Ash vs Evil Dead S1, The Walking Dead S6, "seen this on a few blu-rays") and, for DVDs, as an extra chapter mark at the very end of each file since 1.10.3. Measured 2026-11-18 on five Blu-rays: every chapter mismatch was MakeMKV exactly one higher (BLUES_BROTHERS_DOM `00300`; LEGEND OF DRUNKEN MASTER `00001`, `00012`, `00022`; LOGICAL_VOLUME_ID `00002`, `00004`), never any other difference. The info stage's Blu-ray chapter check therefore accepts MakeMKV's count equal to mkvmerge's or one higher (`MakeMkvInfo`).
 - **Rip mode: no extras on a Multiple Titles disc.** A disc holding more than one movie (Multiple Titles ticked) takes main titles only; its extras can't be named, since there is no way yet to say which movie each belongs to. The box can't be ticked while any title is saved as an extra or edition.
+- **Rip mode: some Blu-ray clip titles can't be checked.** A title MakeMKV built from a clip is checked by runtime against the playlist made of that clip alone (MakeMKV reports 0 chapters for clips). A clip played only inside longer playlists has no such playlist, so it stays unverified and Complete rejects it with the reason. Measured 2026-11-26: 7 such titles on six test Blu-rays, all 1:00 or shorter.
 - **MakeMKV counts one chapter fewer than the DVD title table.** On a DVD MakeMKV drops the trailing menu-jump cell, so its count is TT_SRPT's or one fewer; the DVD chapter check accepts both.
 
 ## Active Backlog

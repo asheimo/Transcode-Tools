@@ -10,7 +10,10 @@
 // then keep watching for theme changes while the app runs.
 // ============================================================
 
+using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
 using Microsoft.Win32; // Needed to read the Windows registry
@@ -55,6 +58,78 @@ public partial class App : Application
 
     private const int SW_RESTORE = 9;  // Restore a minimised window
 
+    // ── Unexpected errors ────────────────────────────────────────────
+    // Errors the code expects are handled where they happen: what failed is
+    // said and things are left as they were. These handlers catch whatever
+    // gets past that, write it to crash.log and say so, judged by type
+    // (Andy, 2026-11-27): a recoverable error (a file, access, process,
+    // network or TMDB failure) leaves the app running; anything else is a
+    // bug, after which the app's own data can't be trusted, so it closes.
+    // An error on a background thread always ends the process (.NET does
+    // that); it is logged and shown first.
+
+    // The app's own working files (crash.log, the Blu-ray debug log).
+    // settings.json stays in AppData\Roaming (AppSettings).
+    public static string DataFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TranscodeTools");
+
+    public static string CrashLogPath => Path.Combine(DataFolder, "crash.log");
+
+    private void HookUnexpectedErrors()
+    {
+        DispatcherUnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            ReportUnexpected(e.Exception, closing: !IsRecoverable(e.Exception));
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            ReportUnexpected(e.ExceptionObject as Exception ?? new Exception($"{e.ExceptionObject}"), closing: true);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            e.SetObserved();
+            var ex = e.Exception.InnerExceptions.Count == 1 ? e.Exception.InnerExceptions[0] : e.Exception;
+            Dispatcher.BeginInvoke(() => ReportUnexpected(ex, closing: !IsRecoverable(ex)));
+        };
+    }
+
+    private static bool IsRecoverable(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or Win32Exception or HttpRequestException
+           or OperationCanceledException or TmdbException or MakeMkvException or IsoMountException
+           or DiscSourceException or IfoFormatException;
+
+    private static void ReportUnexpected(Exception ex, bool closing)
+    {
+        string details;
+        try
+        {
+            Directory.CreateDirectory(DataFolder);
+            File.AppendAllText(CrashLogPath,
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {(closing ? "closed" : "kept running")}{Environment.NewLine}" +
+                $"{ex}{Environment.NewLine}{Environment.NewLine}");
+            details = $"Details are in {CrashLogPath}.";
+        }
+        catch (Exception logEx) when (logEx is IOException or UnauthorizedAccessException)
+        {
+            details = $"The crash log could not be written: {logEx.Message}";
+        }
+
+        MessageBox.Show(
+            $"An unexpected error happened: {ex.Message}\n\n{details}" +
+            (closing ? "\n\nTranscodeTools will close." : ""),
+            "Unexpected Error",
+            MessageBoxButton.OK,
+            closing ? MessageBoxImage.Error : MessageBoxImage.Warning);
+
+        // On a background thread the process is already ending.
+        if (closing && Current?.Dispatcher.CheckAccess() == true)
+            Current.Shutdown(1);
+    }
+
+    // Starts a task nobody awaits so that a failure in it reaches
+    // DispatcherUnhandledException straight away, rather than when (or if)
+    // the garbage collector finds the faulted task. Call on the UI thread.
+    public static async void Forget(Task task) => await task;
+
     // OnStartup is called once when the application first launches.
     // It's the equivalent of Sub Main() or Form_Load in VB.NET.
     // "override" means we're replacing the base class version of this method.
@@ -88,6 +163,8 @@ public partial class App : Application
             Shutdown();
             return;
         }
+
+        HookUnexpectedErrors();
 
         // Always call the base class version first so WPF can do its own setup.
         // In VB.NET: MyBase.OnStartup(e)

@@ -40,6 +40,7 @@ public partial class UserPreferences : Window
         string MakeMKV_Path,
         List<string> RipHiddenExtraTypes,
         string TmdbReadAccessToken,
+        int    RipTitlesAtOnce,
         string MKVMerge_Defaults,
         string MKVMerge_Options,
         string RoboCopy_Defaults,
@@ -82,6 +83,7 @@ public partial class UserPreferences : Window
             s.MakeMKV_Path,
             s.RipHiddenExtraTypes.ToList(),
             s.TmdbReadAccessToken,
+            s.RipTitlesAtOnce,
             s.MKVMerge_Defaults,
             s.MKVMerge_Options,
             s.RoboCopy_Defaults,
@@ -146,6 +148,7 @@ public partial class UserPreferences : Window
             });
         }
         TbxTmdbToken.Text = s.TmdbReadAccessToken;
+        TbxRipTitlesAtOnce.Text = s.RipTitlesAtOnce.ToString();
 
         // Encode tab — vendor selector (triggers panel swap via SelectionChanged)
         CbxGpuVendor.SelectedItem = s.GpuVendor;
@@ -219,6 +222,8 @@ public partial class UserPreferences : Window
             .Select(c => (string)c.Tag)
             .ToList();
         s.TmdbReadAccessToken = TbxTmdbToken.Text.Trim();
+        if (int.TryParse(TbxRipTitlesAtOnce.Text, out var ripsAtOnce) && ripsAtOnce > 0)
+            s.RipTitlesAtOnce = ripsAtOnce;
 
         // Encode
         s.GpuVendor = CbxGpuVendor.SelectedItem as string ?? "NVIDIA";
@@ -298,6 +303,7 @@ public partial class UserPreferences : Window
         s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
         s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
         s.TmdbReadAccessToken     = _snapshot.TmdbReadAccessToken;
+        s.RipTitlesAtOnce         = _snapshot.RipTitlesAtOnce;
         s.MKVMerge_Defaults       = _snapshot.MKVMerge_Defaults;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;
         s.RoboCopy_Defaults       = _snapshot.RoboCopy_Defaults;
@@ -386,7 +392,7 @@ public partial class UserPreferences : Window
         => SaveSettings();
 
     // ── Input validation ─────────────────────────────────────────────
-    private void HistorySize_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+    private void DigitsOnly_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
     {
         e.Handled = !Regex.IsMatch(e.Text, @"^[0-9]+$");
     }

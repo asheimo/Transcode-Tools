@@ -43,7 +43,12 @@ public sealed class DiscPlayer : IDisposable
         _ui = SynchronizationContext.Current
             ?? throw new InvalidOperationException("DiscPlayer must be created on the UI Thread.");
         _debugLogPath = debugLogPath;
-        _bdLog = new BdLogReader(Path.Combine(AppContext.BaseDirectory, "bd_debug.log"), SendMessage);
+        // libbluray's debug log goes in the app's data folder: the exe's own
+        // folder can't be written once the app is installed under Program
+        // Files. libbluray takes the path as ANSI text (BdLogReader), so a
+        // user folder name outside the system code page would not reach it.
+        Directory.CreateDirectory(App.DataFolder);
+        _bdLog = new BdLogReader(Path.Combine(App.DataFolder, "bd_debug.log"), SendMessage);
         _bdLog.Failed += ex => Failed?.Invoke(ex);
 
         Core.Initialize(FindLibVlcFolder());

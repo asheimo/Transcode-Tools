@@ -53,7 +53,7 @@ public static class MakeMkv
     public static async Task<MakeMkvResult> RunAsync(
         string makeMkvPath,
         IReadOnlyList<string> args,
-        StreamWriter log,
+        TextWriter log,
         IProgress<MakeMkvProgress>? progress,
         CancellationToken token,
         Action<string>? onLine = null,

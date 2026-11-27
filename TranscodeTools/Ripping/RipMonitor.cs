@@ -114,7 +114,7 @@ public sealed class RipMonitor
 
     // The title's summary for rip.log: time, speed when its file is known,
     // then a line per drive and one for MakeMKV.
-    public void WriteSummary(StreamWriter log, int titleNumber, long? bytes)
+    public void WriteSummary(TextWriter log, int titleNumber, long? bytes)
     {
         var time = _clock.Elapsed;
         var head = $"title {titleNumber}: {time:h\\:mm\\:ss}";

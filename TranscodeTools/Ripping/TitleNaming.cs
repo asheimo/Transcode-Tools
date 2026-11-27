@@ -507,18 +507,20 @@ public static class TitleNaming
         return StripExtension(row.Name) + (row.Type is { IsExtra: true } t ? "-" + t.Suffix : "");
     }
 
-    // Saves the row's name on its title. The caller saves the record.
-    public static void Apply(NamingRow row, DiscRecord disc, string backupFolder)
+    // Puts the row's name on its title and returns the naming.log line for
+    // it. The caller saves the record, and only once that has worked moves
+    // the row on (Applied) and writes the line, so a failed save leaves the
+    // row showing its change.
+    public static string SetName(NamingRow row)
     {
         var old = row.Title.Name;
         row.Title.Name = TargetName(row);
         var ownMovie = row.Disc.Multiple && row.Type == TitleType.MainTitle;
         row.Title.MovieName = ownMovie ? StripExtension(row.Name).Trim() : null;
         row.Title.Tmdb      = ownMovie ? row.Match : null;
-        row.Applied();
-        Log(disc, backupFolder, old.Length == 0
+        return old.Length == 0
             ? $"title {row.Number} named \"{row.Title.Name}\""
-            : $"title {row.Number} renamed \"{old}\" -> \"{row.Title.Name}\"");
+            : $"title {row.Number} renamed \"{old}\" -> \"{row.Title.Name}\"";
     }
 
     // The named titles with no ripped file yet.

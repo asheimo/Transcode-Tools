@@ -14,8 +14,11 @@
 // ============================================================
 
 using System.IO;
+using System.Reflection;
 using System.Text.Json;          // Built-in JSON support in .NET 8
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace TranscodeTools;
 
@@ -214,6 +217,12 @@ public sealed class AppSettings
     // tab of Preferences.
     public List<string> RipHiddenExtraTypes { get; set; } = new();
 
+    // How many of a disc's titles Complete rips at once, each through its
+    // own folder (MakeMkvRip). Starts at 1, so nothing changes until the
+    // drive and CPU numbers RipMonitor records show more helps (Andy,
+    // 2026-11-27). Set on the Rip tab of Preferences.
+    public int RipTitlesAtOnce { get; set; } = 1;
+
     // The user's own TMDB API Read Access Token, used by Rip mode's Find
     // (Tmdb.cs). Each user brings their own; it is kept here in
     // settings.json, never in the repo. Set on the Rip tab of Preferences.
@@ -238,46 +247,133 @@ public sealed class AppSettings
             list.RemoveAt(list.Count - 1);
     }
 
+    // ── Damaged settings file ────────────────────────────────────────
+    // What Load could not read, for MainWindow to show once the window is
+    // up, then open Preferences to confirm or fix (Andy, 2026-11-27). Null
+    // when the file read cleanly or did not exist.
+    public static SettingsRecovery? Recovery { get; private set; }
+
+    private static readonly JsonSerializerOptions ReadOptions = new() { Converters = { new JsonStringEnumConverter() } };
+    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
+
+    // Save writes one setting per line, so a file cut off part way still
+    // holds whole lines: a single-line value (text, switch, number, null)...
+    private static readonly Regex ScalarLine = new(
+        @"^\s*""(?<name>\w+)"":\s*(?<value>""(?:[^""\\]|\\.)*""|true|false|null|-?\d+(?:\.\d+)?)\s*,?\s*$",
+        RegexOptions.Multiline | RegexOptions.Compiled);
+
+    // ...or a list, kept only when its closing bracket is there too.
+    private static readonly Regex ListBlock = new(
+        @"""(?<name>\w+)"":\s*(?<value>\[[^\[\]]*\])",
+        RegexOptions.Compiled);
+
     // Load() reads the JSON file from disk and deserialises it into
     // an AppSettings object. If the file doesn't exist yet (first run)
     // it returns a new AppSettings with all the default values above.
-    // "static" — called on the class, not an instance.
+    // A file that can't be read whole is recovered setting by setting
+    // (Recover), and kept aside as settings.json.bad-<date> so the next
+    // Save does not overwrite it.
     private static AppSettings Load()
     {
+        if (!File.Exists(SettingsPath)) return new AppSettings();
+
+        string json;
         try
         {
-            if (File.Exists(SettingsPath))
-            {
-                var json = File.ReadAllText(SettingsPath);
-                // JsonSerializer.Deserialize converts JSON text back into
-                // a C# object. The ?? at the end means "if result is null,
-                // use a new AppSettings() instead".
-                return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
-            }
+            json = File.ReadAllText(SettingsPath);
         }
-        catch { /* If anything goes wrong, fall through to defaults */ }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Recovery = new SettingsRecovery(null, null, ex.Message);
+            return new AppSettings();
+        }
 
-        return new AppSettings();
+        try
+        {
+            return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+        }
+        catch (JsonException)
+        {
+            // Recovered below.
+        }
+
+        var settings  = new AppSettings();
+        var defaulted = Recover(json, settings);
+
+        var keptAs = $"{SettingsPath}.bad-{DateTime.Now:yyyyMMdd_HHmmss}";
+        string? problem = null;
+        try
+        {
+            File.Move(SettingsPath, keptAs);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            keptAs  = null;
+            problem = ex.Message;
+        }
+
+        Recovery = new SettingsRecovery(defaulted, keptAs, problem);
+        return settings;
+    }
+
+    // Copies onto `settings` every setting the damaged file still holds a
+    // readable value for, and returns the names of the rest. When the file
+    // still parses as JSON each setting is read on its own, so one bad
+    // value costs only that setting; when it doesn't (cut off mid-write),
+    // the lines are read with ScalarLine and ListBlock.
+    private static List<string> Recover(string json, AppSettings settings)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            if (JsonNode.Parse(json) is JsonObject obj)
+                foreach (var (name, node) in obj)
+                    values[name] = node?.ToJsonString() ?? "null";
+        }
+        catch (JsonException)
+        {
+            foreach (Match m in ScalarLine.Matches(json)) values[m.Groups["name"].Value] = m.Groups["value"].Value;
+            foreach (Match m in ListBlock.Matches(json))  values[m.Groups["name"].Value] = m.Groups["value"].Value;
+        }
+
+        var defaulted = new List<string>();
+        foreach (var property in typeof(AppSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                                                    .Where(p => p.CanWrite))
+        {
+            if (values.TryGetValue(property.Name, out var raw))
+            {
+                try
+                {
+                    if (JsonSerializer.Deserialize(raw, property.PropertyType, ReadOptions) is { } value)
+                    {
+                        property.SetValue(settings, value);
+                        continue;
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Left at its default and listed.
+                }
+            }
+            defaulted.Add(property.Name);
+        }
+        return defaulted;
     }
 
     // Save() serialises the current settings to JSON and writes to disk.
     // "this" refers to the current instance — same as "Me" in VB.NET.
+    // Written to a temporary file first and then swapped into place, so a
+    // crash mid-write never leaves a half-written settings.json.
     public void Save()
     {
         try
         {
-            // Make sure the folder exists before trying to write the file.
-            // CreateDirectory does nothing if the folder already exists.
-            var dir = Path.GetDirectoryName(SettingsPath)!;
-            Directory.CreateDirectory(dir);
-
-            // JsonSerializerOptions controls how the JSON is formatted.
-            // WriteIndented = true makes it human-readable (pretty printed).
-            var options = new JsonSerializerOptions { WriteIndented = true };
-            var json = JsonSerializer.Serialize(this, options);
-            File.WriteAllText(SettingsPath, json);
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+            var temp = SettingsPath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, WriteOptions));
+            File.Move(temp, SettingsPath, overwrite: true);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             System.Windows.MessageBox.Show(
                 $"Could not save settings:\n{ex.Message}",
@@ -298,4 +394,10 @@ public sealed class AppSettings
         !string.IsNullOrWhiteSpace(MKVPropEdit_Path)  &&
         !string.IsNullOrWhiteSpace(MKVMerge_Path);
 }
+
+// What AppSettings.Load could not read. Defaulted: the settings put back to
+// their defaults; null when the file could not be read at all (Problem says
+// why). KeptAs: where the damaged file was moved; null when it could not be
+// moved (Problem says why).
+public sealed record SettingsRecovery(IReadOnlyList<string>? Defaulted, string? KeptAs, string? Problem);
 

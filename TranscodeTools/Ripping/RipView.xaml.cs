@@ -177,7 +177,7 @@ public partial class RipView : UserControl
     {
         RefreshFolderHistory();
         HookDeviceChanges();
-        _ = RefreshDrivesAsync();
+        App.Forget(RefreshDrivesAsync());
     }
 
     private void RipView_Unloaded(object sender, RoutedEventArgs e)
@@ -542,7 +542,7 @@ public partial class RipView : UserControl
             var job = AddOrResetJob(name, drive.Letter, backupFolder);
             job.RunLogFolder = runLogFolder;
             StatusText.Text = $"{name} backed up to {isoPath}.";
-            _ = RunInfoJobAsync(job);
+            App.Forget(RunInfoJobAsync(job));
         }
         catch (OperationCanceledException)
         {
@@ -649,7 +649,7 @@ public partial class RipView : UserControl
 
         // The drive reports the change itself; refreshing here as well
         // covers a drive that does not.
-        _ = RefreshDrivesAsync();
+        App.Forget(RefreshDrivesAsync());
     }
 
     // ── Jobs ─────────────────────────────────────────────────────────
@@ -750,7 +750,7 @@ public partial class RipView : UserControl
         }
 
         foreach (var job in unfinished)
-            _ = RunInfoJobAsync(job);
+            App.Forget(RunInfoJobAsync(job));
     }
 
     // A backup of a disc that already has a row resets that row rather
@@ -859,10 +859,12 @@ public partial class RipView : UserControl
         {
             job.Finish("Cancelled.", false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is MakeMkvException or IsoMountException or DiscSourceException
+                                      or IfoFormatException or IOException or UnauthorizedAccessException)
         {
             // Every failure is visible and carries the program's own
-            // message rather than a house one that hides it.
+            // message rather than a house one that hides it. Anything else
+            // is a bug and goes to the app's unexpected-error handler.
             job.Finish(ex.Message, true);
         }
         finally
@@ -986,7 +988,7 @@ public partial class RipView : UserControl
         {
             long evt = wParam.ToInt64();
             if (evt == DBT_DEVICEARRIVAL || evt == DBT_DEVICEREMOVECOMPLETE)
-                _ = RefreshDrivesAsync();
+                App.Forget(RefreshDrivesAsync());
         }
         return IntPtr.Zero;
     }
@@ -1344,18 +1346,20 @@ public partial class RipView : UserControl
         UpdateMatchText();
     }
 
-    // Naming: Apply while there are changes, Complete while there are none.
-    // A complete disc: Edit, and Complete disabled.
-    // Both disabled while a job runs on the disc.
+    // Naming: Apply while there are changes, Complete while there are none
+    // and the disc has names saved by Apply (Andy, 2026-11-27: Complete
+    // stays off until Apply has been clicked). A complete disc: Edit, and
+    // Complete disabled. Both disabled while a job runs on the disc.
     private void UpdatePanelButtons()
     {
         var complete = _selectedDisc?.Complete == true;
         var busy     = _selectedDisc is { } disc && IsBusy(disc);
         var changes  = TitleRows.Any(r => r.HasChanges) || _identity?.HasChanges == true;
+        var named    = _selectedDisc?.Titles.Any(t => t.Name.Length > 0) == true;
 
         ApplyButton.Content      = complete ? "Edit" : "Apply";
         ApplyButton.IsEnabled    = !busy && (complete || changes);
-        CompleteButton.IsEnabled = !busy && !complete && !changes;
+        CompleteButton.IsEnabled = !busy && !complete && !changes && named;
     }
 
     // Saves every changed row's name and type, and the disc's name, match
@@ -1404,26 +1408,57 @@ public partial class RipView : UserControl
         var message = changed.Count > 0 ? $"Save {Count(changed.Count, "name")}?" : "Save the disc's name?";
         if (!Confirm(message, "Apply")) return;
 
+        // disc.json is written first. Only once it has saved do the rows
+        // count as saved and naming.log get its lines; a failed save puts
+        // the record back as it was and leaves every change showing.
+        var before     = changed.Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Tmdb)).ToList();
+        var discBefore = (disc.DisplayName, disc.Tmdb, disc.MultipleTitles);
+        identity.SaveTo(disc);
+        var lines = changed.Select(TitleNaming.SetName).ToList();
+        if (discChanged)
+            lines.Insert(0, $"disc name \"{disc.DisplayName ?? disc.Name}\", " +
+                            (disc.Tmdb is { } m ? $"TMDB {MatchLabel(m)} id {m.Id}" : "no TMDB match") +
+                            (disc.MultipleTitles ? ", multiple titles" : ""));
         try
         {
-            identity.SaveTo(disc);
-            if (discChanged)
-                TitleNaming.Log(disc, _backupFolder,
-                    $"disc name \"{disc.DisplayName ?? disc.Name}\", " +
-                    (disc.Tmdb is { } m ? $"TMDB {MatchLabel(m)} id {m.Id}" : "no TMDB match") +
-                    (disc.MultipleTitles ? ", multiple titles" : ""));
-            foreach (var row in changed)
-                TitleNaming.Apply(row, disc, _backupFolder);
-            identity.Applied();
             DiscStore.Save(_backupFolder, disc);
-            StatusText.Text = changed.Count > 0 ? $"Saved {Count(changed.Count, "name")}." : "Saved the disc's name.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            ShowMessage(ex.Message, "Apply Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            foreach (var (title, name, movieName, tmdb) in before)
+            {
+                title.Name      = name;
+                title.MovieName = movieName;
+                title.Tmdb      = tmdb;
+            }
+            (disc.DisplayName, disc.Tmdb, disc.MultipleTitles) = discBefore;
+            ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
         }
+
+        foreach (var row in changed)
+            row.Applied();
+        identity.Applied();
+        StatusText.Text = changed.Count > 0 ? $"Saved {Count(changed.Count, "name")}." : "Saved the disc's name.";
+        WriteNamingLog(disc, lines);
         UpdateJobRow(disc);
         UpdatePanelButtons();
+    }
+
+    // Adds lines to the disc's naming.log once what they record has been
+    // saved. A log that can't be written undoes nothing; the status line
+    // says so.
+    private void WriteNamingLog(DiscRecord disc, IEnumerable<string> lines)
+    {
+        try
+        {
+            foreach (var line in lines)
+                TitleNaming.Log(disc, _backupFolder, line);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text += $" naming.log could not be written: {ex.Message}";
+        }
     }
 
     // After naming, the disc's row shows its new counts and next step.
@@ -1443,10 +1478,20 @@ public partial class RipView : UserControl
     // fails is rejected and the rest go ahead; the disc is marked complete
     // only once every named title has ripped, and the result is announced
     // in a message, not only on the status line. With nothing left to rip,
-    // Complete only marks the disc complete.
+    // Complete only marks the disc complete. A disc with no names saved is
+    // refused. The confirm lists what has no TMDB match (warn, don't block:
+    // Andy, 2026-11-23). Each disc's rip runs on its own; several discs can
+    // rip at once (MakeMkvRip).
     private async void Complete_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedDisc is not { } disc) return;
+
+        if (!disc.Titles.Any(t => t.Name.Length > 0))
+        {
+            ShowMessage("Name at least one title and Apply before Complete.", "Complete",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
 
         if (FindJob(disc.Name, _backupFolder) is not { } job) return;
         if (job.IsRunning)
@@ -1508,9 +1553,14 @@ public partial class RipView : UserControl
         var folders = items.Select(i => Path.GetDirectoryName(i.Target)!)
                            .Distinct(StringComparer.OrdinalIgnoreCase)
                            .ToList();
+        var unmatched = UnmatchedMovies(disc, toRip);
         var question = $"Rip {Count(items.Count, "title")} into:\n{string.Join("\n", folders)}\n\n" +
                        $"and mark {disc.Name} complete?" +
-                       (moveIso ? " Its ISO will be moved to Completed." : "");
+                       (moveIso ? " Its ISO will be moved to Completed." : "") +
+                       (unmatched.Count > 0
+                           ? "\n\nNot matched on TMDB, so named from the typed name with no year or id:\n" +
+                             string.Join("\n", unmatched)
+                           : "");
         if (!ConfirmDialog.Show(Window.GetWindow(this), question, "Complete")) return;
 
         string logPath;
@@ -1538,12 +1588,13 @@ public partial class RipView : UserControl
             if (job.IsRunning) job.Status = $"({p.Index}/{p.Count}) ripping {p.Fraction:P0}";
         });
 
-        // After each title: the record is saved, and the title's row (if the
-        // disc is still listed) shows green or red.
+        // After each title (MakeMkvRip calls it one at a time): the record is
+        // saved, and the title's row (if the disc is still listed) shows
+        // green or red.
         void TitleDone(TitleRecord title)
         {
             DiscStore.Save(backupFolder, disc);
-            Dispatcher.Invoke(() =>
+            Dispatcher.BeginInvoke(() =>
                 TitleRows.FirstOrDefault(r => ReferenceEquals(r.Title, title))?.RipChanged());
         }
 
@@ -1551,7 +1602,9 @@ public partial class RipView : UserControl
         string? error = null;
         try
         {
-            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, disc, backup, output, logPath, items, progress, TitleDone, job.Token));
+            var ripsAtOnce = AppSettings.Instance.RipTitlesAtOnce;
+            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, disc, backup, output, logPath, items, ripsAtOnce,
+                progress, TitleDone, job.Token));
         }
         catch (OperationCanceledException)
         {
@@ -1605,6 +1658,14 @@ public partial class RipView : UserControl
             "Complete", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
+    // The movies Complete is about to rip with no TMDB match, one line each:
+    // on an ordinary disc the disc's own name, on a Multiple Titles disc
+    // each main title.
+    private static List<string> UnmatchedMovies(DiscRecord disc, IEnumerable<TitleRecord> toRip) =>
+        disc.MultipleTitles
+            ? toRip.Where(t => t.Tmdb == null).Select(t => $"  title {t.Number}  {t.Name}").ToList()
+            : disc.Tmdb == null ? new List<string> { $"  {disc.DisplayName ?? disc.Name}" } : new List<string>();
+
     // Marks the disc complete. Its backup moves from ISO\ to Completed\
     // first, the way Remux moves a finished folder, when `moveIso`; the move
     // comes before the mark, so a move that fails changes nothing. A moved
@@ -1622,22 +1683,50 @@ public partial class RipView : UserControl
             if (ReferenceEquals(_playerDisc, disc)) ClosePlayer();
             await _playerClosing;
         }
-        try
+        if (moveIso)
         {
-            if (moveIso)
+            try
             {
                 DiscStore.MoveBackup(iso, completed);
-                TitleNaming.Log(disc, _backupFolder, $"ISO moved: {iso} -> {completed}");
             }
-            disc.Complete = true;
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ShowMessage($"{disc.Name} was not marked complete: its ISO could not be moved: {ex.Message}",
+                    "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+        }
+
+        // A record that can't be saved puts the ISO back, so the disc is
+        // left exactly as it was.
+        disc.Complete = true;
+        try
+        {
             DiscStore.Save(_backupFolder, disc);
-            TitleNaming.Log(disc, _backupFolder, "marked complete");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            ShowMessage(ex.Message, "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            disc.Complete = false;
+            var undo = "";
+            if (moveIso)
+            {
+                try
+                {
+                    DiscStore.MoveBackup(completed, iso);
+                }
+                catch (Exception moveEx) when (moveEx is IOException or UnauthorizedAccessException)
+                {
+                    undo = $"\n\nIts ISO could not be moved back from {completed}: {moveEx.Message}";
+                }
+            }
+            ShowMessage($"{disc.Name} was not marked complete: its record could not be saved: {ex.Message}{undo}",
+                "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
+
+        WriteNamingLog(disc, moveIso
+            ? new[] { $"ISO moved: {iso} -> {completed}", "marked complete" }
+            : new[] { "marked complete" });
 
         if (moveIso)
         {
@@ -1673,7 +1762,6 @@ public partial class RipView : UserControl
         {
             disc.Complete = false;
             DiscStore.Save(_backupFolder, disc);
-            TitleNaming.Log(disc, _backupFolder, "reopened for editing");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -1685,6 +1773,7 @@ public partial class RipView : UserControl
         TitleList.IsReadOnly = false;
         UpdateDiscHeader();
         StatusText.Text = $"{disc.Name} is open for editing.";
+        WriteNamingLog(disc, new[] { "reopened for editing" });
         UpdateJobRow(disc);
         UpdatePanelButtons();
     }
@@ -1710,11 +1799,23 @@ public partial class RipView : UserControl
             return;
         }
 
+        string logPath;
+        try
+        {
+            logPath = System.IO.Path.Combine(TitleNaming.LogFolder(disc, job.BackupFolder), PlayerLogFileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowPlayerPlaceholder($"{job.Disc} was not played: its log folder could not be made: {ex.Message}");
+            return;
+        }
+
         try
         {
             _player ??= CreatePlayer();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or LibVLCSharp.Shared.VLCException)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
+                                      or LibVLCSharp.Shared.VLCException)
         {
             ShowPlayerPlaceholder($"The player could not start: {ex.Message}");
             return;
@@ -1736,7 +1837,7 @@ public partial class RipView : UserControl
 
         _playerDisc    = disc;
         _playerJob     = job;
-        _playerLogPath = PlayerLogPath(disc, job.BackupFolder);
+        _playerLogPath = logPath;
         WritePlayerLog($"opened {backup}");
         job.IsPlaying = true;
         _player.Open(backup);
@@ -1800,27 +1901,24 @@ public partial class RipView : UserControl
         PlayerCover.Visibility = Visibility.Visible;
     }
 
-    // player.log in the disc's run log folder, beside backup.log and info.log.
-    // A record from before that folder was recorded gets a new run folder,
-    // kept on the record, as naming.log does.
-    private static string PlayerLogPath(DiscRecord disc, string backupFolder)
-    {
-        if (string.IsNullOrEmpty(disc.RunLogFolder))
-        {
-            disc.RunLogFolder = DiscStore.RunLogFolder(backupFolder, DateTime.Now, disc.Name);
-            DiscStore.Save(backupFolder, disc);
-        }
-        Directory.CreateDirectory(disc.RunLogFolder);
-        return System.IO.Path.Combine(disc.RunLogFolder, PlayerLogFileName);
-    }
-
-    // The Blu-ray log reader reports from its own thread, hence the lock.
+    // player.log sits in the disc's run log folder, beside backup.log,
+    // info.log and naming.log (TitleNaming.LogFolder). A log that can't be
+    // written stops player logging for this disc rather than failing on
+    // every line, and the status line says so.
     private void WritePlayerLog(string line)
     {
         lock (_playerLogLock)
         {
             if (_playerLogPath == null) return;
-            File.AppendAllText(_playerLogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {line}{Environment.NewLine}");
+            try
+            {
+                File.AppendAllText(_playerLogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {line}{Environment.NewLine}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _playerLogPath = null;
+                StatusText.Text = $"player.log could not be written, so player logging stopped for this disc: {ex.Message}";
+            }
         }
     }
 

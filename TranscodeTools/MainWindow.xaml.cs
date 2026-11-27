@@ -118,7 +118,35 @@ public partial class MainWindow : Window
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         RefreshHistoryDropdowns();
+
+        // A damaged settings file opens Preferences itself, which covers
+        // the missing-paths check too.
+        if (AppSettings.Recovery is { } recovery)
+        {
+            ShowSettingsRecovery(recovery);
+            return;
+        }
         ValidatePathsOnStartup();
+    }
+
+    // Says what could not be read from settings.json, then opens
+    // Preferences so the settings that went back to defaults can be
+    // confirmed or fixed.
+    private void ShowSettingsRecovery(SettingsRecovery recovery)
+    {
+        var text = recovery.Defaulted is { } defaulted
+            ? "settings.json could not be read in full. " +
+              (defaulted.Count == 0
+                  ? "Every setting was recovered."
+                  : $"These settings went back to their defaults:\n\n{string.Join("\n", defaulted)}") +
+              (recovery.KeptAs is { } keptAs
+                  ? $"\n\nThe damaged file was kept as {keptAs}."
+                  : $"\n\nThe damaged file could not be kept aside: {recovery.Problem}")
+            : $"settings.json could not be read: {recovery.Problem}\n\nEvery setting is at its default.";
+
+        MessageBox.Show(this, text + "\n\nPreferences will open so you can check them.",
+            "Settings Recovered", MessageBoxButton.OK, MessageBoxImage.Warning);
+        OpenPreferences();
     }
 
     // ── Mode switch ──────────────────────────────────────────────────
