@@ -26,6 +26,7 @@
 
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace TranscodeTools;
 
@@ -38,7 +39,12 @@ public static class DiscStore
     public const string RecordFileName      = "disc.json";
     public const string BackupExtension     = ".iso";
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    // Enums are saved by name ("Tv"), so disc.json reads plainly.
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters    = { new JsonStringEnumConverter() },
+    };
 
     // ── Paths ────────────────────────────────────────────────────────
 

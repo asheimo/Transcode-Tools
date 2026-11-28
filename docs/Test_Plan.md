@@ -44,6 +44,10 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | D-T2 | Title case skips 3-digit and multi-episode files | PASSED | 2026-11-27 |
 | E-T1 | Title contents recorded | PASSED | 2026-11-27 |
 | E-T2 | Cleanup changed nothing visible | PASSED | 2026-11-27 |
+| F-T1 | Naming locked until Find | PASSED | 2026-11-27 |
+| F-T2 | Find a movie | PASSED | 2026-11-27 |
+| F-T3 | No match line | PASSED | 2026-11-27 |
+| F-T4 | A TV pick is recorded as TV | PASSED | 2026-11-27 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -228,6 +232,51 @@ their info runs again.
 - **Steps:** start the app (settings.json still holds RipPictureFit). Expect: no "Settings
   Recovered" box. Remux, Input F:\remux_test, select The Blues Brothers (1980) {tmdb-525}. Expect:
   main title plus Deleted, Featurette, Scene, Trailer groups as before.
+- **Result:** PASSED 2026-11-27
+
+## Group F — Find first (code review 2026-11-27: item 4)
+
+Records copied aside as `disc.json.before-groupF` (LEGEND OF DRUNKEN MASTER, LOGICAL_VOLUME_ID,
+SPYxFAMILY_P1_D1) and put back when the group passes.
+
+### F-T1 — Naming locked until Find
+- **Description:** naming waits for Find; names given before Find-first don't count as found; a
+  match saved before Find-first reads as a movie; Complete refuses while naming waits.
+- **Steps:** Load Disc on LEGEND OF DRUNKEN MASTER. Expect: the line "Find the disc first..." under
+  the disc name; clicking a Name cell does nothing; Type dropdowns greyed; Apply off; "Not matched".
+  Load Disc on STAR TREK PICARD S1 D1 (7 names, no match). Expect: the same line and lock, and
+  Complete off. Load Disc on BLUES_BROTHERS_DOM. Expect: "Matched: The Blues Brothers (1980)
+  (movie)" and no line (it is complete, so it stays locked and the button reads Edit, as before).
+- **Result:** PASSED 2026-11-27
+
+### F-T2 — Find a movie
+- **Description:** Find lists movies and TV together, marked; picking a movie unlocks naming and
+  saves Kind Movie; typing in the name locks it again.
+- **Steps:** LEGEND OF DRUNKEN MASTER: type "Legend of Drunken Master" in the name box, Find.
+  Expect: results marked Movie or TV on the right, the last line "No match: name it as a Movie / TV
+  show". Pick the 1994 movie. Expect: "Matched: ... (movie)", the line gone, Name and Type usable.
+  Set the longest title to Main title, Apply, Confirm. Expect: saved; disc.json has
+  `"Kind": "Movie"`. Type one more letter in the name box. Expect: "Not matched", the line back,
+  the list locked, Apply off. Delete the letter, Find, pick the movie again: unlocked.
+- **Result:** PASSED 2026-11-27
+
+### F-T3 — No match line
+- **Description:** the No match line asks Movie or TV show, unlocks naming, and saves Kind with no
+  match; Cancel on the question changes nothing.
+- **Steps:** LOGICAL_VOLUME_ID: type "Zzq Test Movie", Find. Expect: the list opens with only (or
+  ending in) the No match line. Pick it, then Cancel on the question. Expect: still "Not matched",
+  still locked. Find again, pick No match, click Movie. Expect: "No match, named as a movie", the
+  list unlocked. Set one title to Main title. Expect: its name shows "Zzq Test Movie". Apply,
+  Confirm. Expect: disc.json has `"Kind": "Movie"` and `"Tmdb": null`.
+- **Result:** PASSED 2026-11-27
+
+### F-T4 — A TV pick is recorded as TV
+- **Description:** picking a TV show records the disc as TV; naming stays locked until the TV build;
+  Apply saves the match only; Complete stays off.
+- **Steps:** SPYxFAMILY_P1_D1: type "Spy x Family", Find, pick the TV result. Expect: "Matched:
+  SPY x FAMILY (2022) (TV show)", the line "This disc is a TV show. Naming episodes is not built
+  yet.", the list still locked, Apply on. Apply, Confirm. Expect: "Saved the disc's name.";
+  disc.json has `"Kind": "Tv"` and the show's TMDB id; Complete off.
 - **Result:** PASSED 2026-11-27
 
 ## Before this document

@@ -2,8 +2,10 @@
 // TmdbPickDialog.cs
 // ------------------------------------------------------------
 // The list Rip mode's Find shows: one line per TMDB match, its title
-// and year, with the first line of its plot under it (the whole plot
-// in its tooltip). Pick, or a double-click, picks the selected match.
+// and year marked Movie or TV, with the first line of its plot under it
+// (the whole plot in its tooltip). Pick, or a double-click, picks the
+// selected match. For a disc's name the list ends with "No match: name
+// it as a Movie / TV show", which then asks which (Andy, 2026-11-27).
 //
 // Built in code, like ConfirmDialog. Controls made in code miss
 // implicit styles, so colours and button styles are set as resource
@@ -16,10 +18,18 @@ using System.Windows.Input;
 
 namespace TranscodeTools;
 
+// What Find picked: a TMDB match and its kind, or no match (Match null)
+// and the kind chosen for it.
+public sealed record FindPick(TmdbMatch? Match, MediaKind Kind);
+
 internal static class TmdbPickDialog
 {
-    // The match picked; null for Cancel, Esc or closing.
-    public static TmdbMatch? Show(Window owner, string query, IReadOnlyList<TmdbResult> results)
+    // Tags the "No match" line in the list.
+    private static readonly object NoMatch = new();
+
+    // The pick; null for Cancel, Esc or closing. `offerNoMatch` ends the
+    // list with the "No match" line.
+    public static FindPick? Show(Window owner, string query, IReadOnlyList<TmdbResult> results, bool offerNoMatch)
     {
         var win = new Window
         {
@@ -55,6 +65,20 @@ internal static class TmdbPickDialog
             };
             title.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
 
+            var kind = new TextBlock
+            {
+                Text     = result.Kind == MediaKind.Tv ? "TV" : "Movie",
+                FontSize = 12,
+                Margin   = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            kind.SetResourceReference(TextBlock.ForegroundProperty, "SubtleForeground");
+
+            var heading = new DockPanel();
+            DockPanel.SetDock(kind, Dock.Right);
+            heading.Children.Add(kind);
+            heading.Children.Add(title);
+
             var plot = new TextBlock
             {
                 Text         = result.Overview.Length > 0 ? result.Overview : "No plot on TMDB.",
@@ -64,19 +88,31 @@ internal static class TmdbPickDialog
             plot.SetResourceReference(TextBlock.ForegroundProperty, "SubtleForeground");
 
             var item = new StackPanel { Margin = new Thickness(4, 3, 4, 3) };
-            item.Children.Add(title);
+            item.Children.Add(heading);
             item.Children.Add(plot);
 
             list.Items.Add(new ListBoxItem
             {
                 Content = item,
-                Tag     = result.Match,
+                Tag     = result,
                 ToolTip = result.Overview.Length > 0
                     ? new TextBlock { Text = result.Overview, TextWrapping = TextWrapping.Wrap, MaxWidth = 480 }
                     : null,
             });
         }
-        list.SelectedIndex = 0;
+        if (offerNoMatch)
+        {
+            var line = new TextBlock
+            {
+                Text       = "No match: name it as a Movie / TV show",
+                FontSize   = 13,
+                FontStyle  = FontStyles.Italic,
+                Margin     = new Thickness(4, 6, 4, 6),
+            };
+            line.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
+            list.Items.Add(new ListBoxItem { Content = line, Tag = NoMatch });
+        }
+        list.SelectedIndex = list.Items.Count > 0 ? 0 : -1;
 
         var cancel = new Button { Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
         cancel.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
@@ -103,6 +139,63 @@ internal static class TmdbPickDialog
 
         win.Loaded += (_, _) => { list.Focus(); Keyboard.Focus(list.SelectedItem as ListBoxItem ?? (IInputElement)list); };
 
-        return win.ShowDialog() == true ? (list.SelectedItem as ListBoxItem)?.Tag as TmdbMatch : null;
+        if (win.ShowDialog() != true) return null;
+        return (list.SelectedItem as ListBoxItem)?.Tag switch
+        {
+            TmdbResult result => new FindPick(result.Match, result.Kind),
+            var tag when tag == NoMatch => ChooseKind(owner, query) is { } kind ? new FindPick(null, kind) : null,
+            _ => null,
+        };
+    }
+
+    // After "No match": whether the disc is a movie or a TV show. Null for
+    // Cancel, Esc or closing.
+    private static MediaKind? ChooseKind(Window owner, string query)
+    {
+        var win = new Window
+        {
+            Title                 = "No Match",
+            Owner                 = owner,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent         = SizeToContent.WidthAndHeight,
+            ResizeMode            = ResizeMode.NoResize,
+            ShowInTaskbar         = false,
+            MinWidth              = 340,
+        };
+        win.SetResourceReference(Control.BackgroundProperty, "WindowBg");
+
+        var text = new TextBlock
+        {
+            Text         = $"Name \"{query}\" as a movie or a TV show?",
+            FontSize     = 13,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth     = 460,
+            Margin       = new Thickness(0, 0, 0, 16),
+        };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
+
+        MediaKind? chosen = null;
+        var cancel = new Button { Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        cancel.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
+
+        var movie = new Button { Content = "Movie", Width = 80, Margin = new Thickness(0, 0, 8, 0) };
+        movie.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
+        movie.Click += (_, _) => { chosen = MediaKind.Movie; win.DialogResult = true; };
+
+        var tv = new Button { Content = "TV show", Width = 80 };
+        tv.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
+        tv.Click += (_, _) => { chosen = MediaKind.Tv; win.DialogResult = true; };
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(movie);
+        buttons.Children.Add(tv);
+
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(text);
+        panel.Children.Add(buttons);
+        win.Content = panel;
+
+        return win.ShowDialog() == true ? chosen : null;
     }
 }

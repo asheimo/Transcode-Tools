@@ -358,6 +358,7 @@
         <Grid Grid.Row="4">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
@@ -444,9 +445,19 @@
                         Click="Complete_Click"/>
             </Grid>
 
+            <!-- Why the title list is locked while naming waits: the disc not
+                 yet found, or found as a TV show (DiscIdentity.NamingWaits). -->
+            <TextBlock Grid.Row="1"
+                       x:Name="NamingWaitsText"
+                       Foreground="{DynamicResource SubtleForeground}"
+                       FontSize="12"
+                       Margin="0,0,0,6"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed"/>
+
             <!-- Shown while no disc is selected above, or for a disc whose info
                  run has not finished -->
-            <TextBlock Grid.Row="1"
+            <TextBlock Grid.Row="2"
                        x:Name="TitlesPlaceholder"
                        Foreground="{DynamicResource SubtleForeground}"
                        FontSize="13"
@@ -463,7 +474,7 @@
                  Multiple Titles disc; an empty cell shows a hint, greyed. A
                  click anywhere else in the row only selects it. Runtime is
                  fixed-width and centred. -->
-            <DataGrid Grid.Row="1"
+            <DataGrid Grid.Row="2"
                       x:Name="TitleList"
                       Visibility="Collapsed"
                       RowStyle="{StaticResource TitleRowStyle}"

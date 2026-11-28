@@ -57,16 +57,26 @@ public sealed class DiscRecord
     // TitleRecord.Tmdb), and only Main title is offered as a type.
     public bool MultipleTitles { get; set; }
 
-    // The TMDB movie picked with Find for DisplayName. Null when no match
-    // was picked; the main title is then named from DisplayName alone.
+    // The TMDB movie or show picked with Find for DisplayName. Null when no
+    // match was picked; the main title is then named from DisplayName alone.
     public TmdbMatch? Tmdb { get; set; }
+
+    // Movie or TV show, settled by Find: the kind of the match picked, or
+    // the kind chosen on Find's "No match" line. Null until then, and
+    // naming waits for it (Andy, 2026-11-27: Find before any naming; F-T1).
+    // A record saved before this field with a TMDB match reads as a movie,
+    // since Find searched movies only then (DiscIdentity).
+    public MediaKind? Kind { get; set; }
 
     public List<TitleRecord> Titles { get; set; } = new();
 }
 
-// A movie picked from a TMDB search. Year is "" when TMDB has no release
-// date for it.
+// A movie or TV show picked from a TMDB search: a show's Title is its
+// name and its Year that of its first air date. Year is "" when TMDB has
+// no date for it. Whether it is a movie or a show is DiscRecord.Kind.
 public sealed record TmdbMatch(int Id, string Title, string Year);
+
+public enum MediaKind { Movie, Tv }
 
 // One title: from the DVD's title table, or one MakeMKV lists on a
 // Blu-ray, plus what MakeMKV's info run and naming add.

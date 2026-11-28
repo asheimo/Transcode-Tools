@@ -15,8 +15,12 @@
 // red (RipState).
 //
 // The disc's name sits above the list (DiscIdentity): the movie's name,
-// typed to fix a badly labelled disc, plus the TMDB movie picked for it
-// with Find. Every row has a Type, and the Type decides how the title's
+// typed to fix a badly labelled disc, plus the TMDB movie or show picked
+// for it with Find, or Find's "No match" line with Movie or TV chosen.
+// Naming waits for Find (Andy, 2026-11-27): until then the list is
+// locked (NamingWaits), unless the disc is Multiple Titles, whose main
+// titles are matched in their own rows. A TV disc stays locked too until
+// episode naming is built. Every row has a Type, and the Type decides how the title's
 // name is built (TargetName):
 //   Main title  the movie's name: "Title (Year) {tmdb-N}" from the TMDB
 //               match, or the typed name alone with no match. Nothing to
@@ -94,13 +98,14 @@ public sealed record TitleType(string Label, string Suffix)
     public override string ToString() => Label;
 }
 
-// The disc's name above the title list, its TMDB match and the Multiple
-// Titles box, as the rows read them. Holds what was last saved, so a
+// The disc's name above the title list, its TMDB match, whether it is a
+// movie or a TV show, and the Multiple Titles box, as the rows read them. Holds what was last saved, so a
 // change here counts as a change for Apply, the same as a row's.
 public sealed class DiscIdentity : INotifyPropertyChanged
 {
     private string     _savedName;
     private TmdbMatch? _savedMatch;
+    private MediaKind? _savedKind;
     private bool       _savedMultiple;
 
     public DiscIdentity(DiscRecord disc)
@@ -108,9 +113,12 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         VolumeLabel    = disc.Name;
         _savedName     = disc.DisplayName ?? "";
         _savedMatch    = disc.Tmdb;
+        // A match saved before Kind was recorded came from a movie search.
+        _savedKind     = disc.Kind ?? (disc.Tmdb != null ? MediaKind.Movie : null);
         _savedMultiple = disc.MultipleTitles;
         _name     = _savedName;
         _match    = _savedMatch;
+        _kind     = _savedKind;
         _multiple = _savedMultiple;
     }
 
@@ -131,12 +139,29 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         set { _match = value; Changed(); }
     }
 
+    // Movie or TV show, from Find; null until Find has settled it.
+    private MediaKind? _kind;
+    public MediaKind? Kind
+    {
+        get => _kind;
+        set { _kind = value; Changed(); }
+    }
+
     private bool _multiple;
     public bool Multiple
     {
         get => _multiple;
         set { _multiple = value; Changed(); }
     }
+
+    // Why the title list is locked, as the line shown above it; null when
+    // naming can go ahead. A Multiple Titles disc names and matches each
+    // main title in its own row, so it never waits for the disc's Find.
+    public string? NamingWaits =>
+        _multiple            ? null
+        : _kind is null      ? "Find the disc first. Naming opens once a TMDB match is picked, or Find's No match line."
+        : _kind == MediaKind.Tv ? "This disc is a TV show. Naming episodes is not built yet."
+        : null;
 
     // What the box above the list shows: the typed name, or the volume
     // label until one is typed.
@@ -148,7 +173,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
 
     // The name or match differs from the one saved: every main title and
     // edition built from it needs saving again.
-    public bool NamingChanged => _name != _savedName || _match != _savedMatch;
+    public bool NamingChanged => _name != _savedName || _match != _savedMatch || _kind != _savedKind;
 
     public bool MultipleChanged => _multiple != _savedMultiple;
 
@@ -158,6 +183,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     {
         disc.DisplayName    = _name.Length > 0 ? _name : null;
         disc.Tmdb           = _match;
+        disc.Kind           = _kind;
         disc.MultipleTitles = _multiple;
     }
 
@@ -166,6 +192,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     {
         _savedName     = _name;
         _savedMatch    = _match;
+        _savedKind     = _kind;
         _savedMultiple = _multiple;
         Changed(nameof(HasChanges));
     }
@@ -175,6 +202,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         OnPropertyChanged(name);
         OnPropertyChanged(nameof(ShownName));
         OnPropertyChanged(nameof(BaseName));
+        OnPropertyChanged(nameof(NamingWaits));
         OnPropertyChanged(nameof(HasChanges));
     }
 
@@ -442,10 +470,13 @@ public static class TitleNaming
     // The row is saved by Apply: it has changes of its own, or it is a
     // main title or edition already named from the disc's name, which has
     // changed, or a named title on a disc whose Multiple Titles box has.
+    // Nothing is saved while naming waits: a TV pick saves only the disc's
+    // match and leaves names given before Find-first as they are.
     public static bool NeedsSave(NamingRow row) =>
-        row.HasChanges ||
+        row.Disc.NamingWaits == null &&
+        (row.HasChanges ||
         (row.Title.Name.Length > 0 && row.Type is { IsMovie: true } &&
-         (row.Disc.MultipleChanged || (!row.Disc.Multiple && row.Disc.NamingChanged)));
+         (row.Disc.MultipleChanged || (!row.Disc.Multiple && row.Disc.NamingChanged))));
 
     // Why the row can't be saved, or null when it can.
     public static string? Problem(NamingRow row)

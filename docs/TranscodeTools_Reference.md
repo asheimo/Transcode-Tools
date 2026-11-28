@@ -195,6 +195,14 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Output file is renamed with a `[test-qsv]` or `[test-nvenc]` moniker (e.g. `Beetlejuice (1998)-480p [test-qsv].mkv`) and written to the normal output folder
 - If the user checks a second file while test mode is on, a warning is shown and test mode is cleared
 
+## Rip Mode — Find First
+
+- Naming waits for Find (2026-11-27). Until the disc is matched, the title list is locked (Name and Type don't edit, Apply is off) and a line above it says to Find the disc first. The disc name box, Find and Multiple Titles stay usable; a Multiple Titles disc doesn't wait, since each main title is matched in its own row
+- Find searches TMDB's movies and TV shows together (`search/multi`, people dropped); each result is marked Movie or TV. The list ends with "No match: name it as a Movie / TV show", which then asks Movie or TV show; the titles are then named from the typed name with no year or id. The list opens even when TMDB finds nothing, for that line
+- The record keeps `Kind` (`Movie` / `Tv`) beside the TMDB match. A record saved before this with a match reads as a movie (Find searched movies only then); one with names but no match waits for Find
+- Typing in the disc's name drops the match and the Movie/TV choice, so naming locks until Find again
+- A TV show pick keeps the list locked ("Naming episodes is not built yet"); Apply saves the disc's match only and leaves any older names untouched, and Complete stays off
+
 ## Rip Mode — Complete
 
 - Complete stays disabled until the disc has names saved by Apply, and refuses a disc with none (2026-11-27)

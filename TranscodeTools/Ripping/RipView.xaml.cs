@@ -24,13 +24,19 @@
 //
 // Above the list sit the disc's name (the movie's name, typed to fix a
 // badly labelled disc), Find, the Multiple Titles box and the TMDB match.
-// Find searches TMDB (Tmdb.cs) for the disc's name and lists the matches
-// to pick from (TmdbPickDialog); the main title and its editions are
-// named from the pick, "Title (Year) {tmdb-N}". Typing in the name drops
-// the match, since it was found for the old name. On a Multiple Titles
-// disc each main title takes its own name in its row, and Find works on
-// the selected row. With no match, the main title is named from the
-// typed name alone. These are saved by Apply with the names.
+// Find searches TMDB (Tmdb.cs) for movies and TV shows matching the
+// disc's name and lists them, marked Movie or TV, to pick from
+// (TmdbPickDialog); the list ends with "No match: name it as a Movie /
+// TV show". Naming waits for Find (Andy, 2026-11-27): the list stays
+// locked, with a line saying why, until a match or the No match line is
+// picked; a TV show keeps it locked until episode naming is built. The
+// main title and its editions are named from the pick, "Title (Year)
+// {tmdb-N}", or with No match from the typed name alone. Typing in the
+// name drops the match and locks naming again, since the match was found
+// for the old name. On a Multiple Titles disc each main title takes its
+// own name in its row, Find searches movies for the selected row, and
+// naming does not wait for the disc's Find. These are saved by Apply
+// with the names.
 //
 // The drive row owns the backup. Its button reads Backup, then
 // Cancel while MakeMKV runs (the row fills green with MakeMKV's own
@@ -1050,8 +1056,8 @@ public partial class RipView : UserControl
         DiscTitlesHeader.Visibility  = Visibility.Visible;
         TitlesPlaceholder.Visibility = Visibility.Collapsed;
         TitleList.Visibility         = Visibility.Visible;
-        TitleList.IsReadOnly         = disc.Complete || IsBusy(disc);
         TitleList.SelectedIndex     = TitleRows.Count > 0 ? 0 : -1;
+        UpdateNamingLock();
         UpdateDiscHeader();
         UpdatePanelButtons();
     }
@@ -1065,6 +1071,7 @@ public partial class RipView : UserControl
         ClosePlayer();
 
         DiscTitlesHeader.Visibility  = Visibility.Collapsed;
+        NamingWaitsText.Visibility   = Visibility.Collapsed;
         TitleList.Visibility         = Visibility.Collapsed;
         TitlesPlaceholder.Text       = message;
         TitlesPlaceholder.Visibility = Visibility.Visible;
@@ -1174,16 +1181,37 @@ public partial class RipView : UserControl
     {
         if (e.PropertyName == nameof(DiscIdentity.HasChanges))
             UpdatePanelButtons();
+        else if (e.PropertyName == nameof(DiscIdentity.NamingWaits))
+            UpdateNamingLock();
         UpdateMatchText();
     }
 
-    // Typing in the disc's name drops its match: the match was found for
-    // the name as it was.
+    // Typing in the disc's name drops its match and its movie-or-TV choice,
+    // which locks naming until Find again: both were settled for the name
+    // as it was.
     private void DiscNameBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressDiscHeader || _identity == null) return;
         _identity.Name  = DiscNameBox.Text.Trim();
         _identity.Match = null;
+        _identity.Kind  = null;
+    }
+
+    // The title list locks on a complete disc, while a job runs on it, and
+    // while naming waits for Find (DiscIdentity.NamingWaits), with the
+    // line saying why above it. An edit under way is kept before locking.
+    private void UpdateNamingLock()
+    {
+        if (_selectedDisc is not { } disc || _identity is not { } identity) return;
+
+        var waits  = disc.Complete || IsBusy(disc) ? null : identity.NamingWaits;
+        var locked = disc.Complete || IsBusy(disc) || waits != null;
+        if (locked && !TitleList.IsReadOnly)
+            TitleList.CommitEdit(DataGridEditingUnit.Row, true);
+        TitleList.IsReadOnly = locked;
+
+        NamingWaitsText.Text       = waits ?? "";
+        NamingWaitsText.Visibility = waits != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // A disc with titles already saved as extras or editions can't be made
@@ -1218,11 +1246,12 @@ public partial class RipView : UserControl
         UpdateDiscHeader();
     }
 
-    // Searches TMDB and lets the user pick the movie: for whatever the name
-    // box holds (the volume label until a name is typed), or on
-    // a Multiple Titles disc for the selected main title's name. A badly
-    // labelled disc just finds nothing useful; nothing is matched until a
-    // movie is picked from the list (Andy, 2026-11-26).
+    // Searches TMDB and lets the user pick: movies and TV shows for
+    // whatever the name box holds (the volume label until a name is typed),
+    // with the No match line at the end; or on a Multiple Titles disc,
+    // movies for the selected main title's name. A badly labelled disc just
+    // finds nothing useful; nothing is matched until something is picked
+    // from the list (Andy, 2026-11-26).
     private async void Find_Click(object sender, RoutedEventArgs e)
     {
         if (_identity is not { } identity || _selectedDisc is not { } disc) return;
@@ -1275,7 +1304,9 @@ public partial class RipView : UserControl
         StatusText.Text = $"Searching TMDB for \"{query}\".";
         try
         {
-            results = await Tmdb.SearchMovieAsync(token.Trim(), query);
+            results = row != null
+                ? await Tmdb.SearchMovieAsync(token.Trim(), query)
+                : await Tmdb.SearchAsync(token.Trim(), query);
         }
         catch (TmdbException ex)
         {
@@ -1291,7 +1322,10 @@ public partial class RipView : UserControl
         // Another disc may have been opened while the search ran.
         if (!ReferenceEquals(_selectedDisc, disc)) return;
 
-        if (results.Count == 0)
+        // A row's search has no No match line: a main title with no match is
+        // named from its typed name already. The disc's list always opens,
+        // even empty, for its No match line.
+        if (row != null && results.Count == 0)
         {
             StatusText.Text = $"TMDB has no movie matching \"{query}\".";
             ShowMessage($"TMDB has no movie matching \"{query}\".", "Find",
@@ -1300,12 +1334,22 @@ public partial class RipView : UserControl
         }
 
         StatusText.Text = $"TMDB found {Count(results.Count, "match")} for \"{query}\".";
-        if (TmdbPickDialog.Show(Window.GetWindow(this), query, results) is not { } pick) return;
+        if (TmdbPickDialog.Show(Window.GetWindow(this), query, results, offerNoMatch: row == null) is not { } pick) return;
 
-        if (row != null) row.Match = pick;
-        else             identity.Match = pick;
-        StatusText.Text = $"Matched {MatchLabel(pick)}. Apply to save it.";
+        if (row != null)
+        {
+            row.Match = pick.Match;
+            StatusText.Text = $"Matched {MatchLabel(pick.Match!)}. Apply to save it.";
+            return;
+        }
+        identity.Match = pick.Match;
+        identity.Kind  = pick.Kind;
+        StatusText.Text = pick.Match is { } match
+            ? $"Matched {MatchLabel(match)} ({KindLabel(pick.Kind)}). Apply to save it."
+            : $"No match, named as a {KindLabel(pick.Kind)}. Apply to save it.";
     }
+
+    private static string KindLabel(MediaKind kind) => kind == MediaKind.Tv ? "TV show" : "movie";
 
     private static string MatchLabel(TmdbMatch match) =>
         match.Year.Length > 0 ? $"{match.Title} ({match.Year})" : match.Title;
@@ -1332,7 +1376,11 @@ public partial class RipView : UserControl
         }
         else
         {
-            match = identity.Match;
+            MatchText.Text =
+                identity.Match is { } discMatch ? $"Matched: {MatchLabel(discMatch)} ({KindLabel(identity.Kind ?? MediaKind.Movie)})"
+                : identity.Kind is { } kind     ? $"No match, named as a {KindLabel(kind)}"
+                : "Not matched";
+            return;
         }
         MatchText.Text = match is null ? "Not matched" : $"Matched: {MatchLabel(match)}";
     }
@@ -1357,16 +1405,20 @@ public partial class RipView : UserControl
     // and the disc has names saved by Apply (Andy, 2026-11-27: Complete
     // stays off until Apply has been clicked). A complete disc: Edit, and
     // Complete disabled. Both disabled while a job runs on the disc.
+    // Before Find nothing can be saved; a TV pick can be saved (the disc's
+    // match only) but not completed, since its titles can't be named yet.
     private void UpdatePanelButtons()
     {
         var complete = _selectedDisc?.Complete == true;
         var busy     = _selectedDisc is { } disc && IsBusy(disc);
         var changes  = TitleRows.Any(r => r.HasChanges) || _identity?.HasChanges == true;
         var named    = _selectedDisc?.Titles.Any(t => t.Name.Length > 0) == true;
+        var found    = _identity is { } id && (id.Kind != null || id.Multiple);
+        var open     = _identity?.NamingWaits == null;
 
         ApplyButton.Content      = complete ? "Edit" : "Apply";
-        ApplyButton.IsEnabled    = !busy && (complete || changes);
-        CompleteButton.IsEnabled = !busy && !complete && !changes && named;
+        ApplyButton.IsEnabled    = !busy && (complete || (changes && found));
+        CompleteButton.IsEnabled = !busy && !complete && !changes && named && open;
     }
 
     // Saves every changed row's name and type, and the disc's name, match
@@ -1419,12 +1471,13 @@ public partial class RipView : UserControl
         // count as saved and naming.log get its lines; a failed save puts
         // the record back as it was and leaves every change showing.
         var before     = changed.Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Tmdb)).ToList();
-        var discBefore = (disc.DisplayName, disc.Tmdb, disc.MultipleTitles);
+        var discBefore = (disc.DisplayName, disc.Tmdb, disc.Kind, disc.MultipleTitles);
         identity.SaveTo(disc);
         var lines = changed.Select(TitleNaming.SetName).ToList();
         if (discChanged)
             lines.Insert(0, $"disc name \"{disc.DisplayName ?? disc.Name}\", " +
                             (disc.Tmdb is { } m ? $"TMDB {MatchLabel(m)} id {m.Id}" : "no TMDB match") +
+                            (disc.Kind is { } k ? $", {KindLabel(k)}" : "") +
                             (disc.MultipleTitles ? ", multiple titles" : ""));
         try
         {
@@ -1438,7 +1491,7 @@ public partial class RipView : UserControl
                 title.MovieName = movieName;
                 title.Tmdb      = tmdb;
             }
-            (disc.DisplayName, disc.Tmdb, disc.MultipleTitles) = discBefore;
+            (disc.DisplayName, disc.Tmdb, disc.Kind, disc.MultipleTitles) = discBefore;
             ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
@@ -1486,7 +1539,7 @@ public partial class RipView : UserControl
     // only once every named title has ripped, and the result is announced
     // in a message, not only on the status line. With nothing left to rip,
     // Complete only marks the disc complete. A disc with no names saved is
-    // refused. The confirm lists what has no TMDB match (warn, don't block:
+    // refused, and so is one whose naming waits for Find. The confirm lists what has no TMDB match (warn, don't block:
     // Andy, 2026-11-23). Each disc's rip runs on its own; several discs can
     // rip at once (MakeMkvRip).
     private async void Complete_Click(object sender, RoutedEventArgs e)
@@ -1497,6 +1550,12 @@ public partial class RipView : UserControl
         {
             ShowMessage("Name at least one title and Apply before Complete.", "Complete",
                 MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (_identity?.NamingWaits is { } waits)
+        {
+            ShowMessage(waits, "Complete", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -1764,7 +1823,7 @@ public partial class RipView : UserControl
     private void UpdateForJob(DiscRecord disc)
     {
         if (!ReferenceEquals(_selectedDisc, disc)) return;
-        TitleList.IsReadOnly = disc.Complete || IsBusy(disc);
+        UpdateNamingLock();
         UpdateDiscHeader();
         UpdatePanelButtons();
     }
@@ -1789,7 +1848,7 @@ public partial class RipView : UserControl
             return;
         }
 
-        TitleList.IsReadOnly = false;
+        UpdateNamingLock();
         UpdateDiscHeader();
         StatusText.Text = $"{disc.Name} is open for editing.";
         WriteNamingLog(disc, new[] { "reopened for editing" });
