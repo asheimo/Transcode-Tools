@@ -1,8 +1,9 @@
 // ============================================================
 // ConfirmDialog.cs
 // ------------------------------------------------------------
-// A themed question whose buttons read Confirm and Cancel.
-// MessageBox can only label its buttons Yes/No or OK/Cancel.
+// A themed question whose buttons read Confirm (or another label the
+// caller gives) and Cancel. MessageBox can only label its buttons
+// Yes/No or OK/Cancel.
 //
 // Built in code, like MainWindow's rename dialog. Controls made in
 // code miss implicit styles, so colours and button styles are set
@@ -17,7 +18,7 @@ namespace TranscodeTools;
 internal static class ConfirmDialog
 {
     // True when Confirm is clicked; false for Cancel, Esc or closing.
-    public static bool Show(Window owner, string message, string title)
+    public static bool Show(Window owner, string message, string title, string confirmLabel = "Confirm")
     {
         var win = new Window
         {
@@ -45,7 +46,7 @@ internal static class ConfirmDialog
         var cancel = new Button { Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
         cancel.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
 
-        var confirm = new Button { Content = "Confirm", Width = 80, IsDefault = true };
+        var confirm = new Button { Content = confirmLabel, MinWidth = 80, Padding = new Thickness(10, 0, 10, 0), IsDefault = true };
         confirm.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
         confirm.Click += (_, _) => win.DialogResult = true;
 

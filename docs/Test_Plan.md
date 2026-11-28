@@ -48,6 +48,14 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | F-T2 | Find a movie | PASSED | 2026-11-27 |
 | F-T3 | No match line | PASSED | 2026-11-27 |
 | F-T4 | A TV pick is recorded as TV | PASSED | 2026-11-27 |
+| G-T1 | A show's episode list is read and saved | PASSED | 2026-11-27 |
+| G-T2 | Picking episodes | PASSED on rerun | 2026-11-27 |
+| G-T3 | Special, extra, typed episode | PENDING | |
+| G-T4 | Complete rips into show and season folders | PENDING | |
+| G-T5 | TV disc with no match | PENDING | |
+| G-T6 | Played opens the episode list; one season per disc | PENDING | |
+| G-T7 | Did you mean | PENDING | |
+| G-T8 | Names that don't fit a TV disc | PENDING | |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -278,6 +286,118 @@ SPYxFAMILY_P1_D1) and put back when the group passes.
   yet.", the list still locked, Apply on. Apply, Confirm. Expect: "Saved the disc's name.";
   disc.json has `"Kind": "Tv"` and the show's TMDB id; Complete off.
 - **Result:** PASSED 2026-11-27
+
+## Group G — TV naming (2b-D)
+
+Records copied aside as `disc.json.before-groupG` (SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1,
+THE_CENTENNIAL, LOGICAL_VOLUME_ID) and put back when the group passes. Run order: G-T2, G-T3, G-T6, G-T7, G-T4, G-T5,
+G-T8 (G-T4 rips what G-T2, G-T3 and G-T7 named). G-T2..G-T4 name SPYxFAMILY's short titles
+(12-16, 5 s to 1:27) so G-T4's rip is quick; what they are named doesn't need to be what they hold.
+
+### G-T1 — A show's episode list is read and saved
+- **Description:** picking a show reads every season's episodes, Specials included, and Apply saves
+  them with the match; Find again refreshes them (part 1).
+- **Steps:** SPYxFAMILY_P1_D1: type "Spy x Family", Find, pick the TV result. Expect: the status line
+  "Reading the episodes of SPY x FAMILY (2022) from TMDB", then "Matched SPY x FAMILY (2022) (TV
+  show), N episodes in N seasons[, N specials]. Apply to save it." Apply, Confirm. Expect:
+  disc.json's Episodes holds every season's episodes; Claude compares the counts with TMDB's seasons
+  page. STAR TREK PICARD S1 D1: type "Star Trek Picard", Find, pick the show, Apply.
+  Expect: 3 seasons' episodes saved; Complete still off.
+- **Result:** PASSED 2026-11-27 (SPYxFAMILY 25/12/13 + 3 specials; Picard 10/10/10 + 44 specials,
+  both saved. On the first Picard run the status line did not show the counts; a rerun showed
+  them, and the cause was not found)
+
+### G-T2 — Picking episodes
+- **Description:** a TV disc offers Episode, Special and extras; the Name cell's list offers the
+  show's episodes, narrows as typed, and drops one picked on another row (part 2).
+- **Steps:** SPYxFAMILY_P1_D1 (matched in G-T1). Open title 12's Type. Expect: Episode, Special,
+  then the extras types; no Main title or Edition. Choose Episode; the Name cell shows "Pick the
+  episode", greyed. Click it. Expect: a list under it from "s01e01 - OPERATION STRIX" through
+  season 3. Click "s01e01 - OPERATION STRIX". Expect: the cell shows it. Title 13: Episode, click
+  the Name cell. Expect: the list starts at s01e02 and holds season 1 only (s01e01 is on title 12;
+  one season per disc). Type "e03". Expect: the list narrows to s01e03 alone, ready; press Down
+  once, Up once, Enter.
+  Expect: "s01e03 - PREPARE FOR THE INTERVIEW". Apply, Confirm.
+  Expect: saved; title 12 "SPY x FAMILY (2022) - s01e01 - OPERATION STRIX", title 13 "... -
+  s01e03 - PREPARE FOR THE INTERVIEW" (Claude checks disc.json).
+- **Result:** FAILED 2026-11-27: the list only flashed when the Name cell opened, and again each time
+  the row was left and re-entered.
+- **Remediation:** the list was opened as a WPF popup that closes on a click outside it, and the
+  click that starts the edit counted as one. It now stays open by itself and closes when the edit
+  ends or the Name box loses focus (back to the box reopens it).
+- **Rerun result:** PASSED 2026-11-27
+
+### G-T3 — Special, extra, typed episode
+- **Description:** a Special picks from season 0; an extra and a typed (not picked) episode are
+  saved, the typed one listed as a warning; text not in the s01e03 form is refused (part 2).
+- **Steps:** SPYxFAMILY_P1_D1. Title 17: Episode, type "hello", Enter. Apply. Expect: Cannot
+  Apply, title 17 "Pick the episode from the list, or type it as s01e03 - Title." OK. Load Disc on
+  SPYxFAMILY again (drops that change). Title 14: Special, click the Name cell. Expect: three
+  lines, s00e01..s00e03. Pick "s00e02 - Street Fighter 6 x Spy x Family Movie: Code: White".
+  Title 15: Featurette, name "Test Extra". Title 16: Episode, type "s01e99 - Made Up Episode",
+  Enter (the list empties for that text). Title 20: Episode, type "e17", Enter. Expect: "s01e17 -
+  CARRY OUT THE GRIFFIN PLAN / FULLMETAL LADY / OMELET RICE ♥". Apply. Expect: the confirm lists "Typed, not picked from
+  the show's TMDB episodes: title 16 s01e99 - Made Up Episode". Confirm. Expect: saved.
+- **Result:**
+
+### G-T4 — Complete rips into show and season folders
+- **Description:** episodes rip into `Show (Year) {tmdb-N}\Season NN\` under their episode names,
+  the special into Season 00, the extra into the episodes' season (part 2).
+- **Steps:** Output F:\remux_test. SPYxFAMILY_P1_D1: Complete. Expect: the confirm lists
+  `F:\remux_test\SPY x FAMILY (2022) {tmdb-120089}\Season 00` and `...\Season 01`, and the typed
+  episode warning. Confirm, let it finish. Expect in Season 01: "SPY x FAMILY (2022) - s01e01 -
+  OPERATION STRIX.mkv", "... - s01e03 - PREPARE FOR THE INTERVIEW.mkv", "... - s01e99 - Made Up
+  Episode.mkv", "... - s01e17 - CARRY OUT THE GRIFFIN PLAN - FULLMETAL LADY - OMELET RICE ♥.mkv",
+  "Test Extra-featurette.mkv", plus G-T7's s01e02 and s01e50; in Season 00: "SPY x FAMILY (2022) - s00e02 - Street
+  Fighter 6 x Spy x Family Movie - Code - White.mkv". (Claude checks the folders, then removes the
+  rips; the ISO moves to Completed and is moved back.)
+- **Result:**
+
+### G-T5 — TV disc with no match
+- **Description:** No match as a TV show: no list, episodes typed, the show folder from the typed
+  name; extras refused until an episode is named; three digits for episode 100 (part 2).
+- **Steps:** LOGICAL_VOLUME_ID: type "Zzq Other Show", Find, No match, TV show. Title 1:
+  Featurette, name "Bonus". Apply. Expect: Cannot Apply, "...a TV disc's extras go in its episodes'
+  season folder. Name an episode first." OK. Title 2: Episode, click the Name cell. Expect: no list
+  opens. Type "s01e100 - Hundred", Enter. Apply. Expect: the confirm lists it as typed. Confirm.
+  Expect: title 2 "Zzq Other Show - s01e100 - Hundred" (Claude checks disc.json).
+- **Result:**
+
+### G-T6 — Played opens the episode list; one season per disc
+- **Description:** on a TV disc, closing the Played box for an unnamed title opens its Name cell
+  with the episode list, nothing chosen; once an episode has a season, other Episode rows list only
+  that season; a typed episode in another season is refused (Andy's review, 2026-11-27).
+- **Steps:** SPYxFAMILY_P1_D1 (named in G-T2/G-T3). Load Disc; on the disc's menu go to the
+  episode list and play episode 2 (not episode 1, whose start the Play All rule of part 3 settles).
+  Expect: the Played box. OK. Expect: title 3 selected, its Type set to Episode, its Name cell
+  editing with the list open, no line chosen; the list holds season 1 only, without s01e01 and
+  s01e03. Press Esc. Load Disc again (drops that change). Title 17: Episode, type "s02e01 - Other
+  Season", Enter. Apply. Expect: Cannot Apply, "A disc's episodes are all in one season, but these
+  are not: season 1: titles 12, 13, 16; season 2: titles 17." OK. Load Disc again.
+- **Result:**
+
+### G-T7 — Did you mean
+- **Description:** typed episodes with a suggestion are offered in a Title Case style box: by
+  season and number, else by title ignoring case and punctuation; ticked lines take the
+  suggestion (Andy's review, 2026-11-27).
+- **Steps:** SPYxFAMILY_P1_D1. Title 18: Episode, type "s01e02 - secure wife", Enter. Title 19:
+  Episode, type "s01e50 - The Prestigious School's Interview!", Enter. Apply. Expect: a "Did You
+  Mean" box, both ticked: title 18 "s01e02 - secure wife -> s01e02 - SECURE A WIFE", title 19
+  "s01e50 - ... -> s01e04 - THE PRESTIGIOUS SCHOOL'S INTERVIEW". Untick title 19, Apply. Expect: the
+  confirm lists title 19 as typed (and title 16 is not listed: it isn't being saved). Confirm.
+  Expect: title 18 saved as s01e02 SECURE A WIFE, title 19 as typed (Claude checks disc.json).
+- **Result:**
+
+### G-T8 — Names that don't fit a TV disc
+- **Description:** a main title named while the disc was a movie, on a disc then found as a TV
+  show, makes Apply ask "Clear names" or Cancel (Andy's review, 2026-11-27).
+- **Steps:** THE_CENTENNIAL: type "Zzq Test Show", Find, No match, Movie. Title 1: Main title.
+  Apply, Confirm. Then type one more letter in the name box and delete it, Find, No match, TV show.
+  Title 2: Episode, type "s01e01 - Pilot", Enter. Apply. Expect: a box listing title 1 "Zzq Test
+  Show", buttons Clear names and Cancel. Cancel. Expect: nothing saved. Apply again, Clear names,
+  then Confirm. Expect: title 1's name and type are blank; title 2 "Zzq Test Show - s01e01 - Pilot"
+  (Claude checks disc.json and naming.log's "name cleared" line).
+- **Result:**
 
 ## Before this document
 

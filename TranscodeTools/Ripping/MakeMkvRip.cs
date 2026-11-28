@@ -19,8 +19,9 @@
 // it: the one .mkv that appears there is that title's, whatever else is
 // ripping at the same time (Andy, 2026-11-27: each disc runs its own
 // loop, and a disc can run several rips at once). The file is renamed
-// to the title's Plex name and moved into its movie folder,
-// <Output>\<movie>\<name>.mkv (TitleNaming.MovieFolder), on the same
+// to the title's Plex name and moved into its folder,
+// <Output>\<movie>\<name>.mkv, or for a TV disc
+// <Output>\<show>\Season NN\<name>.mkv (TitleNaming.TargetFolder), on the same
 // drive, so the move is instant, and the title's folder is deleted. An
 // existing file there was confirmed for overwriting before the rip
 // started. Ripping\ is in the global exclusion list (ExcludedFolders),

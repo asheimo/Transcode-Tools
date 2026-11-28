@@ -201,7 +201,19 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Find searches TMDB's movies and TV shows together (`search/multi`, people dropped); each result is marked Movie or TV. The list ends with "No match: name it as a Movie / TV show", which then asks Movie or TV show; the titles are then named from the typed name with no year or id. The list opens even when TMDB finds nothing, for that line
 - The record keeps `Kind` (`Movie` / `Tv`) beside the TMDB match. A record saved before this with a match reads as a movie (Find searched movies only then); one with names but no match waits for Find
 - Typing in the disc's name drops the match and the Movie/TV choice, so naming locks until Find again
-- A TV show pick keeps the list locked ("Naming episodes is not built yet"); Apply saves the disc's match only and leaves any older names untouched, and Complete stays off
+- Picking a TV show also reads every season's episodes from TMDB, Specials (season 0) included; they are saved in disc.json with the match, so naming works offline, and Find again refreshes them. If they can't be read the show isn't matched
+
+## Rip Mode — TV Naming
+
+- A TV disc's Type list is Episode, Special and the extras types; Main title and Edition aren't offered
+- An Episode or Special row's Name cell opens a list of the show's episodes (or Specials) as "s01e03 - Title", less those on other rows; typing narrows it, Up/Down move, Enter or a click picks. Text that isn't picked stays as typed and must read "s01e03 - Title"; Apply and Complete list such episodes as typed, not picked (a warning). With no match there is no list, so episodes are typed
+- Files: `Show (Year) {tmdb-N}\Season 01\Show (Year) - s01e03 - Title.mkv`; specials in `Season 00`; three episode digits when the season has 100 or more on TMDB. A TMDB title is made file-safe as a movie's is (a colon becomes " -"); in an episode title "/" and "|" become " - ", and symbols such as ■ and ♥ are kept
+- A disc holds one season: once an Episode row has a season, the others list only that season (Specials aren't bound), and Apply refuses episodes in two seasons or one episode on two rows
+- Extras go in the season folder of the disc's episodes. Apply refuses extras on a TV disc with no episode named
+- "Did you mean": at Apply, each typed episode with a suggestion is listed in a box like Remux's Title Case Corrections, ticked. The suggestion is the show's entry with the same season and number, or else the one in that season whose title matches ignoring case and punctuation; unticked lines are saved as typed
+- On a TV disc, closing the Played box for an unnamed title opens its Name cell with the episode list (Type set to Episode if none). Nothing is chosen for it, since disc and TMDB orders differ on some shows. The player gives up the keys until clicked
+- Names that don't fit the disc's kind (a main title or edition on a TV disc, an episode or special on a movie disc, from before the kind was known) make Apply ask "Clear names" or Cancel; cleared titles are unnamed and won't rip
+- Two episodes in one title (s01e01e02) isn't handled; such files are split by hand
 
 ## Rip Mode — Complete
 

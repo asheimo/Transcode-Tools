@@ -68,6 +68,13 @@ public sealed class DiscRecord
     // since Find searched movies only then (DiscIdentity).
     public MediaKind? Kind { get; set; }
 
+    // A TV disc's show, every episode TMDB lists for it, Specials (season
+    // 0) included: read when the show is picked on Find and saved with it,
+    // so naming works offline and doesn't change under the user; Find again
+    // refreshes it (Andy, 2026-11-27; G-T1). Empty on a movie, and on a TV
+    // disc with no match.
+    public List<TvEpisode> Episodes { get; set; } = new();
+
     public List<TitleRecord> Titles { get; set; } = new();
 }
 
@@ -77,6 +84,9 @@ public sealed class DiscRecord
 public sealed record TmdbMatch(int Id, string Title, string Year);
 
 public enum MediaKind { Movie, Tv }
+
+// One episode of a show as TMDB lists it. Season 0 is Specials.
+public sealed record TvEpisode(int Season, int Episode, string Title);
 
 // One title: from the DVD's title table, or one MakeMKV lists on a
 // Blu-ray, plus what MakeMKV's info run and naming add.
@@ -146,4 +156,9 @@ public sealed class TitleRecord
     // TMDB match, in place of the disc's DisplayName and Tmdb.
     public string?    MovieName { get; set; }
     public TmdbMatch? Tmdb      { get; set; }
+
+    // On a TV disc, an Episode or Special: its season (0 for a special),
+    // number and title, as picked from the show's episodes or typed. The
+    // title rips into that season's folder. Null for any other title.
+    public TvEpisode? Episode { get; set; }
 }

@@ -19,9 +19,8 @@
 // for it with Find, or Find's "No match" line with Movie or TV chosen.
 // Naming waits for Find (Andy, 2026-11-27): until then the list is
 // locked (NamingWaits), unless the disc is Multiple Titles, whose main
-// titles are matched in their own rows. A TV disc stays locked too until
-// episode naming is built. Every row has a Type, and the Type decides how the title's
-// name is built (TargetName):
+// titles are matched in their own rows. Every row has a Type, and the
+// Type decides how the title's name is built (TargetName):
 //   Main title  the movie's name: "Title (Year) {tmdb-N}" from the TMDB
 //               match, or the typed name alone with no match. Nothing to
 //               type; the Name cell shows it greyed.
@@ -29,14 +28,26 @@
 //               the label ("Extended").
 //   Extras      Plex's extras types: the typed name, then "-" and the
 //               type's suffix ("Making Of-featurette").
+// A TV disc (Kind Tv) offers Episode, Special and the extras types
+// instead (Andy, 2026-11-27):
+//   Episode     picked from the show's TMDB episodes in the Name cell
+//               ("s01e03 - Title"; RipView's episode picker), or typed in
+//               that form: "Show (Year) - s01e03 - Title", in
+//               "Show (Year) {tmdb-N}\Season 01\" (TargetFolder). Three
+//               episode digits when the season has 100 or more.
+//   Special     the same from the show's Specials, season 0, in Season 00.
+//   Extras      as above, in the season folder of the disc's episodes,
+//               the earliest when they span seasons.
+// An episode's season and number are kept on the title (TitleRecord.
+// Episode); one picked on another row drops out of the list.
 // On a Multiple Titles disc (a double feature) only Main title is
 // offered, and each main title takes its own movie name and match in
 // its Name cell instead of the disc's.
 //
-// The type is not stored separately: it is read back from the stored
-// name, by its {edition-...} tag or extras suffix, so a named title with
-// neither is a Main title and a title never named has no type until one
-// is chosen.
+// The type is not stored separately: it is read back from the title's
+// episode (Episode or Special) or its stored name, by its {edition-...}
+// tag or extras suffix, so a named title with none of these is a Main
+// title and a title never named has no type until one is chosen.
 //
 // One Apply (RipView.Apply_Click) saves every changed row, and the
 // disc's name, to the record, the way Remux and Transcode save their
@@ -63,6 +74,10 @@ public sealed record TitleType(string Label, string Suffix)
     public static readonly TitleType MainTitle = new("Main title", "");
     public static readonly TitleType Edition   = new("Edition", "");
 
+    // A TV disc's: an episode of the show, or one of its Specials (season 0).
+    public static readonly TitleType Episode   = new("Episode", "");
+    public static readonly TitleType Special   = new("Special", "");
+
     // Plex's extras types, in the order the dropdown and Preferences list
     // them. The suffixes are Plex's own and must match exactly.
     public static readonly IReadOnlyList<TitleType> Extras = new TitleType[]
@@ -82,6 +97,9 @@ public sealed record TitleType(string Label, string Suffix)
     // Main title and Edition: named from the movie's name.
     public bool IsMovie => this == MainTitle || this == Edition;
 
+    // Episode and Special: named from the show's name and the episode.
+    public bool IsEpisode => this == Episode || this == Special;
+
     // The extras types not hidden in Preferences, in list order.
     public static List<TitleType> ShownExtras(IEnumerable<string> hiddenSuffixes)
     {
@@ -99,13 +117,15 @@ public sealed record TitleType(string Label, string Suffix)
 }
 
 // The disc's name above the title list, its TMDB match, whether it is a
-// movie or a TV show, and the Multiple Titles box, as the rows read them. Holds what was last saved, so a
+// movie or a TV show, a show's episode list, and the Multiple Titles box,
+// as the rows read them. Holds what was last saved, so a
 // change here counts as a change for Apply, the same as a row's.
 public sealed class DiscIdentity : INotifyPropertyChanged
 {
     private string     _savedName;
     private TmdbMatch? _savedMatch;
     private MediaKind? _savedKind;
+    private IReadOnlyList<TvEpisode> _savedEpisodes;
     private bool       _savedMultiple;
 
     public DiscIdentity(DiscRecord disc)
@@ -115,10 +135,12 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         _savedMatch    = disc.Tmdb;
         // A match saved before Kind was recorded came from a movie search.
         _savedKind     = disc.Kind ?? (disc.Tmdb != null ? MediaKind.Movie : null);
+        _savedEpisodes = disc.Episodes.ToList();
         _savedMultiple = disc.MultipleTitles;
         _name     = _savedName;
         _match    = _savedMatch;
         _kind     = _savedKind;
+        _episodes = _savedEpisodes;
         _multiple = _savedMultiple;
     }
 
@@ -147,6 +169,14 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         set { _kind = value; Changed(); }
     }
 
+    // A show's episodes, read from TMDB when it is picked; empty otherwise.
+    private IReadOnlyList<TvEpisode> _episodes;
+    public IReadOnlyList<TvEpisode> Episodes
+    {
+        get => _episodes;
+        set { _episodes = value; Changed(); }
+    }
+
     private bool _multiple;
     public bool Multiple
     {
@@ -160,8 +190,13 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     public string? NamingWaits =>
         _multiple            ? null
         : _kind is null      ? "Find the disc first. Naming opens once a TMDB match is picked, or Find's No match line."
-        : _kind == MediaKind.Tv ? "This disc is a TV show. Naming episodes is not built yet."
+        : _kind == MediaKind.Tv && _match != null && _episodes.Count == 0
+            ? "Find the show again: its episode list has not been read."
         : null;
+
+    // A show's name in its episodes' file names: "Title (Year)" from the
+    // match (no id; the id is on the show's folder), or the typed name.
+    public string ShowName => TitleNaming.ShowName(_name, _match);
 
     // What the box above the list shows: the typed name, or the volume
     // label until one is typed.
@@ -173,7 +208,8 @@ public sealed class DiscIdentity : INotifyPropertyChanged
 
     // The name or match differs from the one saved: every main title and
     // edition built from it needs saving again.
-    public bool NamingChanged => _name != _savedName || _match != _savedMatch || _kind != _savedKind;
+    public bool NamingChanged => _name != _savedName || _match != _savedMatch || _kind != _savedKind ||
+                                 !_episodes.SequenceEqual(_savedEpisodes);
 
     public bool MultipleChanged => _multiple != _savedMultiple;
 
@@ -184,6 +220,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         disc.DisplayName    = _name.Length > 0 ? _name : null;
         disc.Tmdb           = _match;
         disc.Kind           = _kind;
+        disc.Episodes       = _episodes.ToList();
         disc.MultipleTitles = _multiple;
     }
 
@@ -193,6 +230,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         _savedName     = _name;
         _savedMatch    = _match;
         _savedKind     = _kind;
+        _savedEpisodes = _episodes;
         _savedMultiple = _multiple;
         Changed(nameof(HasChanges));
     }
@@ -202,6 +240,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         OnPropertyChanged(name);
         OnPropertyChanged(nameof(ShownName));
         OnPropertyChanged(nameof(BaseName));
+        OnPropertyChanged(nameof(ShowName));
         OnPropertyChanged(nameof(NamingWaits));
         OnPropertyChanged(nameof(HasChanges));
     }
@@ -217,6 +256,8 @@ public sealed class NamingRow : INotifyPropertyChanged
     private const string MovieNameHint    = "Movie name";
     private const string EditionHint      = "Edition name (e.g. Extended)";
     private const string NoDiscNameHint   = "Type the movie's name above the list";
+    private const string EpisodeHint      = "Pick the episode";
+    private const string SpecialHint      = "Pick the special";
 
     public TitleRecord  Title { get; }
     public DiscIdentity Disc  { get; }
@@ -227,8 +268,10 @@ public sealed class NamingRow : INotifyPropertyChanged
     private TitleType? _appliedType;
     private TmdbMatch? _appliedMatch;
 
-    // Every type the row can offer while the disc is not Multiple Titles.
+    // Every type the row can offer on a movie disc that is not Multiple
+    // Titles, and on a TV disc. Kept, not rebuilt per read (see MainTitleOnly).
     private readonly IReadOnlyList<TitleType> _allChoices;
+    private readonly IReadOnlyList<TitleType> _tvChoices;
 
     // `shownExtras` are the extras types offered in the Type dropdown.
     public NamingRow(TitleRecord title, IReadOnlyList<TitleType> shownExtras, DiscIdentity disc)
@@ -240,6 +283,11 @@ public sealed class NamingRow : INotifyPropertyChanged
         {
             _appliedName = "";
             _appliedType = null;
+        }
+        else if (title.Episode is { } episode)
+        {
+            _appliedName = TitleNaming.EpisodeLabel(episode);
+            _appliedType = episode.Season == 0 ? TitleType.Special : TitleType.Episode;
         }
         else if (TitleType.SuffixOf(title.Name) is { } extra)
         {
@@ -264,16 +312,17 @@ public sealed class NamingRow : INotifyPropertyChanged
         _match = _appliedMatch;
 
         // A type already saved stays offered even when Preferences hides it.
-        _allChoices = new[] { TitleType.MainTitle, TitleType.Edition }
-            .Concat(TitleType.Extras.Where(t => shownExtras.Contains(t) || t == _appliedType))
-            .ToList();
+        var extras = TitleType.Extras.Where(t => shownExtras.Contains(t) || t == _appliedType).ToList();
+        _allChoices = new[] { TitleType.MainTitle, TitleType.Edition }.Concat(extras).ToList();
+        _tvChoices  = new[] { TitleType.Episode,   TitleType.Special }.Concat(extras).ToList();
 
-        // The choices change only with the Multiple Titles box; raising them on
-        // any other change would hand the Type dropdown a new list mid-pick.
+        // The choices change only with the Multiple Titles box and the disc's
+        // kind; raising them on any other change would hand the Type dropdown
+        // a new list mid-pick.
         Disc.PropertyChanged += (_, e) =>
         {
             ShownChanged();
-            if (e.PropertyName == nameof(DiscIdentity.Multiple))
+            if (e.PropertyName is nameof(DiscIdentity.Multiple) or nameof(DiscIdentity.Kind))
                 OnPropertyChanged(nameof(TypeChoices));
         };
     }
@@ -315,8 +364,9 @@ public sealed class NamingRow : INotifyPropertyChanged
         OnPropertyChanged(nameof(Note));
     }
 
-    // What the Name cell edits: an extra's name, an edition's label, or on
-    // a Multiple Titles disc a main title's movie name.
+    // What the Name cell edits: an extra's name, an edition's label, an
+    // episode as "s01e03 - Title", or on a Multiple Titles disc a main
+    // title's movie name.
     private string _name;
     public string Name
     {
@@ -325,9 +375,12 @@ public sealed class NamingRow : INotifyPropertyChanged
     }
 
     // The Type dropdown's choices: Main title, Edition, then the shown
-    // extras types; Main title only on a Multiple Titles disc.
+    // extras types; Main title only on a Multiple Titles disc; Episode,
+    // Special, then the extras types on a TV disc.
     public IReadOnlyList<TitleType> TypeChoices =>
-        Disc.Multiple ? MainTitleOnly : _allChoices;
+        Disc.Multiple ? MainTitleOnly
+        : Disc.Kind == MediaKind.Tv ? _tvChoices
+        : _allChoices;
 
     // Null until a type is chosen.
     private TitleType? _type;
@@ -356,10 +409,12 @@ public sealed class NamingRow : INotifyPropertyChanged
         : _name.Length > 0           ? _name
         : _type == TitleType.Edition ? EditionHint
         : _type == TitleType.MainTitle ? MovieNameHint
+        : _type == TitleType.Episode   ? EpisodeHint
+        : _type == TitleType.Special   ? SpecialHint
         : "";
 
     // Greyed: a locked main title, or a hint.
-    public bool IsSubtle => IsNameLocked || (_name.Length == 0 && _type is { IsMovie: true });
+    public bool IsSubtle => IsNameLocked || (_name.Length == 0 && _type is { IsMovie: true } or { IsEpisode: true });
 
     // Called once the name is saved: it becomes what the row compares against.
     public void Applied()
@@ -368,6 +423,19 @@ public sealed class NamingRow : INotifyPropertyChanged
         _appliedType  = _type;
         _appliedMatch = _match;
         Changed(nameof(Name));
+    }
+
+    // Called once the title's name has been cleared and saved: the row is
+    // back to never named.
+    public void Unnamed()
+    {
+        _appliedName  = _name  = "";
+        _appliedType  = _type  = null;
+        _appliedMatch = _match = null;
+        Changed(nameof(Name));
+        OnPropertyChanged(nameof(Type));
+        OnPropertyChanged(nameof(Match));
+        ShownChanged();
     }
 
     // A name has been typed that differs from the one saved.
@@ -410,6 +478,11 @@ public static class TitleNaming
     private static readonly Regex EditionTag =
         new(@" \{edition-(?<label>[^{}]+)\}$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    // An episode as the Name cell holds it: "s01e03 - Title", the title
+    // optional. Seasons up to four digits, episodes up to three.
+    private static readonly Regex EpisodeText =
+        new(@"^\s*s(?<s>\d{1,4})e(?<e>\d{1,3})(?:\s*-\s*(?<t>.*?))?\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     // One row per listed title, in title order. `shownExtras` are the
     // extras types the Type dropdown offers.
     public static List<NamingRow> BuildRows(DiscRecord disc, DiscIdentity identity, IReadOnlyList<TitleType> shownExtras) =>
@@ -433,14 +506,173 @@ public static class TitleNaming
     public static List<TitleRecord> UnnamedListed(DiscRecord disc) =>
         disc.Titles.Where(t => IsListed(t, disc) && t.Name.Length == 0).OrderBy(t => t.Number).ToList();
 
-    // The movie folder a named title rips into, under the Output folder:
-    // the movie's name, "Title (Year) {tmdb-N}" or the typed name. On a
+    // The folder a named title rips into, under the Output folder: the
+    // movie's name, "Title (Year) {tmdb-N}" or the typed name. On a
     // Multiple Titles disc each main title is its own movie, so its folder
     // is its own name; otherwise every title of the disc (main title,
-    // editions, extras) shares the disc's. "" when there is no movie name
-    // to make it from.
-    public static string MovieFolder(TitleRecord title, DiscRecord disc) =>
-        disc.MultipleTitles ? title.Name : BaseName(disc.DisplayName ?? "", disc.Tmdb);
+    // editions, extras) shares the disc's. On a TV disc the show's folder,
+    // named the same way, and in it the season's: an episode's own season
+    // (Season 00 for a special), an extra the disc's (ExtrasSeason). ""
+    // when there is no name to make it from, or no season for an extra.
+    public static string TargetFolder(TitleRecord title, DiscRecord disc)
+    {
+        if (disc.MultipleTitles) return title.Name;
+        var folder = BaseName(disc.DisplayName ?? "", disc.Tmdb);
+        if (disc.Kind != MediaKind.Tv || folder.Length == 0) return folder;
+        return (title.Episode?.Season ?? ExtrasSeason(disc)) is int season
+            ? Path.Combine(folder, SeasonFolder(season))
+            : "";
+    }
+
+    public static string SeasonFolder(int season) => $"Season {season:00}";
+
+    // The season a TV disc's extras go in: the season of its episodes, the
+    // earliest when they span seasons (Andy, 2026-11-27). Specials don't
+    // count; null when the disc has no episode named.
+    public static int? ExtrasSeason(DiscRecord disc) =>
+        disc.Titles.Where(t => t.Episode is { Season: > 0 }).Select(t => (int?)t.Episode!.Season).Min();
+
+    // A show's name in its episodes' file names: "Title (Year)" from a TMDB
+    // match, with no id (the id is on the show's folder), or the typed name
+    // alone without one.
+    public static string ShowName(string typed, TmdbMatch? match)
+    {
+        if (match is null) return typed.Trim();
+        var year = match.Year.Length > 0 ? $" ({match.Year})" : "";
+        return $"{FileSafe(match.Title)}{year}";
+    }
+
+    // How the episode list and the Name cell show an episode: "s01e03 - Title".
+    public static string EpisodeLabel(TvEpisode episode) =>
+        episode.Title.Length > 0
+            ? $"s{episode.Season:00}e{episode.Episode:00} - {episode.Title}"
+            : $"s{episode.Season:00}e{episode.Episode:00}";
+
+    // The episode a Name cell's text names, or null when it isn't in the
+    // "s01e03 - Title" form.
+    public static TvEpisode? ParseEpisode(string text) =>
+        EpisodeText.Match(text) is { Success: true } m
+            ? new TvEpisode(int.Parse(m.Groups["s"].Value), int.Parse(m.Groups["e"].Value), m.Groups["t"].Value.Trim())
+            : null;
+
+    // An episode's file name without ".mkv": "Show (Year) - s01e03 - Title".
+    // Three episode digits when the season has 100 or more episodes on TMDB
+    // (or, with no list, when the number itself needs them). The "/" or "|"
+    // between the parts of a combined episode's title becomes " - " rather
+    // than being dropped; symbols such as ■ and ♥ are kept as TMDB has them
+    // (Andy, 2026-11-27; G-T4).
+    public static string EpisodeFileName(string show, TvEpisode episode, IEnumerable<TvEpisode> showEpisodes)
+    {
+        var digits = episode.Episode >= 100 || showEpisodes.Count(e => e.Season == episode.Season) >= 100 ? 3 : 2;
+        var code   = $"s{episode.Season:00}e{episode.Episode.ToString(new string('0', digits))}";
+        var title  = FileSafe(episode.Title.Replace("/", " - ").Replace("|", " - "));
+        return title.Length > 0 ? $"{show} - {code} - {title}" : $"{show} - {code}";
+    }
+
+    // The episode a row names as it stands, saved or being changed: an
+    // Episode or Special row's text, read as "s01e03 - Title"; null for any
+    // other row or text not in that form.
+    public static TvEpisode? RowEpisode(NamingRow row) =>
+        row.Type is { IsEpisode: true } ? ParseEpisode(row.Name) : null;
+
+    // The list the row's episode picker offers: the show's episodes for an
+    // Episode row, its Specials for a Special row, less any on another row
+    // (Andy, 2026-11-27: clear that row to get it back). Once another
+    // Episode row has a season, only that season's episodes are offered: a
+    // disc holds one season (Andy, 2026-11-27). Specials aren't bound.
+    public static List<string> EpisodeChoices(NamingRow row, IReadOnlyCollection<NamingRow> rows)
+    {
+        var others = rows.Where(r => !ReferenceEquals(r, row))
+                         .Select(RowEpisode)
+                         .Where(e => e != null)
+                         .Select(e => e!)
+                         .ToList();
+        var taken    = others.Select(e => (e.Season, e.Episode)).ToHashSet();
+        var season   = others.Where(e => e.Season > 0).Select(e => (int?)e.Season).Min();
+        var specials = row.Type == TitleType.Special;
+        return row.Disc.Episodes
+            .Where(e => specials ? e.Season == 0 : e.Season > 0 && (season is null || e.Season == season))
+            .Where(e => !taken.Contains((e.Season, e.Episode)))
+            .Select(EpisodeLabel)
+            .ToList();
+    }
+
+    // Across the rows: one episode on two rows, and episodes in more than
+    // one season (a disc holds one; specials aside). One line each.
+    public static List<string> EpisodeProblems(IReadOnlyCollection<NamingRow> rows)
+    {
+        var named = rows.Select(r => (Row: r, Episode: RowEpisode(r)))
+                        .Where(x => x.Episode != null)
+                        .ToList();
+        var problems = named
+            .GroupBy(x => (x.Episode!.Season, x.Episode.Episode))
+            .Where(g => g.Count() > 1)
+            .Select(g => $"Titles {string.Join(", ", g.Select(x => x.Row.Number))}: the same episode, " +
+                         $"s{g.Key.Season:00}e{g.Key.Episode:00}.")
+            .ToList();
+        var seasons = named.Where(x => x.Episode!.Season > 0)
+                           .GroupBy(x => x.Episode!.Season)
+                           .OrderBy(g => g.Key)
+                           .ToList();
+        if (seasons.Count > 1)
+            problems.Add("A disc's episodes are all in one season, but these are not: " +
+                         string.Join("; ", seasons.Select(g => $"season {g.Key}: titles {string.Join(", ", g.Select(x => x.Row.Number))}")) + ".");
+        return problems;
+    }
+
+    // "Did you mean" for an episode typed rather than picked: the show's
+    // entry with the same season and number, or else the one entry in the
+    // same season whose title matches ignoring case and punctuation. Null
+    // when neither is found, or when the entry is already on another row.
+    // No nearest-spelling match: that would be a guess (Andy, 2026-11-27).
+    public static TvEpisode? Suggestion(TvEpisode typed, IReadOnlyCollection<TvEpisode> showEpisodes, ISet<(int, int)> taken)
+    {
+        var byNumber = showEpisodes.FirstOrDefault(e => e.Season == typed.Season && e.Episode == typed.Episode);
+        if (byNumber != null)
+            return taken.Contains((byNumber.Season, byNumber.Episode)) ? null : byNumber;
+
+        var key = Plain(typed.Title);
+        if (key.Length == 0) return null;
+        var byTitle = showEpisodes.Where(e => e.Season == typed.Season && Plain(e.Title) == key).ToList();
+        return byTitle is [var only] && !taken.Contains((only.Season, only.Episode)) ? only : null;
+    }
+
+    // Letters and digits only, lower case: "Prepare for the Interview!" and
+    // "PREPARE FOR THE INTERVIEW" read the same.
+    private static string Plain(string text) =>
+        new string(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    // Named titles whose type doesn't fit the disc any more: a main title
+    // or edition on a TV disc, an episode or special on a movie disc. These
+    // come from names given before the disc's kind was known (Andy,
+    // 2026-11-27: Apply offers to clear them).
+    public static List<NamingRow> MisfitNames(IEnumerable<NamingRow> rows) =>
+        rows.Where(r => r.Title.Name.Length > 0 && !r.Disc.Multiple && r.Disc.Kind is { } kind &&
+                        (kind == MediaKind.Tv ? r.Type is { IsMovie: true } : r.Type is { IsEpisode: true }))
+            .ToList();
+
+    // The episodes being saved that were typed rather than picked from the
+    // show's list (or typed on a disc with no match), as lines for Apply's
+    // and Complete's confirm. A warning, not a block (Andy, 2026-11-26).
+    public static List<string> TypedEpisodes(IEnumerable<(int Number, TvEpisode Episode)> episodes, IReadOnlyCollection<TvEpisode> showEpisodes) =>
+        episodes.Where(x => !showEpisodes.Contains(x.Episode))
+                .Select(x => $"  title {x.Number}  {EpisodeLabel(x.Episode)}")
+                .ToList();
+
+    // On a TV disc, extras being saved with no episode named to give them a
+    // season folder, as one line; null when there are none.
+    public static string? ExtrasWithoutSeason(IReadOnlyCollection<NamingRow> rows)
+    {
+        if (rows.FirstOrDefault()?.Disc is not { Kind: MediaKind.Tv, Multiple: false }) return null;
+        var hasEpisode = rows.Any(r => NeedsSave(r)
+            ? r.Type == TitleType.Episode && ParseEpisode(r.Name) is { Season: > 0 }
+            : r.Title.Episode is { Season: > 0 });
+        if (hasEpisode) return null;
+        var extras = rows.Where(r => NeedsSave(r) && r.Type is { IsExtra: true }).Select(r => r.Number).ToList();
+        return extras.Count > 0
+            ? $"Titles {string.Join(", ", extras)}: a TV disc's extras go in its episodes' season folder. Name an episode first."
+            : null;
+    }
 
     // The edition label a stored name ends in, or null.
     public static string? EditionOf(string name) =>
@@ -470,12 +702,12 @@ public static class TitleNaming
     // The row is saved by Apply: it has changes of its own, or it is a
     // main title or edition already named from the disc's name, which has
     // changed, or a named title on a disc whose Multiple Titles box has.
-    // Nothing is saved while naming waits: a TV pick saves only the disc's
-    // match and leaves names given before Find-first as they are.
+    // An episode or special is re-saved the same way, its name holding the
+    // show's. Nothing is saved while naming waits.
     public static bool NeedsSave(NamingRow row) =>
         row.Disc.NamingWaits == null &&
         (row.HasChanges ||
-        (row.Title.Name.Length > 0 && row.Type is { IsMovie: true } &&
+         (row.Title.Name.Length > 0 && row.Type is { IsMovie: true } or { IsEpisode: true } &&
          (row.Disc.MultipleChanged || (!row.Disc.Multiple && row.Disc.NamingChanged))));
 
     // Why the row can't be saved, or null when it can.
@@ -485,6 +717,23 @@ public static class TitleNaming
             return "No type is chosen.";
         if (row.Disc.Multiple && row.Type != TitleType.MainTitle)
             return "A Multiple Titles disc takes main titles only.";
+        if (!row.Disc.Multiple && row.Disc.Kind == MediaKind.Tv && row.Type is { IsMovie: true })
+            return "A TV disc takes episodes, specials and extras: choose its type again.";
+        if (row.Disc.Kind != MediaKind.Tv && row.Type is { IsEpisode: true })
+            return "Episodes and specials are for a TV disc.";
+
+        if (row.Type is { IsEpisode: true })
+        {
+            if (row.Disc.ShowName.Length == 0)
+                return "The show has no name: type it above the title list.";
+            if (ParseEpisode(row.Name) is not { } episode)
+                return "Pick the episode from the list, or type it as s01e03 - Title.";
+            if (row.Type == TitleType.Special && episode.Season != 0)
+                return "A special is in season 0 (s00e05). Choose Episode for a season's episode.";
+            if (row.Type == TitleType.Episode && episode.Season == 0)
+                return "Season 0 holds the specials: choose Special in the Type column.";
+            return null;
+        }
 
         if (row.IsNameLocked)
             return row.Disc.BaseName.Length == 0
@@ -533,6 +782,8 @@ public static class TitleNaming
     public static string TargetName(NamingRow row)
     {
         var typed = StripExtension(row.Name).Trim();
+        if (row.Type is { IsEpisode: true })
+            return EpisodeFileName(row.Disc.ShowName, ParseEpisode(row.Name)!, row.Disc.Episodes);
         if (row.Type == TitleType.MainTitle)
             return row.Disc.Multiple ? BaseName(typed, row.Match) : row.Disc.BaseName;
         if (row.Type == TitleType.Edition)
@@ -551,6 +802,7 @@ public static class TitleNaming
         var ownMovie = row.Disc.Multiple && row.Type == TitleType.MainTitle;
         row.Title.MovieName = ownMovie ? StripExtension(row.Name).Trim() : null;
         row.Title.Tmdb      = ownMovie ? row.Match : null;
+        row.Title.Episode   = row.Type is { IsEpisode: true } ? ParseEpisode(row.Name) : null;
         return old.Length == 0
             ? $"title {row.Number} named \"{row.Title.Name}\""
             : $"title {row.Number} renamed \"{old}\" -> \"{row.Title.Name}\"";

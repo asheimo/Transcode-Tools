@@ -4,7 +4,9 @@
 // The searches behind Rip mode's Find button, on TMDB's API
 // (https://developer.themoviedb.org): movies and TV shows together for a
 // disc's name (SearchAsync), movies alone for a main title's own name on
-// a Multiple Titles disc (SearchMovieAsync). It uses the user's own API Read
+// a Multiple Titles disc (SearchMovieAsync); and a picked show's
+// episodes, every season's, Specials (season 0) included (EpisodesAsync).
+// It uses the user's own API Read
 // Access Token from Preferences, sent in the Authorization header
 // rather than in the address, so it never appears in a URL or a log.
 // The token lives in settings.json under %AppData%, never in the repo.
@@ -30,6 +32,7 @@ public static class Tmdb
 {
     private const string SearchMovieUrl = "https://api.themoviedb.org/3/search/movie";
     private const string SearchMultiUrl = "https://api.themoviedb.org/3/search/multi";
+    private const string TvUrl          = "https://api.themoviedb.org/3/tv";
 
     // One client for the app's life, as HttpClient is meant to be used.
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
@@ -62,9 +65,29 @@ public static class Tmdb
             ? new(new TmdbMatch(r.Id, r.Name ?? "", YearOf(r.FirstAirDate)), kind, r.Overview?.Trim() ?? "")
             : new(new TmdbMatch(r.Id, r.Title ?? "", YearOf(r.ReleaseDate)), kind, r.Overview?.Trim() ?? "");
 
-    private static async Task<SearchPage?> SearchPageAsync(string searchUrl, string token, string query, CancellationToken cancel)
+    // Every episode of the show, season by season in TMDB's order: the show
+    // lists its seasons (Specials as season 0, when it has any), then each
+    // season is read for its episodes. Throws TmdbException like the
+    // searches.
+    public static async Task<List<TvEpisode>> EpisodesAsync(string token, int showId, CancellationToken cancel = default)
     {
-        var url = $"{searchUrl}?query={Uri.EscapeDataString(query)}&include_adult=false&page=1";
+        var show = await GetAsync<ShowDetails>($"{TvUrl}/{showId}", token, cancel);
+        var episodes = new List<TvEpisode>();
+        foreach (var season in (show?.Seasons ?? new()).OrderBy(s => s.SeasonNumber))
+        {
+            var detail = await GetAsync<SeasonDetails>($"{TvUrl}/{showId}/season/{season.SeasonNumber}", token, cancel);
+            episodes.AddRange((detail?.Episodes ?? new())
+                .OrderBy(e => e.EpisodeNumber)
+                .Select(e => new TvEpisode(season.SeasonNumber, e.EpisodeNumber, e.Name?.Trim() ?? "")));
+        }
+        return episodes;
+    }
+
+    private static Task<SearchPage?> SearchPageAsync(string searchUrl, string token, string query, CancellationToken cancel) =>
+        GetAsync<SearchPage>($"{searchUrl}?query={Uri.EscapeDataString(query)}&include_adult=false&page=1", token, cancel);
+
+    private static async Task<T?> GetAsync<T>(string url, string token, CancellationToken cancel)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -93,7 +116,7 @@ public static class Tmdb
             var json = await response.Content.ReadAsStringAsync(cancel);
             try
             {
-                return JsonSerializer.Deserialize<SearchPage>(json);
+                return JsonSerializer.Deserialize<T>(json);
             }
             catch (JsonException ex)
             {
@@ -105,6 +128,27 @@ public static class Tmdb
     // "2002-04-16" -> "2002"; "" when TMDB has no date.
     private static string YearOf(string? date) =>
         date is { Length: >= 4 } && date[..4].All(char.IsDigit) ? date[..4] : "";
+
+    private sealed class ShowDetails
+    {
+        [JsonPropertyName("seasons")] public List<SeasonSummary>? Seasons { get; set; }
+    }
+
+    private sealed class SeasonSummary
+    {
+        [JsonPropertyName("season_number")] public int SeasonNumber { get; set; }
+    }
+
+    private sealed class SeasonDetails
+    {
+        [JsonPropertyName("episodes")] public List<EpisodeDetails>? Episodes { get; set; }
+    }
+
+    private sealed class EpisodeDetails
+    {
+        [JsonPropertyName("episode_number")] public int     EpisodeNumber { get; set; }
+        [JsonPropertyName("name")]           public string? Name          { get; set; }
+    }
 
     private sealed class SearchPage
     {

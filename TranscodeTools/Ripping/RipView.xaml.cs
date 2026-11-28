@@ -65,6 +65,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
@@ -1132,13 +1133,121 @@ public partial class RipView : UserControl
         // The editing template is laid out after this event, so the box is
         // looked for once it has been.
         var element = e.EditingElement;
+        var row     = e.Row.Item as NamingRow;
         Dispatcher.InvokeAsync(() =>
         {
             if (NameEditBox(element) is not { } box) return;
             box.Focus();
             box.CaretIndex = box.Text.Length;
+            if (row?.Type is { IsEpisode: true })
+                OpenEpisodePicker(box, row);
         }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
+
+    // The episode picker under an Episode or Special row's Name box (Andy,
+    // 2026-11-27): the show's episodes (or Specials) as "s01e03 - Title",
+    // less those on other rows, narrowed to the lines containing what is
+    // typed. Up and Down move through it; Enter or a click picks a line
+    // into the box and keeps the edit. With text typed, the first line is
+    // ready to pick. Text that is not picked stays as typed (it must be in
+    // the s01e03 - Title form; Apply warns that it wasn't picked). Nothing
+    // opens when there is nothing to offer, as on a show with no match.
+    private void OpenEpisodePicker(TextBox box, NamingRow row)
+    {
+        var all = TitleNaming.EpisodeChoices(row, TitleRows);
+        if (all.Count == 0) return;
+
+        var list = new ListBox { MaxHeight = 280, Focusable = false, BorderThickness = new Thickness(0) };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        list.SetResourceReference(Control.BackgroundProperty, "PanelBg");
+        list.SetResourceReference(Control.ForegroundProperty, "ForegroundColor");
+
+        var border = new Border { BorderThickness = new Thickness(1), Child = list };
+        border.SetResourceReference(Border.BorderBrushProperty, "BorderColor");
+        border.SetResourceReference(Border.BackgroundProperty,  "PanelBg");
+
+        var popup = new Popup
+        {
+            PlacementTarget = box,
+            Placement       = PlacementMode.Bottom,
+            // Closed here, not by WPF: with StaysOpen false the click that
+            // starts the edit counts as a click outside and shuts it at once
+            // (G-T2, 2026-11-27: the list only flashed).
+            StaysOpen       = true,
+            Width           = Math.Max(box.ActualWidth, 320),
+            Child           = border,
+        };
+
+        // Opens on the whole list; typing narrows it.
+        void Show(bool narrow)
+        {
+            var text = box.Text.Trim();
+            list.ItemsSource = narrow && text.Length > 0
+                ? all.Where(l => l.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList()
+                : all;
+            list.SelectedIndex = narrow && text.Length > 0 && list.Items.Count > 0 ? 0 : -1;
+            if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem);
+            popup.IsOpen = list.Items.Count > 0;
+        }
+
+        void Pick(string line)
+        {
+            box.Text       = line;
+            box.CaretIndex = line.Length;
+            popup.IsOpen   = false;
+        }
+
+        void TextChanged(object s, TextChangedEventArgs a) => Show(narrow: true);
+
+        void KeyDown(object s, KeyEventArgs a)
+        {
+            if (!popup.IsOpen) return;
+            if (a.Key == Key.Down || a.Key == Key.Up)
+            {
+                var index = list.SelectedIndex + (a.Key == Key.Down ? 1 : -1);
+                list.SelectedIndex = Math.Clamp(index, 0, list.Items.Count - 1);
+                list.ScrollIntoView(list.SelectedItem);
+                a.Handled = true;
+            }
+            else if (a.Key == Key.Enter && list.SelectedItem is string line)
+            {
+                Pick(line);   // not handled: the grid's Enter then keeps the edit
+            }
+        }
+
+        // The list never takes focus, so the click is read here and the box
+        // keeps the edit.
+        list.PreviewMouseLeftButtonDown += (_, a) =>
+        {
+            if (ItemsControl.ContainerFromElement(list, (DependencyObject)a.OriginalSource) is not ListBoxItem item) return;
+            a.Handled = true;
+            Pick((string)item.Content);
+            TitleList.CommitEdit(DataGridEditingUnit.Row, true);
+        };
+
+        // The list goes with the box's focus: away to another control or app
+        // closes it, back reopens it. The list itself never takes focus.
+        void LostFocus(object s, KeyboardFocusChangedEventArgs a) => popup.IsOpen = false;
+        void GotFocus(object s, KeyboardFocusChangedEventArgs a)  => Show(narrow: true);
+
+        box.TextChanged         += TextChanged;
+        box.PreviewKeyDown      += KeyDown;
+        box.LostKeyboardFocus   += LostFocus;
+        box.GotKeyboardFocus    += GotFocus;
+
+        // Called when the edit ends, kept or not.
+        _closeEpisodePicker = () =>
+        {
+            box.TextChanged       -= TextChanged;
+            box.PreviewKeyDown    -= KeyDown;
+            box.LostKeyboardFocus -= LostFocus;
+            box.GotKeyboardFocus  -= GotFocus;
+            popup.IsOpen = false;
+        };
+        Show(narrow: false);
+    }
+
+    private Action? _closeEpisodePicker;
 
     // A main title on an ordinary disc is named from the disc's name, so its
     // Name cell doesn't edit.
@@ -1152,6 +1261,8 @@ public partial class RipView : UserControl
     // only here, when the edit is kept; Esc ends the edit without it.
     private void TitleList_CellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
     {
+        _closeEpisodePicker?.Invoke();
+        _closeEpisodePicker = null;
         if (e.EditAction == DataGridEditAction.Commit && e.Column == NameColumn)
             NameEditBox(e.EditingElement)?.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
         Dispatcher.InvokeAsync(UpdatePanelButtons);
@@ -1186,15 +1297,16 @@ public partial class RipView : UserControl
         UpdateMatchText();
     }
 
-    // Typing in the disc's name drops its match and its movie-or-TV choice,
-    // which locks naming until Find again: both were settled for the name
-    // as it was.
+    // Typing in the disc's name drops its match, its movie-or-TV choice and
+    // a show's episode list, which locks naming until Find again: all were
+    // settled for the name as it was.
     private void DiscNameBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressDiscHeader || _identity == null) return;
-        _identity.Name  = DiscNameBox.Text.Trim();
-        _identity.Match = null;
-        _identity.Kind  = null;
+        _identity.Name     = DiscNameBox.Text.Trim();
+        _identity.Match    = null;
+        _identity.Kind     = null;
+        _identity.Episodes = Array.Empty<TvEpisode>();
     }
 
     // The title list locks on a complete disc, while a job runs on it, and
@@ -1342,11 +1454,49 @@ public partial class RipView : UserControl
             StatusText.Text = $"Matched {MatchLabel(pick.Match!)}. Apply to save it.";
             return;
         }
-        identity.Match = pick.Match;
-        identity.Kind  = pick.Kind;
+        // A show's episodes are read now, every season's, and kept with the
+        // match. If they can't be read the pick is not taken: a TV disc
+        // matched without its episode list could not be named.
+        IReadOnlyList<TvEpisode> episodes = Array.Empty<TvEpisode>();
+        if (pick is { Kind: MediaKind.Tv, Match: { } show })
+        {
+            FindButton.IsEnabled = false;
+            StatusText.Text = $"Reading the episodes of {MatchLabel(show)} from TMDB.";
+            try
+            {
+                episodes = await Tmdb.EpisodesAsync(token.Trim(), show.Id);
+            }
+            catch (TmdbException ex)
+            {
+                StatusText.Text = $"Find failed: {ex.Message}";
+                ShowMessage($"The episodes of {MatchLabel(show)} could not be read, so it was not matched.\n\n{ex.Message}",
+                            "Find", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            finally
+            {
+                UpdateDiscHeader();
+            }
+            if (!ReferenceEquals(_selectedDisc, disc)) return;
+        }
+
+        identity.Match    = pick.Match;
+        identity.Kind     = pick.Kind;
+        identity.Episodes = episodes;
         StatusText.Text = pick.Match is { } match
-            ? $"Matched {MatchLabel(match)} ({KindLabel(pick.Kind)}). Apply to save it."
+            ? $"Matched {MatchLabel(match)} ({KindLabel(pick.Kind)})" +
+              (pick.Kind == MediaKind.Tv ? $", {EpisodeSummary(episodes)}" : "") + ". Apply to save it."
             : $"No match, named as a {KindLabel(pick.Kind)}. Apply to save it.";
+    }
+
+    // "26 episodes in 2 seasons, 3 specials", for the status line and naming.log.
+    private static string EpisodeSummary(IReadOnlyCollection<TvEpisode> episodes)
+    {
+        var regular  = episodes.Where(e => e.Season > 0).ToList();
+        var seasons  = regular.Select(e => e.Season).Distinct().Count();
+        var specials = episodes.Count - regular.Count;
+        return $"{Count(regular.Count, "episode")} in {Count(seasons, "season")}" +
+               (specials > 0 ? $", {Count(specials, "special")}" : "");
     }
 
     private static string KindLabel(MediaKind kind) => kind == MediaKind.Tv ? "TV show" : "movie";
@@ -1448,36 +1598,70 @@ public partial class RipView : UserControl
 
         TitleList.CommitEdit(DataGridEditingUnit.Row, true);
 
-        var changed      = TitleRows.Where(TitleNaming.NeedsSave).ToList();
+        // Names given before the disc's kind was known that don't fit it are
+        // cleared on a yes, or nothing is saved (Andy, 2026-11-27).
+        var misfits = TitleNaming.MisfitNames(TitleRows);
+        if (misfits.Count > 0 &&
+            !ConfirmDialog.Show(Window.GetWindow(this),
+                $"These titles were named before this disc was found as a {KindLabel(identity.Kind!.Value)}, " +
+                $"and their names don't fit it:\n{string.Join("\n", misfits.Select(r => $"  title {r.Number}  {r.Title.Name}"))}\n\n" +
+                "Clear their names? They won't be ripped until they are named again.",
+                "Apply", "Clear names"))
+            return;
+
+        var rows         = TitleRows.Except(misfits).ToList();
+        var changed      = rows.Where(TitleNaming.NeedsSave).ToList();
         var discChanged  = identity.HasChanges;
-        if (changed.Count == 0 && !discChanged) return;
+        if (changed.Count == 0 && !discChanged && misfits.Count == 0) return;
 
         var problems = changed
             .Select(r => (Row: r, Problem: TitleNaming.Problem(r)))
             .Where(x => x.Problem != null)
             .Select(x => $"Title {x.Row.Number}: {x.Problem}")
-            .Concat(TitleNaming.Duplicates(TitleRows))
+            .Concat(TitleNaming.Duplicates(rows))
+            .Concat(TitleNaming.EpisodeProblems(rows))
             .ToList();
+        if (TitleNaming.ExtrasWithoutSeason(rows) is { } noSeason)
+            problems.Add(noSeason);
         if (problems.Count > 0)
         {
             ShowMessage(string.Join("\n", problems), "Cannot Apply", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        var message = changed.Count > 0 ? $"Save {Count(changed.Count, "name")}?" : "Save the disc's name?";
+        if (!OfferEpisodeFixes(changed, rows, identity)) return;
+
+        var typed = TitleNaming.TypedEpisodes(
+            changed.Where(r => r.Type is { IsEpisode: true })
+                   .Select(r => (r.Title.Number, TitleNaming.ParseEpisode(r.Name)!)),
+            identity.Episodes);
+        var message = (changed.Count > 0 ? $"Save {Count(changed.Count, "name")}?"
+                       : misfits.Count > 0 ? "Clear the names?"
+                       : "Save the disc's name?") +
+                      (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
         if (!Confirm(message, "Apply")) return;
 
         // disc.json is written first. Only once it has saved do the rows
         // count as saved and naming.log get its lines; a failed save puts
         // the record back as it was and leaves every change showing.
-        var before     = changed.Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Tmdb)).ToList();
-        var discBefore = (disc.DisplayName, disc.Tmdb, disc.Kind, disc.MultipleTitles);
+        var before     = changed.Concat(misfits)
+                                .Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Tmdb, r.Title.Episode)).ToList();
+        var discBefore = (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.MultipleTitles);
         identity.SaveTo(disc);
         var lines = changed.Select(TitleNaming.SetName).ToList();
+        foreach (var row in misfits)
+        {
+            lines.Add($"title {row.Number} name cleared (was \"{row.Title.Name}\")");
+            row.Title.Name      = "";
+            row.Title.MovieName = null;
+            row.Title.Tmdb      = null;
+            row.Title.Episode   = null;
+        }
         if (discChanged)
             lines.Insert(0, $"disc name \"{disc.DisplayName ?? disc.Name}\", " +
                             (disc.Tmdb is { } m ? $"TMDB {MatchLabel(m)} id {m.Id}" : "no TMDB match") +
                             (disc.Kind is { } k ? $", {KindLabel(k)}" : "") +
+                            (disc.Tmdb != null && disc.Kind == MediaKind.Tv ? $", {EpisodeSummary(disc.Episodes)}" : "") +
                             (disc.MultipleTitles ? ", multiple titles" : ""));
         try
         {
@@ -1485,24 +1669,59 @@ public partial class RipView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            foreach (var (title, name, movieName, tmdb) in before)
+            foreach (var (title, name, movieName, tmdb, episode) in before)
             {
                 title.Name      = name;
                 title.MovieName = movieName;
                 title.Tmdb      = tmdb;
+                title.Episode   = episode;
             }
-            (disc.DisplayName, disc.Tmdb, disc.Kind, disc.MultipleTitles) = discBefore;
+            (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.MultipleTitles) = discBefore;
             ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
 
         foreach (var row in changed)
             row.Applied();
+        foreach (var row in misfits)
+            row.Unnamed();
         identity.Applied();
-        StatusText.Text = changed.Count > 0 ? $"Saved {Count(changed.Count, "name")}." : "Saved the disc's name.";
+        StatusText.Text = changed.Count > 0 ? $"Saved {Count(changed.Count, "name")}."
+                        : misfits.Count > 0 ? $"Cleared {Count(misfits.Count, "name")}."
+                        : "Saved the disc's name.";
         WriteNamingLog(disc, lines);
         UpdateJobRow(disc);
         UpdatePanelButtons();
+    }
+
+    // "Did you mean": each episode being saved that was typed rather than
+    // picked and has a suggestion (TitleNaming.Suggestion) is listed in
+    // EpisodeFixDialog; a ticked line's text becomes the suggestion. False
+    // for Cancel, which stops the Apply.
+    private bool OfferEpisodeFixes(IReadOnlyList<NamingRow> changed, IReadOnlyList<NamingRow> rows, DiscIdentity identity)
+    {
+        var fixes = new List<(NamingRow Row, TvEpisode Suggested)>();
+        foreach (var row in changed)
+        {
+            if (TitleNaming.RowEpisode(row) is not { } typed || identity.Episodes.Contains(typed)) continue;
+            var taken = rows.Where(r => !ReferenceEquals(r, row))
+                            .Select(TitleNaming.RowEpisode)
+                            .Where(e => e != null)
+                            .Select(e => (e!.Season, e.Episode))
+                            .ToHashSet();
+            if (TitleNaming.Suggestion(typed, identity.Episodes, taken) is { } suggested)
+                fixes.Add((row, suggested));
+        }
+        if (fixes.Count == 0) return true;
+
+        var ticked = EpisodeFixDialog.Show(Window.GetWindow(this),
+            fixes.Select(f => new EpisodeFixDialog.Item(f.Row.Title.Number, f.Row.Name, TitleNaming.EpisodeLabel(f.Suggested))).ToList());
+        if (ticked == null) return false;
+
+        for (int i = 0; i < fixes.Count; i++)
+            if (ticked[i])
+                fixes[i].Row.Name = TitleNaming.EpisodeLabel(fixes[i].Suggested);
+        return true;
     }
 
     // Adds lines to the disc's naming.log once what they record has been
@@ -1607,18 +1826,21 @@ public partial class RipView : UserControl
             return;
         }
 
-        var noFolder = toRip.Where(t => TitleNaming.MovieFolder(t, disc).Length == 0).ToList();
+        var noFolder = toRip.Where(t => TitleNaming.TargetFolder(t, disc).Length == 0).ToList();
         if (noFolder.Count > 0)
         {
+            var tvExtras = disc.Kind == MediaKind.Tv && BaseNameOf(disc).Length > 0;
             ShowMessage(
-                $"Titles {string.Join(", ", noFolder.Select(t => t.Number))} have no movie name to make their folder from. " +
-                "Type the movie's name above the title list, or Find it, and Apply.",
+                $"Titles {string.Join(", ", noFolder.Select(t => t.Number))} have no folder to rip into. " +
+                (tvExtras
+                    ? "A TV disc's extras go in its episodes' season folder: name an episode and Apply."
+                    : "Type the name above the title list, or Find it, and Apply."),
                 "Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         var items = toRip
-            .Select(t => new RipItem(t, Path.Combine(output, TitleNaming.MovieFolder(t, disc), t.Name + ".mkv")))
+            .Select(t => new RipItem(t, Path.Combine(output, TitleNaming.TargetFolder(t, disc), t.Name + ".mkv")))
             .ToList();
 
         var existing = items.Where(i => File.Exists(i.Target)).Select(i => i.Target).ToList();
@@ -1630,13 +1852,16 @@ public partial class RipView : UserControl
                            .Distinct(StringComparer.OrdinalIgnoreCase)
                            .ToList();
         var unmatched = UnmatchedMovies(disc, toRip);
+        var typed = TitleNaming.TypedEpisodes(
+            toRip.Where(t => t.Episode != null).Select(t => (t.Number, t.Episode!)), disc.Episodes);
         var question = $"Rip {Count(items.Count, "title")} into:\n{string.Join("\n", folders)}\n\n" +
                        $"and mark {disc.Name} complete?" +
                        (moveIso ? " Its ISO will be moved to Completed." : "") +
                        (unmatched.Count > 0
                            ? "\n\nNot matched on TMDB, so named from the typed name with no year or id:\n" +
                              string.Join("\n", unmatched)
-                           : "");
+                           : "") +
+                       (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
         if (!ConfirmDialog.Show(Window.GetWindow(this), question, "Complete")) return;
 
         string logPath;
@@ -1737,6 +1962,10 @@ public partial class RipView : UserControl
     // The movies Complete is about to rip with no TMDB match, one line each:
     // on an ordinary disc the disc's own name, on a Multiple Titles disc
     // each main title.
+    private const string TypedEpisodesHeading = "Typed, not picked from the show's TMDB episodes:";
+
+    private static string BaseNameOf(DiscRecord disc) => TitleNaming.BaseName(disc.DisplayName ?? "", disc.Tmdb);
+
     private static List<string> UnmatchedMovies(DiscRecord disc, IEnumerable<TitleRecord> toRip) =>
         disc.MultipleTitles
             ? toRip.Where(t => t.Tmdb == null).Select(t => $"  title {t.Number}  {t.Name}").ToList()
@@ -2056,7 +2285,8 @@ public partial class RipView : UserControl
     // & Resolve" must select title 14, not nothing, now that its scene-alone
     // playlist resolves to a title too); otherwise the only matching row
     // (DVD: the kept title's row for a copy MakeMKV skipped). The keys stay
-    // with the player.
+    // with the player, except on a TV disc, where an unnamed played title's
+    // Name cell opens for its episode.
     private void ShowPlayed(PickResult result)
     {
         if (_playerDisc is not { } disc) return;
@@ -2100,6 +2330,24 @@ public partial class RipView : UserControl
         var text = string.Join(Environment.NewLine, lines);
         WritePlayerLog($"Played:{Environment.NewLine}{text}");
         ShowMessage(text, "Played");
+
+        // On a TV disc a played title not yet named opens its Name cell with
+        // the episode list, its Type set to Episode if it has none, so the
+        // episode is picked straight away (Andy, 2026-11-27). Nothing in the
+        // list is chosen for it: disc order and TMDB order differ on some
+        // shows. The edit takes focus, so the player gives up the keys until
+        // it is clicked again.
+        if (matches.Count == 1 && ReferenceEquals(_selectedDisc, disc) && !TitleList.IsReadOnly &&
+            _identity is { Kind: MediaKind.Tv, Multiple: false } &&
+            TitleRows.FirstOrDefault(r => r.Title == matches[0]) is { Name.Length: 0 } toName &&
+            toName.Type is null or { IsEpisode: true })
+        {
+            toName.Type ??= TitleType.Episode;
+            TitleList.SelectedItem = toName;
+            TitleList.CurrentCell  = new DataGridCellInfo(toName, NameColumn);
+            TitleList.Focus();
+            TitleList.BeginEdit();
+        }
     }
 
     // The title MakeMKV built from a Blu-ray playlist ("00800", as the
