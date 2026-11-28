@@ -61,7 +61,7 @@ All three features are grouped under 'File Name Corrections' in User Preferences
 - Preference checkbox to disable (default: on)
 - Case-only renames use two-step temp folder as intermediate step (Windows case-insensitive FS)
 - Plex tags in braces (`{tmdb-9334}`, `{edition-Extended}`) are left exactly as written; a dash inside one is never taken for the category dash (2026-11-23, for Rip mode's TMDB names)
-- Extras/featurette .mkv files auto-renamed on folder select (no dialog) — applies `ToTitleCase` to files with a known category suffix (`-featurette`, `-deleted`, `-behindthescenes`, etc.) in both movie and TV season folders. Skips main title files and S##E## episode files. Matching .txt settings files renamed automatically.
+- Extras/featurette .mkv files auto-renamed on folder select (no dialog) — applies `ToTitleCase` to files with a known category suffix (`-featurette`, `-deleted`, `-behindthescenes`, etc.) in both movie and TV season folders. Skips main title files and episode files (S01E01, S01E100, S1940E017, S01E01E02: two to four season digits, two or three episode digits). Matching .txt settings files renamed automatically.
 
 ### Auto-Append Resolution
 
@@ -201,6 +201,8 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Its confirm lists what has no TMDB match (the disc's name, or each main title on a Multiple Titles disc): those are named from the typed name with no year or id. A warning, not a block
 - Each title rips into its own folder, `<Output>\Ripping\<DISC>\t<N>\`, emptied first, so the one `.mkv` that appears there is that title's whatever else is ripping. It is renamed to its Plex name and moved into its movie folder, and the title's folder is deleted; a rejected or cancelled title's folder is deleted with whatever is in it. `Ripping\` is in the global exclusion list and is removed once empty
 - Every disc's Complete runs on its own, so several discs can rip at once. Preferences → Rip → *Titles ripped at once* sets how many of one disc's titles rip side by side (default 1). Each title's MakeMKV output reaches `rip.log` as one block when the title ends, so titles ripping together don't interleave
+
+- Backup refuses a disc that is loaded in the player ("Stop <disc> in the player first"). "Has been processed before" is asked when the disc has a `backup.log` in any `Logs\<timestamp>\<DISC>\` folder, so a disc whose ISO went to Completed\ is still asked about; once its logs are purged it isn't. A disc backed up again after it was completed has backups in both ISO\ and Completed\ and is listed; its Complete asks up front before replacing the older one in Completed\
 
 ## Errors and Settings Recovery
 

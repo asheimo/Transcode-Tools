@@ -150,9 +150,18 @@ public static class DiscStore
         return discs;
     }
 
-    // Whether the disc has a record: it has been backed up and read before.
-    public static bool RecordExists(string backupFolder, string discName) =>
-        File.Exists(Path.Combine(DiscFolder(backupFolder, discName), RecordFileName));
+    // Whether a backup of the disc has run before: a backup.log in any of
+    // its run log folders, Logs\<timestamp>\<DISC>\. This, not the record,
+    // is what Backup asks about (Andy, 2026-11-27): it survives the ISO
+    // moving to Completed\, and once the logs are purged the disc is not
+    // questioned.
+    public static bool HasBackupLog(string backupFolder, string discName)
+    {
+        var logs = Path.Combine(backupFolder, LogsFolderName);
+        return Directory.Exists(logs) &&
+               Directory.EnumerateDirectories(logs)
+                        .Any(run => File.Exists(Path.Combine(run, discName, BackupJob.LogFileName)));
+    }
 
     private static DiscRecord? Read(string discFolder)
     {

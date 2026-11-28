@@ -19,7 +19,7 @@
 //       carry a suffix, "00006.mpls(1)" (seen on STAR TREK PICARD S1
 //       D1); it is still that playlist (PlaylistFile)
 //   24  the DVD title number it comes from (the DVD key)
-//   26  the cell segments it covers, e.g. "1-5,6-9" (play-all check)
+//   26  the cell segments it covers, e.g. "1-5,6-9"
 //   27  the file name its rip will be written under
 //
 // DVD: the record already holds the title table from the IFO; each
@@ -57,9 +57,13 @@
 //
 // A title that fails its check stays Verified = false and is never
 // ripped (MakeMkvRip). Every title or row that could not be joined is
-// written to the log and reported; nothing is guessed. Then a title
-// made of several segment ranges whose runtime is the sum of 2-4
-// other titles (within 2 s) is flagged as a play-all, not hidden.
+// written to the log and reported; nothing is guessed.
+//
+// Blu-ray: each title's contents are recorded (RecordContents): the
+// other titles whose own playlist's clips its playlist plays in full.
+// Recorded as a fact, not judged as "play-all" (Andy, 2026-11-27): the
+// runtime-sum check it replaces marked 20 of 1776's titles, the movie
+// among them.
 //
 // --noscan keeps MakeMKV off the optical drives: without it makemkvcon
 // probes every drive at startup even when reading a backup.
@@ -78,8 +82,6 @@ public static class MakeMkvInfo
     public const int MinLength = 0;
 
     public const string LogFileName = "info.log";
-
-    private const int CompositeToleranceSeconds = 2;
 
     private const string SkippedAsEqualMessage = "3027";
 
@@ -157,7 +159,6 @@ public static class MakeMkvInfo
                 var skipped = ParseSkipped(result.Lines, problems);
                 problems.AddRange(ApplyDvd(record, titles, skipped));
             }
-            FlagPlayAll(record);
 
             log.WriteLine();
             foreach (var problem in problems)
@@ -335,7 +336,36 @@ public static class MakeMkvInfo
             if (!title.Verified)
                 title.Note = $"chapter mismatch: {info.Source} has {title.Chapters}, MakeMKV says {info.Chapters}";
         }
+
+        RecordContents(record, discPlaylists, log);
         return problems;
+    }
+
+    // For each title, the other titles whose own playlist's clips are all
+    // among its playlist's clips (and not the very same set). A title's own
+    // playlist is the one MakeMKV built it from, or for a clip title the
+    // playlist of that clip alone (DiscPlaylist); a title with neither, or
+    // whose playlist could not be read, has no contents and is in none.
+    private static void RecordContents(DiscRecord record, SortedDictionary<string, MplsPlaylist> playlists, StreamWriter log)
+    {
+        var clipsOf = new Dictionary<TitleRecord, HashSet<string>>();
+        foreach (var title in record.Titles)
+        {
+            var own = PlaylistFile(title.Playlist) ?? title.DiscPlaylist;
+            if (own != null && playlists.TryGetValue(own, out var playlist))
+                clipsOf[title] = playlist.Clips.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+
+        foreach (var (title, clips) in clipsOf)
+        {
+            title.Contains = clipsOf
+                .Where(o => o.Key != title && o.Value.IsProperSubsetOf(clips))
+                .Select(o => o.Key.Number)
+                .OrderBy(n => n)
+                .ToList();
+            if (title.Contains.Count > 0)
+                log.WriteLine($"title {title.Number} contains titles {string.Join("+", title.Contains)}");
+        }
     }
 
     // Every playlist on the Blu-ray by file name, in name order. One that
@@ -414,42 +444,6 @@ public static class MakeMkvInfo
         title.SourceBytes  = info.SourceBytes;
         title.Segments     = info.Segments;
         title.RipName      = info.RipName;
-    }
-
-    // A title with several segment ranges whose runtime equals the sum of
-    // 2, 3 or 4 other titles is a play-all. The first combination found
-    // is kept, smallest first, as the oracle does.
-    private static void FlagPlayAll(DiscRecord record)
-    {
-        var timed = record.Titles.Where(t => t.RipName != null && t.Seconds > 0).ToList();
-
-        foreach (var title in timed.Where(t => t.Segments.Contains(',')))
-        {
-            var others = timed.Where(t => t.Number != title.Number).ToList();
-            for (int size = 2; size <= 4 && title.CompositeOf.Count == 0; size++)
-            {
-                var combo = Combinations(others, size).FirstOrDefault(c =>
-                    Math.Abs(c.Sum(t => t.Seconds) - title.Seconds) <= CompositeToleranceSeconds);
-                if (combo == null) continue;
-
-                title.CompositeOf    = combo.Select(t => t.Number).OrderBy(n => n).ToList();
-                title.Flags.PlayAll  = true;
-                var playAll = $"play-all: same runtime as titles {string.Join("+", title.CompositeOf)}";
-                title.Note = title.Note.Length == 0 ? playAll : $"{playAll}; {title.Note}";
-            }
-        }
-    }
-
-    // Every way to pick `size` items from `items`, in order.
-    private static IEnumerable<List<TitleRecord>> Combinations(List<TitleRecord> items, int size, int start = 0)
-    {
-        if (size == 0) { yield return new List<TitleRecord>(); yield break; }
-        for (int i = start; i <= items.Count - size; i++)
-            foreach (var rest in Combinations(items, size - 1, i + 1))
-            {
-                rest.Insert(0, items[i]);
-                yield return rest;
-            }
     }
 
     private static string Get(Dictionary<int, string> values, int id) =>

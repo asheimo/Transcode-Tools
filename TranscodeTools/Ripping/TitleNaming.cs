@@ -259,15 +259,17 @@ public sealed class NamingRow : INotifyPropertyChanged
     public string Number  => Title.Number.ToString();
     public string Runtime => Title.Duration;
 
-    // Shown as the row's tooltip, a failed rip's reason first; null shows
+    // Shown as the row's tooltip: a failed rip's reason, the info run's
+    // note, and on a Blu-ray the titles this one plays in full; null shows
     // none.
     public string? Note
     {
         get
         {
             var lines = new List<string>();
-            if (Title.RipError != null) lines.Add($"Rip failed: {Title.RipError}");
-            if (Title.Note.Length > 0)  lines.Add(Title.Note);
+            if (Title.RipError != null)    lines.Add($"Rip failed: {Title.RipError}");
+            if (Title.Note.Length > 0)     lines.Add(Title.Note);
+            if (Title.Contains.Count > 0)  lines.Add($"Contains titles {string.Join("+", Title.Contains)}");
             return lines.Count > 0 ? string.Join("\n", lines) : null;
         }
     }

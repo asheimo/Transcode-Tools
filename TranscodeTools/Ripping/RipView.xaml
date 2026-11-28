@@ -38,7 +38,7 @@
 
         <!-- Right-click menu on a disc row. x:Shared="False" gives each row
              its own instance; one shared ContextMenu can only have one parent.
-             Cancel stops a running info job. -->
+             Cancel stops the disc's running job (info or rip). -->
         <ContextMenu x:Key="JobRowMenu" x:Shared="False">
             <MenuItem Header="Open Folder in Explorer" Click="OpenDiscFolder_Click"/>
             <MenuItem Header="Cancel"

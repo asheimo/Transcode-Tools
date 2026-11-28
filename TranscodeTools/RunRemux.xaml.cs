@@ -933,18 +933,17 @@ public partial class RunRemux : Window
             _cancelRequested         = true;
             CancelCloseBtn.Content   = "Please wait\u2026";
             CancelCloseBtn.IsEnabled = false;
+            // Only this run's own process (and anything it started) is
+            // killed. Killing by name also stopped every other mkvmerge,
+            // ffmpeg or robocopy on the PC, Rip mode's chapter check included.
             try
             {
-                // Kill mkvmerge, ffmpeg, or robocopy if running
-                foreach (var name in new[] { "mkvmerge", "ffmpeg", "robocopy" })
-                {
-                    foreach (var p in Process.GetProcessesByName(name))
-                    {
-                        p.Kill();
-                    }
-                }
+                _currentProcess?.Kill(entireProcessTree: true);
             }
-            catch { /* Process may have already exited */ }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                // It ended (or was cleaned up) between the check and the kill.
+            }
         }
         else
         {

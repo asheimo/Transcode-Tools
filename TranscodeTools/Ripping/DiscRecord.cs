@@ -11,7 +11,8 @@
 // MakeMKV's info run; a Blu-ray's titles come from MakeMKV's info
 // run alone, one per title it lists, keyed by the playlist it was
 // built from. Records saved before this layout carry extra fields
-// (menu screens, button targets); they are ignored on load.
+// (menu screens, button targets, the old CompositeOf/Flags play-all
+// guess); they are ignored on load.
 // ============================================================
 
 namespace TranscodeTools;
@@ -104,8 +105,12 @@ public sealed class TitleRecord
     // against its own playlist's.
     public bool Verified { get; set; }
 
-    // For a play-all title: the titles whose runtimes add up to this one.
-    public List<int> CompositeOf { get; set; } = new();
+    // Blu-ray: the other titles this title's playlist plays in full -
+    // every clip of each one's own playlist is among this one's clips
+    // (MakeMkvInfo.RecordContents). A recorded fact, not a verdict: a Play
+    // All holds its episodes, and a scene with a shared tail clip holds
+    // that clip's title too. The TV pick rule reads it. Empty on a DVD.
+    public List<int> Contains { get; set; } = new();
 
     // Set when MakeMKV's info run skipped this title as a copy of another
     // (MSG 3027): the number of the title it kept in its place. A pick of
@@ -121,8 +126,6 @@ public sealed class TitleRecord
     public long    FileBytes { get; set; }  // the ripped file's size
     public string? RipError  { get; set; }
 
-    public TitleFlags Flags { get; set; } = new();
-
     public string Note { get; set; } = "";
 
     // The name given in naming, without ".mkv", an extra's Plex suffix
@@ -133,9 +136,4 @@ public sealed class TitleRecord
     // TMDB match, in place of the disc's DisplayName and Tmdb.
     public string?    MovieName { get; set; }
     public TmdbMatch? Tmdb      { get; set; }
-}
-
-public sealed class TitleFlags
-{
-    public bool PlayAll { get; set; }
 }

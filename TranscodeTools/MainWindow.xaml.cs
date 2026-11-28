@@ -77,13 +77,10 @@ public partial class MainWindow : Window
     // This fixes the original bug where filenames containing dashes
     // (e.g. "Ian Fleming - Secret Road To Paradise-featurette") were
     // misidentified because the code split on the first dash instead of the last.
-    private static readonly HashSet<string> KnownCategories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        // HashSet<string> gives O(1) lookup — faster than checking a list one by one.
-        // StringComparer.OrdinalIgnoreCase makes the comparison case-insensitive.
-        "featurette", "trailer", "behindthescenes", "deleted",
-        "interview", "other", "scene", "short"
-    };
+    // The suffixes are Plex's extras types, kept in one place
+    // (TitleType.Extras) for Remux and Rip mode's naming alike.
+    private static readonly HashSet<string> KnownCategories =
+        TitleType.Extras.Select(t => t.Suffix).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     // ── Constructor ──────────────────────────────────────────────────
     public MainWindow()
@@ -391,10 +388,12 @@ public partial class MainWindow : Window
     private static readonly Regex ResolutionSuffix =
         new(@"-(4K|2160p|1080p|720p|480p|576p)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    // Regex to detect TV episode naming: S01E01, S01E01E02, etc.
+    // Regex to detect TV episode naming: S01E01, S01E01E02, etc. Episodes
+    // take two or three digits (three when the season has 100 or more;
+    // Andy, 2026-11-27) and seasons two to four (year-numbered seasons).
     // Used to skip episode files from title case correction.
     internal static readonly Regex EpisodePattern =
-        new(@"\bS\d{2}E\d{2}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        new(@"\bS\d{2,4}E\d{2,3}(?:E\d{2,3})*\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private void LoadMovieFolders(string rootPath)
     {

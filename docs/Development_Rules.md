@@ -15,7 +15,7 @@
 - Andy is learning — explain the why behind every decision, not just the what
 - For scripts that will be executed in a shell (bash, PowerShell, cmd), grep for non-ASCII characters before delivering. Windows consoles read UTF-8 files as Windows-1252 and em-dashes / smart quotes inside strings cause parse errors.
 - Commit only after changes are tested and working; don't suggest committing before then
-- Every test goes in `docs\Test_Plan.md`, the one record of what has been tested: ID, setup, steps, expected result, actual result with its date, and remediation. A test is PASSED only once Andy has run it; built but unrun is PENDING
+- Every test goes in `docs\Test_Plan.md`, the one record of what has been tested, in its layout: name, description (with the decision it covers), steps ending with the expected result, result with date; remediation, changed steps and rerun result only when a test failed. A passed test is one line. A test is PASSED only once Andy has run it; built but unrun is PENDING. Every new decision in the plan carries its test ID
 
 ## Technical Rules
 

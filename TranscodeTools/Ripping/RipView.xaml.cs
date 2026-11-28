@@ -421,9 +421,21 @@ public partial class RipView : UserControl
             return;
         }
 
+        // The player holds the backup open; overwriting it would delete it
+        // under VLC (a Blu-ray's BDMV folder could be left half deleted).
+        if (_playerDisc is { } playing && _playerJob is { } playingJob &&
+            playing.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+            playingJob.BackupFolder.Equals(backupFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowMessage($"Stop {name} in the player first.", "Backup", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         // A disc seen before: asked on what is actually on disk. No stops
         // and nothing is deleted. Yes to Overwrite deletes the old ISO only
-        // after the space check below has passed.
+        // after the space check below has passed. "Processed before" is
+        // judged from the disc's backup logs, so a disc whose ISO went to
+        // Completed\ is still asked about; once its logs are purged it isn't.
         bool overwrite = false;
         if (DiscStore.BackupExists(isoPath))
         {
@@ -434,7 +446,7 @@ public partial class RipView : UserControl
             }
             overwrite = true;
         }
-        else if (DiscStore.RecordExists(backupFolder, name))
+        else if (DiscStore.HasBackupLog(backupFolder, name))
         {
             if (!Confirm($"{name} has been processed before. Back it up again?", "Backup"))
             {
@@ -710,10 +722,11 @@ public partial class RipView : UserControl
     // Rebuilds the disc list from what is on disk in the Backup folder: one
     // row per disc with a record in Rip\, and one per backup in ISO\ with no
     // record yet. A disc whose backup is still being written by a drive row
-    // is left out until that backup completes. A disc whose backup is in
-    // Completed\ is left out too, the way a finished Remux folder leaves the
-    // folder list; moving its ISO back to ISO\ by hand lists it again, still
-    // complete, for Edit to reopen. Running jobs are left alone, since they are
+    // is left out until that backup completes. A disc whose backup is only
+    // in Completed\ is left out too, the way a finished Remux folder leaves
+    // the folder list; moving its ISO back to ISO\ by hand lists it again,
+    // still complete, for Edit to reopen. A disc backed up again after it was
+    // completed has a backup in both, and is listed. Running jobs are left alone, since they are
     // real work in progress; every other row is rebuilt. A disc whose info
     // never finished (no record, or a record with no title joined) gets its
     // info job started, as it would have after its backup. A backup a crash
@@ -730,7 +743,8 @@ public partial class RipView : UserControl
                             .Concat(DiscStore.BackupNames(_backupFolder))
                             .Distinct(StringComparer.OrdinalIgnoreCase)
                             .Where(n => !backingUp.Contains(n))
-                            .Where(n => !DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, n)));
+                            .Where(n => DiscStore.BackupExists(DiscStore.IsoPath(_backupFolder, n)) ||
+                                        !DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, n)));
         var unfinished = new List<RipJob>();
         foreach (var name in names)
         {
@@ -1013,7 +1027,7 @@ public partial class RipView : UserControl
         ShowDiscTitles(disc);
     }
 
-    // Opens on the first title, so its menu screen shows straight away.
+    // Lists the disc's titles from its record, the first one selected.
     private void ShowDiscTitles(DiscRecord disc)
     {
         _selectedDisc = disc;
@@ -1026,18 +1040,11 @@ public partial class RipView : UserControl
         _suppressDiscHeader = false;
 
         TitleRows.Clear();
-        try
+        var shownExtras = TitleType.ShownExtras(AppSettings.Instance.RipHiddenExtraTypes);
+        foreach (var row in TitleNaming.BuildRows(disc, _identity, shownExtras))
         {
-            var shownExtras = TitleType.ShownExtras(AppSettings.Instance.RipHiddenExtraTypes);
-            foreach (var row in TitleNaming.BuildRows(disc, _identity, shownExtras))
-            {
-                row.PropertyChanged += NamingRow_PropertyChanged;
-                TitleRows.Add(row);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            StatusText.Text = $"{disc.Name}: the rip folder could not be read: {ex.Message}";
+            row.PropertyChanged += NamingRow_PropertyChanged;
+            TitleRows.Add(row);
         }
 
         DiscTitlesHeader.Visibility  = Visibility.Visible;
@@ -1503,6 +1510,16 @@ public partial class RipView : UserControl
         var toRip = TitleNaming.NamedNotRipped(disc).OrderBy(t => t.Number).ToList();
         var moveIso = !AppSettings.Instance.DisableMoveCompleted &&
                       DiscStore.BackupExists(DiscStore.IsoPath(_backupFolder, disc.Name));
+
+        // An older backup of the disc already in Completed\ (the disc was
+        // backed up again after it was completed) is replaced only on a Yes,
+        // asked here rather than after a long rip.
+        if (moveIso && DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, disc.Name)) &&
+            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Complete"))
+        {
+            StatusText.Text = $"{disc.Name} was not completed.";
+            return;
+        }
         if (toRip.Count == 0)
         {
             if (moveIso &&
@@ -1687,6 +1704,8 @@ public partial class RipView : UserControl
         {
             try
             {
+                // Complete_Click asked before reaching here when one was there.
+                DiscStore.DeleteBackup(completed);
                 DiscStore.MoveBackup(iso, completed);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -2096,10 +2115,6 @@ public static class RipColors
 }
 
 public enum DriveState { Idle, BackingUp, Done, Failed }
-
-// How the menu picture uses its space: fill the width and scroll, or
-// shrink or grow to show it whole.
-public enum PictureFit { Width, Window }
 
 // One row in the drives box. The row owns its disc's backup: the
 // state, the progress fill and the cancel all live here, and the row

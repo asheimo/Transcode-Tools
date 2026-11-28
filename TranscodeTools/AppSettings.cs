@@ -202,15 +202,10 @@ public sealed class AppSettings
     // ── Rip mode window ──────────────────────────────────────────────
     // Rip mode remembers its window size; Remux and Transcode always open
     // at the size set in MainWindow.xaml. The default is taller than those
-    // so the menu picture can fill the width with the title list below it.
+    // so the player can fill the width with the title list below it.
     // MainWindow shrinks it to fit the screen it is shown on.
     public double RipWindowWidth  { get; set; } = 1000;
     public double RipWindowHeight { get; set; } = 1150;
-
-    // How the menu picture uses its space (see RipView). Saved as text so
-    // settings.json reads "Width" / "Window" rather than a number.
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public PictureFit RipPictureFit { get; set; } = PictureFit.Width;
 
     // The Plex extras types left out of the naming list's Type dropdown,
     // by suffix ("trailer"). Main title is always offered. Set on the Rip
