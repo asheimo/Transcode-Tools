@@ -398,6 +398,11 @@ public sealed class NamingRow : INotifyPropertyChanged
         set { if (_match == value) return; _match = value; Changed(); }
     }
 
+    // The type the title was last saved with; null for a title never named.
+    // Not the dropdown's value: a change of the disc's kind can blank the
+    // dropdown when the saved type isn't in the new list (MisfitNames).
+    public TitleType? AppliedType => _appliedType;
+
     // A main title on an ordinary disc: named from the disc's name, so
     // there is nothing to type in its cell.
     public bool IsNameLocked => _type == TitleType.MainTitle && !Disc.Multiple;
@@ -614,11 +619,18 @@ public static class TitleNaming
                            .GroupBy(x => x.Episode!.Season)
                            .OrderBy(g => g.Key)
                            .ToList();
+        // One line per season, then the rule (Andy, 2026-11-28: the one-sentence
+        // form read as confusing; G-T9).
         if (seasons.Count > 1)
-            problems.Add("A disc's episodes are all in one season, but these are not: " +
-                         string.Join("; ", seasons.Select(g => $"season {g.Key}: titles {string.Join(", ", g.Select(x => x.Row.Number))}")) + ".");
+            problems.Add("These episodes are from different seasons:\n\n" +
+                         string.Join("\n", seasons.Select(g => $"Season {g.Key}: {TitleList(g.Select(x => x.Row.Number).ToList())}")) +
+                         "\n\nAll the episodes on one disc must be from the same season.");
         return problems;
     }
+
+    // "title 17" or "titles 12, 13, 16".
+    private static string TitleList(IReadOnlyList<string> numbers) =>
+        numbers.Count == 1 ? $"title {numbers[0]}" : $"titles {string.Join(", ", numbers)}";
 
     // "Did you mean" for an episode typed rather than picked: the show's
     // entry with the same season and number, or else the one entry in the
@@ -645,10 +657,13 @@ public static class TitleNaming
     // Named titles whose type doesn't fit the disc any more: a main title
     // or edition on a TV disc, an episode or special on a movie disc. These
     // come from names given before the disc's kind was known (Andy,
-    // 2026-11-27: Apply offers to clear them).
+    // 2026-11-27: Apply offers to clear them). Judged by the type the title
+    // was saved with, not the dropdown's: when the kind changes, a saved
+    // type missing from the new list leaves the dropdown blank (G-T8,
+    // 2026-11-28: a main title on a disc turned TV went unlisted).
     public static List<NamingRow> MisfitNames(IEnumerable<NamingRow> rows) =>
         rows.Where(r => r.Title.Name.Length > 0 && !r.Disc.Multiple && r.Disc.Kind is { } kind &&
-                        (kind == MediaKind.Tv ? r.Type is { IsMovie: true } : r.Type is { IsEpisode: true }))
+                        (kind == MediaKind.Tv ? r.AppliedType is { IsMovie: true } : r.AppliedType is { IsEpisode: true }))
             .ToList();
 
     // The episodes being saved that were typed rather than picked from the
@@ -765,9 +780,13 @@ public static class TitleNaming
 
     // Titles that would end up with the same name, as one line per name.
     // A row being saved counts with its new name, any other with the name
-    // already saved; titles never named are left out.
+    // already saved; titles never named are left out. A row being saved
+    // that Problem() refuses is left out too: its problem is already
+    // listed, and it has no name to build (G-T3, 2026-11-28: "hello" in an
+    // Episode row reached EpisodeFileName with no episode and crashed).
     public static List<string> Duplicates(IEnumerable<NamingRow> rows) =>
-        rows.Select(r => (Row: r, Name: NeedsSave(r) ? TargetName(r) : r.Title.Name))
+        rows.Where(r => !NeedsSave(r) || Problem(r) == null)
+            .Select(r => (Row: r, Name: NeedsSave(r) ? TargetName(r) : r.Title.Name))
             .Where(x => x.Name.Length > 0)
             .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() > 1)

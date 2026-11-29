@@ -43,9 +43,10 @@ public partial class RunRemux : Window
     private readonly HashSet<string> _foldersWithErrors = new(StringComparer.OrdinalIgnoreCase);
 
     // ── Parallel move infrastructure ──────────────────────────────────
-    // As each top-level folder's files all finish successfully, its name
-    // is enqueued here and the move worker picks it up immediately —
-    // moves run in parallel with ongoing processing of other folders.
+    // As each selected folder's files all finish successfully, its name
+    // (relative to Input: a movie folder, or "Show\Season 01") is enqueued
+    // here and the move worker picks it up immediately — moves run in
+    // parallel with ongoing processing of other folders.
     //
     // ConcurrentQueue is thread-safe for simultaneous enqueue (processing
     // loop) and dequeue (move worker) without needing a lock.
@@ -60,14 +61,28 @@ public partial class RunRemux : Window
     // The worker drains any remaining queue entries before exiting.
     private volatile bool _processingComplete;
 
-    // Per-folder file counts — built before the loop starts.
-    // _folderFileTotal: how many files were queued for each top-level folder.
-    // _folderFileDone:  incremented after each ProcessFileAsync completes.
-    // When Done == Total the folder is either queued for move or marked failed.
-    private readonly Dictionary<string, int> _folderFileTotal = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, int> _folderFileDone  = new(StringComparer.OrdinalIgnoreCase);
+    // Per-folder file lists — built before the loop starts, keyed on the
+    // selected folder (movie folder or show season folder).
+    // _folderFiles:    the files queued for that folder — the only files
+    //                  the move worker moves ("only what was run").
+    // _folderFileDone: incremented after each ProcessFileAsync completes.
+    // When Done == the folder's file count it is either queued for move
+    // or left in place because one of its files failed.
+    private readonly Dictionary<string, List<string>> _folderFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int>          _folderFileDone = new(StringComparer.OrdinalIgnoreCase);
 
-    // Maps top-level folder name → RunFolderNode so the move worker can
+    // Clashes with Completed\, settled by the one prompt at Start.
+    // _overwriteFiles: "Folder\File.mkv" paths the user agreed to overwrite.
+    //                  Only these may replace a file in Completed\ — one that
+    //                  appears there during the run fails its folder instead.
+    // _heldFolders:    folders the user chose to leave in Input (answered No).
+    private readonly HashSet<string> _overwriteFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _heldFolders    = new(StringComparer.OrdinalIgnoreCase);
+
+    // Lines of the clash prompt's file list before it is cut short.
+    private const int ClashListMax = 20;
+
+    // Maps selected folder name → RunFolderNode so the move worker can
     // retrieve the TreeItem reference for colour updates. Built at run start.
     private readonly Dictionary<string, RunFolderNode> _folderNodes = new(StringComparer.OrdinalIgnoreCase);
 
@@ -681,6 +696,13 @@ public partial class RunRemux : Window
             return;
         }
 
+        // Asked once, before anything runs: the clash is between files in
+        // Input and files already in Completed\, both known now.
+        _overwriteFiles.Clear();
+        _heldFolders.Clear();
+        if (!AppSettings.Instance.DisableMoveCompleted)
+            AskAboutCompletedClashes(filesToProcess);
+
         // Switch to running state
         _isRunning          = true;
         _cancelRequested    = false;
@@ -705,19 +727,20 @@ public partial class RunRemux : Window
         _foldersWithErrors.Clear();
         _moveWorkerTask = null;
 
-        // ── Build per-folder file counts and node map ─────────────────
+        // ── Build per-folder file lists and node map ──────────────────
         // We need to know when every file in a folder is done so we can
         // immediately queue that folder for moving — without waiting for
         // the entire run to finish.
-        _folderFileTotal.Clear();
+        _folderFiles.Clear();
         _folderFileDone.Clear();
         _folderNodes.Clear();
 
         foreach (var file in filesToProcess)
         {
-            var top = file.FolderName.Split('\\')[0];
-            _folderFileTotal[top] = _folderFileTotal.TryGetValue(top, out var n) ? n + 1 : 1;
-            _folderFileDone[top]  = 0;
+            if (!_folderFiles.TryGetValue(file.FolderName, out var files))
+                _folderFiles[file.FolderName] = files = new List<string>();
+            files.Add(file.FileName);
+            _folderFileDone[file.FolderName] = 0;
         }
 
         // Walk the live tree to populate _folderNodes with TreeItem references.
@@ -754,20 +777,18 @@ public partial class RunRemux : Window
             }
 
             // ── Check if this folder is now fully processed ───────────
-            // If all files for this top-level folder are done and none had
-            // errors, enqueue it for moving immediately.
+            // If all files for this folder are done and none had errors,
+            // enqueue it for moving immediately.
             if (!AppSettings.Instance.DisableMoveCompleted)
             {
-                var top = file.FolderName.Split('\\')[0];
-                _folderFileDone[top] = (_folderFileDone.TryGetValue(top, out var done) ? done : 0) + 1;
+                var folder = file.FolderName;
+                _folderFileDone[folder]++;
 
-                var allDone   = _folderFileDone[top] >= _folderFileTotal[top];
-                var hasErrors = _foldersWithErrors.Any(err =>
-                    err.Equals(top, StringComparison.OrdinalIgnoreCase) ||
-                    err.StartsWith(top + "\\", StringComparison.OrdinalIgnoreCase));
+                var allDone   = _folderFileDone[folder] >= _folderFiles[folder].Count;
+                var hasErrors = _foldersWithErrors.Contains(folder);
 
                 if (allDone && !hasErrors)
-                    _moveQueue.Enqueue(top);
+                    _moveQueue.Enqueue(folder);
             }
         }
 
@@ -804,91 +825,87 @@ public partial class RunRemux : Window
     // ── Build folder node map ─────────────────────────────────────────
     // Walks the live TreeView and populates _folderNodes with the
     // RunFolderNode (which holds a TreeItem reference) for every
-    // selectable node, keyed on its top-level folder name.
+    // selectable node — movie folders and TV season folders — keyed on
+    // its folder name relative to Input. Each moves, and is coloured, on
+    // its own.
     private void BuildFolderNodeMap()
     {
         foreach (TreeViewItem topItem in FolderTree.Items)
         {
             if (topItem.Tag is RunFolderNode movieNode)
             {
-                // Movie — top item is directly selectable
-                var top = movieNode.FolderName.Split('\\')[0];
-                _folderNodes[top] = movieNode;
+                _folderNodes[movieNode.FolderName] = movieNode;
+                continue;
             }
-            else
+
+            foreach (TreeViewItem seasonItem in topItem.Items)
             {
-                // TV show — season children are the selectable nodes.
-                // We want the show's top-level folder, which is the
-                // show item itself (plain TextBlock header, no Tag).
-                // Use the first season's FolderName to extract it.
-                foreach (TreeViewItem seasonItem in topItem.Items)
-                {
-                    if (seasonItem.Tag is RunFolderNode seasonNode)
-                    {
-                        var top = seasonNode.FolderName.Split('\\')[0];
-                        if (!_folderNodes.ContainsKey(top))
-                        {
-                            // For TV shows we colour the show-level TreeViewItem
-                            // (the non-selectable header row) rather than the
-                            // individual season rows, so the whole show lights up.
-                            _folderNodes[top] = new RunFolderNode
-                            {
-                                FolderName = top,
-                                TreeItem   = topItem
-                            };
-                        }
-                    }
-                }
+                if (seasonItem.Tag is RunFolderNode seasonNode)
+                    _folderNodes[seasonNode.FolderName] = seasonNode;
             }
         }
+    }
+
+    // ── Clash prompt ──────────────────────────────────────────────────
+    // Lists the files about to run that already have a file of the same
+    // name in Completed\ and asks once whether to overwrite them.
+    // Yes: those files replace the ones in Completed\ as their folders move.
+    // No:  the run goes ahead; folders holding a clash stay in Input.
+    private void AskAboutCompletedClashes(List<RunFileNode> filesToProcess)
+    {
+        var completedRoot = Path.Combine(_inputDirectory, "Completed");
+        var clashes = filesToProcess
+            .Select(f => Path.Combine(f.FolderName, f.FileName))
+            .Where(rel => File.Exists(Path.Combine(completedRoot, rel)))
+            .ToList();
+        if (clashes.Count == 0) return;
+
+        var listed = string.Join("\n", clashes.Take(ClashListMax));
+        if (clashes.Count > ClashListMax)
+            listed += $"\n\u2026and {clashes.Count - ClashListMax} more";
+
+        var answer = MessageBox.Show(
+            $"These files already exist in Completed:\n\n{listed}\n\n" +
+            "Overwrite them?\n\n" +
+            "Yes: overwrite them as their folders move.\n" +
+            "No: run anyway; the folders holding these files stay in Input.",
+            "Files Already in Completed",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning);
+
+        if (answer == MessageBoxResult.Yes)
+            _overwriteFiles.UnionWith(clashes);
+        else
+            _heldFolders.UnionWith(clashes.Select(rel => Path.GetDirectoryName(rel)!));
     }
 
     // ── Move worker ───────────────────────────────────────────────────
     // Runs alongside the processing loop. Drains _moveQueue as folders
     // complete successfully. Exits when _processingComplete is true and
     // the queue is empty. Colours the TreeViewItem amber → green/red.
+    //
+    // Only the files that ran move, each into the same place under
+    // Completed\ (folders created as needed), so a later disc of a season
+    // joins the folder an earlier one left there. A file move on the same
+    // drive is a rename. The source folder, and a show folder left with no
+    // seasons, are removed once empty.
     private async Task RunMoveWorkerAsync()
     {
         var completedRoot = Path.Combine(_inputDirectory, "Completed");
-        // Minimum amber visibility — even an instant Directory.Move gets
-        // a brief flash so the user sees the state change.
+        // Minimum amber visibility — even an instant move gets a brief
+        // flash so the user sees the state change.
         const int AmberMinMs = 300;
 
         while (!_processingComplete || !_moveQueue.IsEmpty)
         {
             if (_moveQueue.TryDequeue(out var folder))
             {
-                var source = Path.Combine(_inputDirectory, folder);
-                var dest   = Path.Combine(completedRoot, folder);
-
                 // ── Amber: move in progress ───────────────────────────
                 await SetFolderColourAsync(folder, "#FFE08A");
 
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-
-                bool success = false;
-                try
-                {
-                    if (!Directory.Exists(source))
-                    {
-                        AppendLog($"  Move skipped (not found): {folder}");
-                    }
-                    else if (Directory.Exists(dest))
-                    {
-                        AppendLog($"  Move skipped (destination exists): {folder}");
-                    }
-                    else
-                    {
-                        Directory.CreateDirectory(completedRoot);
-                        Directory.Move(source, dest);
-                        AppendLog($"  Moved: {folder}");
-                        success = true;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    AppendLog($"  Error moving {folder}: {ex.Message}");
-                }
+                var sw      = Stopwatch.StartNew();
+                var success = _heldFolders.Contains(folder)
+                    ? LogHeldFolder(folder)
+                    : await Task.Run(() => MoveFolderFiles(folder, completedRoot));
 
                 // Hold amber for at least AmberMinMs so it's always visible
                 var elapsed = (int)sw.ElapsedMilliseconds;
@@ -907,13 +924,79 @@ public partial class RunRemux : Window
         }
     }
 
-    // Sets the Background of the TreeViewItem for the given top-level folder.
+    // A folder the user chose to leave in Input at the clash prompt.
+    private bool LogHeldFolder(string folder)
+    {
+        AppendLogFromWorker($"  Move skipped (files already in Completed): {folder}");
+        return false;
+    }
+
+    // Moves the folder's files that ran into Completed\. Stops at the first
+    // file that fails; the files already moved stay moved and the log says
+    // how far it got. Runs on a worker thread — logs via the dispatcher.
+    private bool MoveFolderFiles(string folder, string completedRoot)
+    {
+        var source = Path.Combine(_inputDirectory, folder);
+        var dest   = Path.Combine(completedRoot, folder);
+        var files  = _folderFiles[folder];
+        var moved  = 0;
+
+        try
+        {
+            Directory.CreateDirectory(dest);
+            foreach (var fileName in files)
+            {
+                var rel = Path.Combine(folder, fileName);
+                File.Move(Path.Combine(source, fileName), Path.Combine(dest, fileName),
+                          overwrite: _overwriteFiles.Contains(rel));
+                moved++;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLogFromWorker($"  Error moving {folder} ({moved} of {files.Count} moved): {ex.Message}");
+            return false;
+        }
+
+        AppendLogFromWorker($"  Moved: {folder} ({moved} file{(moved == 1 ? "" : "s")})");
+        RemoveEmptyFolders(source);
+        return true;
+    }
+
+    // Removes the source folder once it is empty, then its parents up to
+    // (not including) Input — a show folder whose last season just moved.
+    // A folder that still holds anything (files that weren't run) stays.
+    private void RemoveEmptyFolders(string folderPath)
+    {
+        var inputRoot = Path.GetFullPath(_inputDirectory).TrimEnd(Path.DirectorySeparatorChar);
+        var current   = Path.GetFullPath(folderPath).TrimEnd(Path.DirectorySeparatorChar);
+
+        try
+        {
+            while (!current.Equals(inputRoot, StringComparison.OrdinalIgnoreCase) &&
+                   !Directory.EnumerateFileSystemEntries(current).Any())
+            {
+                Directory.Delete(current);
+                current = Path.GetDirectoryName(current)!;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLogFromWorker($"  Could not remove empty folder {current}: {ex.Message}");
+        }
+    }
+
+    // AppendLog for the move worker's thread.
+    private void AppendLogFromWorker(string message) =>
+        Dispatcher.Invoke(() => AppendLog(message));
+
+    // Sets the Background of the TreeViewItem for the given selected folder.
     // Must be called from any thread — marshals to the UI dispatcher internally.
-    private Task SetFolderColourAsync(string topFolder, string hex)
+    private Task SetFolderColourAsync(string folder, string hex)
     {
         return Dispatcher.InvokeAsync(() =>
         {
-            if (_folderNodes.TryGetValue(topFolder, out var node) &&
+            if (_folderNodes.TryGetValue(folder, out var node) &&
                 node.TreeItem != null)
             {
                 node.TreeItem.Background = new SolidColorBrush(

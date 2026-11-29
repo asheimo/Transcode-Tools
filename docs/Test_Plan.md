@@ -50,12 +50,22 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | F-T4 | A TV pick is recorded as TV | PASSED | 2026-11-27 |
 | G-T1 | A show's episode list is read and saved | PASSED | 2026-11-27 |
 | G-T2 | Picking episodes | PASSED on rerun | 2026-11-27 |
-| G-T3 | Special, extra, typed episode | PENDING | |
-| G-T4 | Complete rips into show and season folders | PENDING | |
-| G-T5 | TV disc with no match | PENDING | |
-| G-T6 | Played opens the episode list; one season per disc | PENDING | |
-| G-T7 | Did you mean | PENDING | |
-| G-T8 | Names that don't fit a TV disc | PENDING | |
+| G-T3 | Special, extra, typed episode | PASSED on rerun | 2026-11-28 |
+| G-T4 | Complete rips into show and season folders | PASSED | 2026-11-28 |
+| G-T5 | TV disc with no match | PASSED | 2026-11-28 |
+| G-T6 | Played opens the episode list; one season per disc | PASSED on rerun | 2026-11-28 |
+| G-T7 | Did you mean | PASSED | 2026-11-28 |
+| G-T8 | Names that don't fit a TV disc | PASSED on rerun | 2026-11-28 |
+| G-T9 | Two-seasons message wording | PASSED | 2026-11-28 |
+| G-T10 | Rip progress shows only the saving bar | PASSED | 2026-11-28 |
+| G-T11 | Load Disc rereads the disc's record | PASSED | 2026-11-28 |
+| G-T12 | Play All rule on a TV disc | PASSED | 2026-11-28 |
+| G-T13 | Only the season that ran moves | PASSED | 2026-11-28 |
+| G-T14 | A later disc merges; only the files that ran move | PASSED | 2026-11-28 |
+| G-T15 | Empty folders are removed after the last files move | PASSED | 2026-11-28 |
+| G-T16 | Clash, answered No | PASSED | 2026-11-28 |
+| G-T17 | Clash, answered Yes | PASSED | 2026-11-28 |
+| G-T18 | A movie folder moves as before | PASSED | 2026-11-28 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -334,11 +344,19 @@ G-T8 (G-T4 rips what G-T2, G-T3 and G-T7 named). G-T2..G-T4 name SPYxFAMILY's sh
   Apply, title 17 "Pick the episode from the list, or type it as s01e03 - Title." OK. Load Disc on
   SPYxFAMILY again (drops that change). Title 14: Special, click the Name cell. Expect: three
   lines, s00e01..s00e03. Pick "s00e02 - Street Fighter 6 x Spy x Family Movie: Code: White".
-  Title 15: Featurette, name "Test Extra". Title 16: Episode, type "s01e99 - Made Up Episode",
+  Title 21: Featurette, name "Test Extra" (title 21, not 15: 15 fails the info run's check and
+  Complete would reject it). Title 16: Episode, type "s01e99 - Made Up Episode",
   Enter (the list empties for that text). Title 20: Episode, type "e17", Enter. Expect: "s01e17 -
   CARRY OUT THE GRIFFIN PLAN / FULLMETAL LADY / OMELET RICE ♥". Apply. Expect: the confirm lists "Typed, not picked from
   the show's TMDB episodes: title 16 s01e99 - Made Up Episode". Confirm. Expect: saved.
-- **Result:**
+- **Result:** FAILED 2026-11-28 at step 1: Apply with "hello" on title 17 threw a
+  NullReferenceException in TitleNaming.EpisodeFileName (episode was null) instead of Cannot Apply.
+  Nothing was saved.
+- **Remediation:** Apply's duplicate-name check (TitleNaming.Duplicates) built the file name of every
+  row being saved, including rows Problem() had already refused; "hello" does not read as an
+  episode, so there was no episode to build a name from. Duplicates now leaves out a row being saved
+  that Problem() refuses (its problem is already listed). Applies to every row type.
+- **Rerun result:** PASSED 2026-11-28
 
 ### G-T4 — Complete rips into show and season folders
 - **Description:** episodes rip into `Show (Year) {tmdb-N}\Season NN\` under their episode names,
@@ -351,7 +369,7 @@ G-T8 (G-T4 rips what G-T2, G-T3 and G-T7 named). G-T2..G-T4 name SPYxFAMILY's sh
   "Test Extra-featurette.mkv", plus G-T7's s01e02 and s01e50; in Season 00: "SPY x FAMILY (2022) - s00e02 - Street
   Fighter 6 x Spy x Family Movie - Code - White.mkv". (Claude checks the folders, then removes the
   rips; the ISO moves to Completed and is moved back.)
-- **Result:**
+- **Result:** PASSED 2026-11-28 (the extra ripped as "test extra-featurette.mkv": typed in lower case in G-T3)
 
 ### G-T5 — TV disc with no match
 - **Description:** No match as a TV show: no list, episodes typed, the show folder from the typed
@@ -361,7 +379,7 @@ G-T8 (G-T4 rips what G-T2, G-T3 and G-T7 named). G-T2..G-T4 name SPYxFAMILY's sh
   season folder. Name an episode first." OK. Title 2: Episode, click the Name cell. Expect: no list
   opens. Type "s01e100 - Hundred", Enter. Apply. Expect: the confirm lists it as typed. Confirm.
   Expect: title 2 "Zzq Other Show - s01e100 - Hundred" (Claude checks disc.json).
-- **Result:**
+- **Result:** PASSED 2026-11-28
 
 ### G-T6 — Played opens the episode list; one season per disc
 - **Description:** on a TV disc, closing the Played box for an unnamed title opens its Name cell
@@ -370,11 +388,21 @@ G-T8 (G-T4 rips what G-T2, G-T3 and G-T7 named). G-T2..G-T4 name SPYxFAMILY's sh
 - **Steps:** SPYxFAMILY_P1_D1 (named in G-T2/G-T3). Load Disc; on the disc's menu go to the
   episode list and play episode 2 (not episode 1, whose start the Play All rule of part 3 settles).
   Expect: the Played box. OK. Expect: title 3 selected, its Type set to Episode, its Name cell
-  editing with the list open, no line chosen; the list holds season 1 only, without s01e01 and
-  s01e03. Press Esc. Load Disc again (drops that change). Title 17: Episode, type "s02e01 - Other
+  editing with the list open, no line chosen; the list holds season 1 only, without s01e01,
+  s01e03 and s01e17 (named in G-T2/G-T3). Press Esc. Load Disc again (drops that change). Title 17: Episode, type "s02e01 - Other
   Season", Enter. Apply. Expect: Cannot Apply, "A disc's episodes are all in one season, but these
-  are not: season 1: titles 12, 13, 16; season 2: titles 17." OK. Load Disc again.
-- **Result:**
+  are not: season 1: titles 12, 13, 16, 20; season 2: titles 17." OK. Load Disc again.
+- **Result:** FAILED 2026-11-28 at step 3: title 1 (the Play All, 2:49:33) opened with the episode
+  list, not title 3. player.log: the disc plays episode 2 as Play All playlist 00008 from its
+  second clip (play item 1, clip 00015); the player matched it to 00010 (title 3), but the Played
+  box showed "Playlist 00008 -> title 1".
+- **Remediation:** RipView.ShowPlayed used the player's matches only when there were two or more
+  (an ambiguous start) and otherwise fell back to the playlist that played. It now uses the matches
+  whenever a start was recorded, one or several; the playlist that played is used only when no
+  start was recorded. A pick that started partway in on a clip with no playlist of its own says
+  that no title matches it. Picks starting at the beginning of their own playlist are unchanged.
+- **Rerun result:** PASSED 2026-11-28 (the step 6 message read as confusing; reworded as a
+  follow-up, G-T9)
 
 ### G-T7 — Did you mean
 - **Description:** typed episodes with a suggestion are offered in a Title Case style box: by
@@ -386,7 +414,7 @@ G-T8 (G-T4 rips what G-T2, G-T3 and G-T7 named). G-T2..G-T4 name SPYxFAMILY's sh
   "s01e50 - ... -> s01e04 - THE PRESTIGIOUS SCHOOL'S INTERVIEW". Untick title 19, Apply. Expect: the
   confirm lists title 19 as typed (and title 16 is not listed: it isn't being saved). Confirm.
   Expect: title 18 saved as s01e02 SECURE A WIFE, title 19 as typed (Claude checks disc.json).
-- **Result:**
+- **Result:** PASSED 2026-11-28
 
 ### G-T8 — Names that don't fit a TV disc
 - **Description:** a main title named while the disc was a movie, on a disc then found as a TV
@@ -397,7 +425,148 @@ G-T8 (G-T4 rips what G-T2, G-T3 and G-T7 named). G-T2..G-T4 name SPYxFAMILY's sh
   Show", buttons Clear names and Cancel. Cancel. Expect: nothing saved. Apply again, Clear names,
   then Confirm. Expect: title 1's name and type are blank; title 2 "Zzq Test Show - s01e01 - Pilot"
   (Claude checks disc.json and naming.log's "name cleared" line).
-- **Result:**
+- **Result:** FAILED 2026-11-28 at step 5: no Clear names box; Apply went straight to "Save 1
+  name?" (answered No, nothing saved). Title 1's Type went blank the moment the disc became a TV
+  show.
+- **Remediation:** a TV disc's Type list has no Main title, so the dropdown, finding no match, set
+  the row's Type to blank; MisfitNames judged the row by that blank Type and found nothing.
+  MisfitNames now judges each title by the type it was saved with (NamingRow.AppliedType), so it no
+  longer depends on what the dropdown shows. Covers movie -> TV and TV -> movie alike.
+- **Rerun result:** PASSED 2026-11-28 (run from step 3; the disc was in the state step 2 leaves)
+
+### G-T9 — Two-seasons message wording
+- **Description:** the Cannot Apply line for episodes in more than one season lists each season on
+  its own line, says "title" for one and "titles" for more, and ends with the rule (Andy,
+  2026-11-28, from G-T6: the one-sentence form read as confusing).
+- **Steps:** SPYxFAMILY_P1_D1, Load Disc. Title 17: Episode, type "s02e01 - Other Season", Enter.
+  Apply. Expect: Cannot Apply reading
+  "These episodes are from different seasons:" / blank line / "Season 1: titles 12, 13, 16, 20" /
+  "Season 2: title 17" / blank line / "All the episodes on one disc must be from the same season."
+  OK. Load Disc again (drops that change).
+- **Result:** PASSED 2026-11-28
+
+### G-T10 — Rip progress shows only the saving bar
+- **Description:** each title's MakeMKV run first reopens the backup with a quick 0-100% bar of its
+  own, then saves the title; the disc row shows "opening" with no percentage until MakeMKV starts
+  saving (PRGT 5024), then "ripping N%" for the save only, so the percentage runs once per title
+  (Andy, 2026-11-28, from G-T4: the percentage ran 0-100 twice per title).
+- **Steps:** Output F:\remux_test. SPYxFAMILY_P1_D1: Load Disc, Complete, Confirm. Setup by Claude
+  first: SPYxFAMILY's record copied aside as disc.json.before-gt10 and its ripped state cleared
+  (Complete, FileName, FileBytes), so the eight titles named in G-T2..G-T7 rip again. Watch the disc row. Expect for each
+  title: "(N/8) opening" with no percentage, then "(N/8) ripping" counting up from 0% once; never a
+  percentage that runs to 100 and starts again. Claude removes the rips and moves the ISO back.
+- **Result:** PASSED 2026-11-28 (first try showed Edit, not Complete: the app still held the record
+  from before the setup, since records were read only on a Backup folder load; picking F:\rips again
+  reread it. That led to G-T11)
+
+### G-T11 — Load Disc rereads the disc's record
+- **Description:** Load Disc reads the disc's disc.json again before listing its titles, so a change
+  made outside the app since the Backup folder loaded is shown; not while a job runs on the disc
+  (Andy, 2026-11-28, from G-T10's setup, which the app didn't see until F:\rips was picked again).
+- **Steps:** rebuild, start the app, Rip mode, Backup F:\rips. SPYxFAMILY_P1_D1 is complete from
+  G-T10, so Load Disc shows Edit; click Stop. Claude then clears its ripped state in disc.json
+  outside the app (copy kept as disc.json.before-gt11). Without touching the Backup dropdown, click
+  Load Disc on SPYxFAMILY. Expect: Apply (not Edit) and Complete enabled; the eight named titles
+  have plain # cells, not green. Click Stop. Claude puts SPYxFAMILY's disc.json.before-groupG back.
+- **Result:** PASSED 2026-11-28
+
+### G-T12 — Play All rule on a TV disc
+- **Description:** on a TV disc, an ambiguous Blu-ray start whose played playlist holds two or more
+  other titles in full (a Play All) goes to the other candidate, and the Played box says why; movie
+  discs keep the playlist that played (part 3; Andy, 2026-11-27). Nothing is saved: Find's match is
+  dropped by Stop.
+- **Steps:** SPYxFAMILY_P1_D1 (record as before group G: no match). Load Disc; type "Spy x Family",
+  Find, pick the TV result (no Apply). On the disc's menu go to Episodes and play episode 1. Expect
+  the Played box: "Ambiguous start:", "Playlist 00008 -> title 1 2:49:33", "Playlist 00009 ->
+  title 2 0:24:11", and "Title 1 holds titles 2+3+4+5+6+7+8+16+17 in full (a Play All), so the pick
+  goes to title 2." OK. Expect: title 2 selected, its Name cell open with the episode list. Esc.
+  From the main menu choose Play All. Expect: the same Played box and title 2 (Play All is left
+  unnamed; Andy, 2026-11-27). Esc. Stop.
+  STAR TREK PICARD S1 D1: Load Disc; type "Star Trek Picard", Find, pick the show (no Apply). Play
+  episode 1 from the disc's episode menu. Expect: an ambiguous start between playlists 00100
+  (title 3) and 00101 (title 4), the line "Title 3 holds titles 4+5+6 in full (a Play All), so the
+  pick goes to title 4.", and title 4 selected (named from an older test, so no list opens). Stop.
+- **Result:** PASSED 2026-11-28. Correction to the Picard steps, from player.log and bd_debug.log:
+  episode 1 from the episode menu plays its own playlist 00101 (one match, title 4, not ambiguous);
+  the ambiguous start 00100/00101 came from Play All, and the rule sent it to title 4. On SPYxFAMILY
+  both episode 1 and Play All play 00008 from the start (Known Issues).
+
+## Group G part 4 — Remux/Transcode move into Completed\
+
+Decisions: `Player_Integration_Plan.md`, group G part 4 (Andy, 2026-11-28). The move step is shared by
+Remux and Transcode; these tests run it through Remux (no settings files, so each file is a
+robocopy and quick). Every folder here is made by Rip, not by hand.
+Setup (Claude): SPYxFAMILY_P1_D1 and THE_CENTENNIAL records copied aside as
+`disc.json.before-groupG4`; `F:\rips\remux_out_test` created as the Remux Output. Between rips Claude
+puts SPYxFAMILY's ISO back in ISO\ and its record back to the copy, so the disc can be ripped again
+as "the next disc". Show folder below: `SPY x FAMILY (2022) {tmdb-120089}`, shortened to SPY.
+
+### G-T13 — Only the season that ran moves
+- **Description:** the move unit is the selected season folder, not the whole show: a season that
+  wasn't ticked stays in Input (part 4, "only what was run").
+- **Steps:** rebuild, start the app. Rip mode, Backup F:\rips, Output F:\remux_test. SPYxFAMILY:
+  Load Disc; type "Spy x Family", Find, pick the TV show. Title 12: Episode, pick s01e01. Title 13:
+  Episode, pick s01e02. Title 14: Special, pick s00e01. Apply, Confirm. Complete, Confirm, let it
+  finish. Remux mode, Input F:\remux_test, Output F:\rips\remux_out_test, Run. Tick SPY > Season 01
+  only. Start. Expect: no "Files Already in Completed" box; the log ends with "Moved: SPY\Season 01
+  (2 files)"; the Season 01 row turns green; Season 00 stays uncoloured. Close. Claude checks:
+  `F:\remux_test\Completed\SPY\Season 01` holds s01e01 and s01e02; `F:\remux_test\SPY` still holds
+  Season 00 with s00e01.
+- **Result:** PASSED 2026-11-28
+
+### G-T14 — A later disc merges; only the files that ran move
+- **Description:** a season folder already in Completed\ takes the next disc's files beside its own
+  instead of the move being skipped; with Show Files on, only the ticked files move and the folder
+  stays with the rest (part 4).
+- **Steps:** Claude resets SPYxFAMILY (ISO back, record back). Rip mode, SPYxFAMILY: Load Disc;
+  Find, pick the TV show. Title 13: Episode, pick s01e03. Title 16: Episode, pick s01e04. Apply,
+  Confirm. Complete, Confirm, let it finish. Remux, Run, tick Show Files. Under SPY > Season 01 tick
+  only the s01e03 file. Start. Expect: no clash box; "Moved: SPY\Season 01 (1 file)"; Season 01
+  green. Close. Claude checks: Completed\SPY\Season 01 holds s01e01, s01e02, s01e03;
+  `F:\remux_test\SPY\Season 01` still holds s01e04.
+- **Result:** PASSED 2026-11-28
+
+### G-T15 — Empty folders are removed after the last files move
+- **Description:** a season folder emptied by the move is removed, and so is the show folder once
+  its last season has gone (part 4).
+- **Steps:** carry on from G-T14. Remux, Run (Show Files off). Tick SPY > Season 00 and Season 01.
+  Start. Expect: "Moved: SPY\Season 00 (1 file)" and "Moved: SPY\Season 01 (1 file)", both rows
+  green. Close. Claude checks: `F:\remux_test\SPY` is gone; Completed\SPY holds Season 00 (s00e01)
+  and Season 01 (s01e01..s01e04).
+- **Result:** PASSED 2026-11-28
+
+### G-T16 — Clash, answered No
+- **Description:** a file already in Completed\ under the same name is asked about once, at Start;
+  No runs anyway and leaves the folder holding the clash in Input, logged and red (part 4,
+  option A).
+- **Steps:** Claude resets SPYxFAMILY. Rip mode, SPYxFAMILY: Load Disc; Find, pick the TV show.
+  Title 12: Episode, pick s01e01. Apply, Confirm. Complete, Confirm, let it finish (disc 1 ripped
+  again). Remux, Run, tick SPY > Season 01, Start. Expect: "Files Already in Completed" listing
+  `SPY\Season 01\SPY x FAMILY (2022) - s01e01 - OPERATION STRIX.mkv`. No. Expect: the file is
+  processed; the log reads "Move skipped (files already in Completed): SPY\Season 01"; Season 01
+  red. Close. Claude checks: the file is still in `F:\remux_test\SPY\Season 01`; Completed\'s
+  s01e01 unchanged (same modified time as after G-T13).
+- **Result:** PASSED 2026-11-28
+
+### G-T17 — Clash, answered Yes
+- **Description:** Yes overwrites the file in Completed\ as the folder moves, with no second warning
+  (part 4; Andy: "if a user says yes to an overwrite they know why").
+- **Steps:** carry on from G-T16. Remux, Run, tick SPY > Season 01, Start. Expect: the same box. Yes.
+  Expect: "Moved: SPY\Season 01 (1 file)", green. Close. Claude checks: `F:\remux_test\SPY` is gone;
+  Completed\'s s01e01 now has G-T16's rip time; Season 01 still holds four episodes.
+- **Result:** PASSED 2026-11-28
+
+### G-T18 — A movie folder moves as before
+- **Description:** a movie folder not yet in Completed\ moves there whole, as before part 4.
+- **Steps:** Rip mode, THE_CENTENNIAL: Load Disc; type "Merge Test Movie", Find, "No match: name it
+  as a Movie". Title 6: Featurette, name "Movie Extra". Apply, Confirm. Complete, Confirm, let it
+  finish. Remux, Run, tick Merge Test Movie, Start. Expect: no clash box; "Moved: Merge Test Movie
+  (1 file)"; the row green. Close. Claude checks: `F:\remux_test\Completed\Merge Test Movie\Movie
+  Extra-featurette.mkv`; `F:\remux_test\Merge Test Movie` gone.
+- **Result:** PASSED 2026-11-28
+
+Cleanup when the group passes (Claude): records and ISOs put back, `F:\remux_test\Completed` and
+`F:\rips\remux_out_test` removed.
 
 ## Before this document
 

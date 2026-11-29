@@ -719,9 +719,19 @@ public partial class RipView : UserControl
     // Lists the disc's titles below and selects its row, so the row shows
     // which disc is open. Selecting a row by clicking it lists nothing.
     // Also plays the disc's backup in the player.
+    // The disc's disc.json is read again first, so a change made outside the
+    // app since the Backup folder loaded is what the list shows, the way
+    // Remux and Transcode read a file's settings each time it is selected
+    // (Andy, 2026-11-28; G-T11). Load Disc is only offered while no job runs
+    // on the disc, so the record a running job saves to is never swapped out
+    // from under it.
     private async Task OpenTitlesAsync(RipJob job)
     {
         JobList.SelectedItem = job;
+        if (!job.IsRunning && job.BackupFolder.Equals(_backupFolder, StringComparison.OrdinalIgnoreCase) &&
+            RefreshDiscEntry(job.Disc) &&
+            _records.FirstOrDefault(d => d.Name.Equals(job.Disc, StringComparison.OrdinalIgnoreCase)) is { } disc)
+            UpdateJobRow(disc);
         ShowTitlesFor(job);
         await PlayDiscAsync(job);
     }
@@ -1880,13 +1890,14 @@ public partial class RipView : UserControl
 
         job.Begin();
         _busyIsos.Add(backup);
-        job.Status = $"(1/{items.Count}) ripping";
+        job.Status = $"(1/{items.Count}) opening";
         UpdateForJob(disc);
 
         // Created here, on the UI thread, so its callbacks come back to it.
         var progress = new Progress<RipProgress>(p =>
         {
-            if (job.IsRunning) job.Status = $"({p.Index}/{p.Count}) ripping {p.Fraction:P0}";
+            if (job.IsRunning)
+                job.Status = p.Fraction is { } done ? $"({p.Index}/{p.Count}) ripping {done:P0}" : $"({p.Index}/{p.Count}) opening";
         });
 
         // After each title (MakeMkvRip calls it one at a time): the record is
@@ -2277,14 +2288,24 @@ public partial class RipView : UserControl
     }
 
     // A pick, once the disc is back on its menu, and what the record has for
-    // it. DVD: each title played, by number. Blu-ray: the pick's playlist,
-    // and when the start was ambiguous each candidate, each with the title
-    // MakeMKV built from it or "not listed by MakeMKV". The row selected is
+    // it. DVD: each title played, by number. Blu-ray: the playlists the
+    // player matched to where the pick started (PickStart), each with the
+    // title MakeMKV built from it or "not listed by MakeMKV"; more than one
+    // is an ambiguous start. One match is used too: a pick that started
+    // partway into a longer playlist (SPYxFAMILY's episode 2, played inside
+    // the Play All) is its clip's own playlist, not the one that played
+    // (G-T6, 2026-11-28). The playlist that played is shown only when no
+    // start was recorded. The row selected is
     // the title of the playlist the disc actually played, when that playlist
     // is one of the candidates and has a title, even on an ambiguous start (Andy, 2026-11-26: 1776's "Piddle, Twiddle
     // & Resolve" must select title 14, not nothing, now that its scene-alone
     // playlist resolves to a title too); otherwise the only matching row
-    // (DVD: the kept title's row for a copy MakeMKV skipped). The keys stay
+    // (DVD: the kept title's row for a copy MakeMKV skipped). The Play All
+    // rule, on a TV disc only (Andy, 2026-11-27; G-T12): on an ambiguous
+    // start, when the playlist that played holds two or more other titles in
+    // full (TitleRecord.Contains), it is a Play All, and the pick goes to the
+    // other candidate - SPYxFAMILY's episode 1 starts its Play All. Movie
+    // discs keep the playlist that played. The keys stay
     // with the player, except on a TV disc, where an unnamed played title's
     // Name cell opens for its episode.
     private void ShowPlayed(PickResult result)
@@ -2295,7 +2316,7 @@ public partial class RipView : UserControl
         List<TitleRecord> matches;
         if (result.DiscType == DiscType.BluRay)
         {
-            var playlists = result.Start is { Candidates.Count: > 1 } start
+            var playlists = result.Start is { } start
                 ? start.Candidates.Select(c => c.Playlist).ToList()
                 : result.Playlist is { } playlist ? new List<string> { playlist } : new List<string>();
             var found = playlists.Select(p => (Playlist: p, Title: TitleForPlaylist(disc, p))).ToList();
@@ -2303,12 +2324,28 @@ public partial class RipView : UserControl
                                       (f.Title is { } t ? $"title {t.Number}  {t.Duration}" : "not listed by MakeMKV"))
                          .ToList();
             if (playlists.Count > 1) lines.Insert(0, "Ambiguous start:");
+            if (result.Start is { Candidates.Count: 0 } unmatched)
+                lines.Add($"Playlist {result.Playlist} started on clip {unmatched.Clip}, which no playlist plays alone: no title matches it.");
             // The played playlist counts only when it is itself a candidate:
             // a pick that started partway in is matched to its clip instead.
-            matches = result.Playlist is { } played && playlists.Contains(played) &&
-                      TitleForPlaylist(disc, played) is { } playedTitle
-                ? new List<TitleRecord> { playedTitle }
-                : found.Where(f => f.Title != null).Select(f => f.Title!).ToList();
+            var candidates  = found.Where(f => f.Title != null).Select(f => f.Title!).ToList();
+            var playedTitle = result.Playlist is { } played && playlists.Contains(played)
+                ? TitleForPlaylist(disc, played)
+                : null;
+            // The disc's kind as shown above the list, which may not be saved
+            // yet; the record's for a disc whose titles aren't listed.
+            var kind = ReferenceEquals(_selectedDisc, disc) ? _identity?.Kind : disc.Kind;
+            if (playedTitle != null && playlists.Count > 1 && kind == MediaKind.Tv &&
+                playedTitle.Contains.Count >= 2)
+            {
+                matches = candidates.Where(t => !ReferenceEquals(t, playedTitle)).ToList();
+                lines.Add($"Title {playedTitle.Number} holds titles {string.Join("+", playedTitle.Contains)} in full (a Play All), " +
+                          (matches.Count == 1 ? $"so the pick goes to title {matches[0].Number}." : "so it is not taken as the pick."));
+            }
+            else
+            {
+                matches = playedTitle != null ? new List<TitleRecord> { playedTitle } : candidates;
+            }
         }
         else
         {
