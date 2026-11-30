@@ -10,9 +10,10 @@
 //   - CommandBuilder  → builds the command string
 //   - MainWindow      → handles save/load, UI feedback
 //
-// Both methods return a plain string that gets written to the
-// .txt settings file. The file contains exactly one line —
-// the complete command ready to be executed by RunRemux (Step 6).
+// Both methods return the complete command for one file. Nothing
+// saves it: a file's settings are a JSON record of its choices
+// (FileSettings), and the command is built from them each time —
+// by RunRemux when the file runs, by MainWindow for View Command.
 // ============================================================
 
 using System.Collections.ObjectModel;
@@ -27,20 +28,16 @@ public static class CommandBuilder
     // Builds a mkvmerge command from the Remux track tables.
     //
     // Parameters:
-    //   outputDirectory  — the output root path from the UI
-    //   movieFolder      — the selected movie folder name
-    //   fileName         — the selected .mkv filename (with extension)
-    //   inputDirectory   — the input root path
+    //   outputFile       — the full path mkvmerge writes
+    //   inputFile        — the full path of the source .mkv
     //   audioTracks      — current state of the audio ListView (may be reordered)
     //   subtitleTracks   — current state of the subtitle ListView
     //
     // Returns the complete mkvmerge command string, or throws an
     // InvalidOperationException if no audio tracks are selected.
     public static string BuildRemuxCommand(
-        string outputDirectory,
-        string movieFolder,
-        string fileName,
-        string inputDirectory,
+        string outputFile,
+        string inputFile,
         ObservableCollection<RemuxAudioTrack> audioTracks,
         ObservableCollection<RemuxSubtitleTrack> subtitleTracks)
     {
@@ -54,12 +51,7 @@ public static class CommandBuilder
 
         var selectedSubtitles = subtitleTracks.Where(t => t.IsSelected).ToList();
 
-        // ── Build output file path ────────────────────────────────────
-        // Output mirrors the input folder structure under the output root.
-        // e.g. "H:\Output\Casino Royale (2006)\Casino Royale (2006).mkv"
-        var nameNoExt    = Path.GetFileNameWithoutExtension(fileName);
-        var outputFile   = Path.Combine(outputDirectory, movieFolder, fileName);
-        var inputFile    = Path.Combine(inputDirectory, movieFolder, fileName);
+        var nameNoExt    = Path.GetFileNameWithoutExtension(inputFile);
         var mkvMergePath = AppSettings.Instance.MKVMerge_Path;
         var options      = AppSettings.Instance.MKVMerge_Options;
 
@@ -201,16 +193,18 @@ public static class CommandBuilder
     //
     // Note: -colorspace:v bt709 is intentionally omitted — breaks the CUDA pipeline.
     //
+    // outputFile / inputFile are full paths. qualityFlags: the file's own
+    // saved flags; null uses the active vendor's flags from Preferences.
+    //
     // Throws InvalidOperationException if no audio tracks exist.
     public static string BuildTranscodeCommand(
-        string outputDirectory,
-        string movieFolder,
-        string fileName,
-        string inputDirectory,
+        string outputFile,
+        string inputFile,
         ObservableCollection<TranscodeVideoTrack> videoTracks,
         ObservableCollection<TranscodeAudioTrack> audioTracks,
         ObservableCollection<TranscodeSubtitleTrack> subtitleTracks,
-        bool verboseLogging = false)
+        bool verboseLogging = false,
+        string? qualityFlags = null)
     {
         // ── Validate audio selection ──────────────────────────────────
         // Block if no audio tracks exist at all (invalid source file)
@@ -223,8 +217,6 @@ public static class CommandBuilder
             throw new InvalidOperationException(
                 "No audio tracks are selected. Please select at least one audio track.");
 
-        var inputFile  = Path.Combine(inputDirectory, movieFolder, fileName);
-        var outputFile = Path.Combine(outputDirectory, movieFolder, fileName);
         var ffmpegPath = AppSettings.Instance.FFmpeg_Path;
         var video      = videoTracks.FirstOrDefault();
         var sb         = new StringBuilder();
@@ -552,7 +544,7 @@ public static class CommandBuilder
         // Quality flags — vendor-specific.
         // NVENC: -cq 19 -spatial-aq 1 -aq-strength 10  (constant quality + AQ)
         // QSV:   -global_quality 23 -look_ahead 1       (ICQ mode + look-ahead)
-        var qualityFlags = useIntel
+        qualityFlags ??= useIntel
             ? AppSettings.Instance.QsvQualityFlags
             : AppSettings.Instance.NvencQualityFlags;
         if (!string.IsNullOrWhiteSpace(qualityFlags))

@@ -66,6 +66,18 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | G-T16 | Clash, answered No | PASSED | 2026-11-28 |
 | G-T17 | Clash, answered Yes | PASSED | 2026-11-28 |
 | G-T18 | A movie folder moves as before | PASSED | 2026-11-28 |
+| H-T9 | Old .txt settings: Delete is the default | PASSED | 2026-11-29 |
+| H-T1 | Settings saved as JSON; run goes through Processing\ | PASSED | 2026-11-29 |
+| H-T2 | Overwrite box: Enter cancels, nothing runs | PASSED on rerun | 2026-11-29 |
+| H-T3 | Continue, then Cancel mid-file: old output untouched | PASSED | 2026-11-29 |
+| H-T4 | Continue replaces; Completed\ box second, Enter = No | PASSED | 2026-11-29 |
+| H-T5 | Transcode Test Mode through Processing\ | PASSED | 2026-11-29 |
+| H-T6 | View Command compares with the saved record | PASSED | 2026-11-29 |
+| H-T7 | Processing\ hidden from the folder list | PASSED | 2026-11-29 |
+| H-T8 | Rip's job-start boxes default to Cancel | PASSED | 2026-11-29 |
+| H-T10 | Saved for the other GPU: red, greyed, Show Files locked | PASSED | 2026-11-29 |
+| H-T11 | Record names a track the file doesn't have | PASSED | 2026-11-29 |
+| H-T12 | A run uses the record's own quality flags | PASSED | 2026-11-29 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -567,6 +579,153 @@ as "the next disc". Show folder below: `SPY x FAMILY (2022) {tmdb-120089}`, shor
 
 Cleanup when the group passes (Claude): records and ISOs put back, `F:\remux_test\Completed` and
 `F:\rips\remux_out_test` removed.
+
+## Group H — Run window output safety and settings records
+
+Decisions: reference doc, "Run Window — Output Safety" and "Settings Records", and
+`Player_Integration_Plan.md` group H (Andy, 2026-11-29). Setup (Claude): `F:\rips\remux_out_test`
+and `F:\rips\transcode_out_test` created as Outputs. Remux tests use 1776's files in
+F:\remux_test: Privy-deleted (162 MB) and Teaser-trailer (139 MB, no settings: robocopy), and
+the Director's Cut (36 GB) for H-T3. Between tests Claude moves anything the run put in
+`F:\remux_test\Completed\` back. Run order: H-T9, H-T1 .. H-T8, H-T10 .. H-T12.
+Not tested: mkvmerge finishing with warnings (exit 1), and a file appearing in Output during the
+run; neither can be made to happen on demand.
+
+### H-T9 — Old .txt settings: Delete is the default
+- **Description:** choosing an Input folder with old settings .txt files under Remux\ / Transcode\
+  offers to delete them, Delete the default; Cancel leaves them and they are offered again.
+- **Steps:** rebuild, start the app. Remux, Input F:\remux_test. Expect: "N old settings files
+  (.txt) found. They are no longer used..." with Delete and Cancel, Delete highlighted (Claude
+  counts the files beforehand). Cancel. Choose F:\remux_test again from the Input dropdown.
+  Expect: the same box. Press Enter. Expect: the box closes. Claude checks: no .txt left under
+  `F:\remux_test\Remux\` or `F:\remux_test\Transcode\`.
+- **Result:** PASSED 2026-11-29
+
+### H-T1 — Settings saved as JSON; run goes through Processing\
+- **Description:** Save writes a JSON record (no Output needed); a run builds the command from it
+  for the Run window's Output, writing into `Processing\` and moving the file into place.
+- **Steps:** Remux, Input F:\remux_test, Output box left empty. Select 1776 (1972) {tmdb-14902},
+  then Privy-deleted; tick its English audio track; Save Remux Settings. Expect: saved, the file
+  green. Do the same for the Director's Cut file (for H-T3). Claude checks:
+  `F:\remux_test\Remux\1776 (1972) {tmdb-14902}\Privy-deleted.json` holds the picks. Choose
+  Output F:\rips\remux_out_test. Run, Show Files on, tick only Privy-deleted and Teaser-trailer,
+  Start. Expect: no box; Privy's "Command:" has
+  `--output "F:\rips\remux_out_test\Processing\1776 (1972) {tmdb-14902}\Privy-deleted.mkv"`, the
+  next line "Output:  F:\rips\remux_out_test\1776 (1972) {tmdb-14902}\Privy-deleted.mkv";
+  Teaser's robocopy copies into the same Processing folder; both green. Close. Claude checks:
+  both files in `F:\rips\remux_out_test\1776 (1972) {tmdb-14902}\`; no Processing folder left.
+- **Result:** PASSED 2026-11-29 (Privy was saved on a second pass; first pass saved only the Director's Cut)
+
+### H-T2 — Overwrite box: Enter cancels, nothing runs
+- **Description:** output files that already exist are listed at Start with Continue / Cancel;
+  Cancel is the default, and Cancel runs nothing.
+- **Steps:** Claude moves H-T1's two files back from Completed\. Run, Show Files on, tick
+  Privy-deleted and Teaser-trailer, Start. Expect: "2 files already exist. Overwrite?" listing
+  both paths under F:\rips\remux_out_test; Cancel highlighted. Press Enter. Expect: the box
+  closes, the log stays empty, Start enabled.
+- **Result:** FAILED 2026-11-29 at step 2: Continue had the blue accent and Cancel was grey, so the
+  box looked as if Continue were the default (Andy: the accented button reads as the default, as
+  in most applications). Enter did cancel: nothing ran. Andy also asked for the list without the
+  full paths.
+- **Remediation:** on Cancel-default boxes `ConfirmDialog` gives Cancel the accent and Continue
+  the plain style (also Rip's two Complete confirms). The overwrite and Completed\ lists show each
+  file by display name: movie or show with its year, then the extra's name, edition label or
+  episode part ("1776 (1972) - Privy"). Andy first chose the path relative to Output, then this
+  form after seeing it; the year is kept so remakes stay apart.
+- **Changed steps:** step 2 expects "1776 (1972) - Privy" and "1776 (1972) - Teaser", and Cancel in
+  the accent colour.
+- **Rerun result:** PASSED 2026-11-29
+
+### H-T3 — Continue, then Cancel mid-file: old output untouched
+- **Description:** a cancelled file's staged output is deleted and the file already in Output is
+  left as it was.
+- **Steps:** Claude puts a small stand-in file under the Director's Cut name in
+  `F:\rips\remux_out_test\1776 (1972) {tmdb-14902}\` and notes its size and time. Run, Show
+  Files on, tick only the Director's Cut file, Start. Expect the box listing it. Continue. Once
+  mkvmerge shows progress, Cancel. Expect: "Job cancelled..."; the row not moved. Close. Claude
+  checks: stand-in unchanged; no Processing folder; the source still in F:\remux_test.
+- **Result:** PASSED 2026-11-29 (cancelled at 2%; Andy: the closing "Job cancelled. Waiting for folder moves to complete…" says nothing about what happened, an old issue)
+
+### H-T4 — Continue replaces; Completed\ box second, Enter = No
+- **Description:** Continue replaces the existing output; the Completed\ box comes after the
+  overwrite box and defaults to No.
+- **Steps:** Claude leaves a Privy-deleted in `F:\remux_test\Completed\1776 (1972) {tmdb-14902}\`
+  and puts a copy back in Input. Run, Show Files on, tick only Privy-deleted, Start. Expect: "1
+  file already exists. Overwrite?" first. Continue. Expect: "Files Already in Completed" second,
+  No highlighted. Press Enter. Expect: the file runs; "Move skipped (files already in
+  Completed)"; the row red. Close. Claude checks: the Output copy has the new time; the Input copy
+  is still in F:\remux_test.
+- **Result:** PASSED 2026-11-29 (Andy read No as stop and the "Move skipped" line as unclear; both go to the queued messages review)
+
+### H-T5 — Transcode Test Mode through Processing\
+- **Description:** a Transcode run from defaults (no settings), in Test Mode, writes through
+  `Processing\` under its `[test-nvenc]` name.
+- **Steps:** Transcode, Input F:\remux_test, Output F:\rips\transcode_out_test, Run, Show Files
+  on, tick only Kull the Conqueror (1997) {tmdb-17832}-480p, tick Test Mode, Start. Expect:
+  "(No settings file found — running from defaults)"; the command's last path is under
+  `F:\rips\transcode_out_test\Processing\` ending `-480p [test-nvenc].mkv`; "Output:" names it
+  without `Processing\`. Let it finish. Close. Claude checks the file and that Processing\ is gone,
+  then moves Kull back from Completed\.
+- **Result:** PASSED 2026-11-29 (Andy: nothing on screen while ffmpeg skips to 10:00; raised as a Seeking message)
+
+### H-T6 — View Command compares with the saved record
+- **Description:** the "differ" warning compares the on-screen choices with the saved record.
+- **Steps:** Remux, Input F:\remux_test, Output F:\rips\remux_out_test. Select 1776, then
+  Privy-deleted (green). View Command. Expect: no "differ" warning; --output under
+  F:\rips\remux_out_test. Close it. Tick one more audio track (don't save). View Command. Expect:
+  the amber "The current selections differ from the saved settings file" warning. Select another
+  file and back to Privy-deleted (drops the change).
+- **Result:** PASSED 2026-11-29
+
+### H-T7 — Processing\ hidden from the folder list
+- **Description:** `Processing\` is in the global exclusion list.
+- **Steps:** Claude makes an empty `F:\rips\remux_out_test\Processing\X`. Remux, Input
+  F:\rips\remux_out_test. Expect: 1776 (1972) {tmdb-14902} listed, no Processing entry.
+- **Result:** PASSED 2026-11-29
+
+### H-T8 — Rip's job-start boxes default to Cancel
+- **Description:** Enter answers No / Cancel on the boxes asked before a rip or backup starts.
+- **Steps:** Rip mode, Backup F:\rips, Output F:\remux_test. THE_CENTENNIAL: Load Disc; type "Box
+  Test", Find, "No match: name it as a Movie". Title 6: Featurette, name "Box Clip". Apply,
+  Confirm. Complete. Expect: the rip confirm with Cancel highlighted. Press Enter. Expect: the box
+  closes and nothing rips. If a disc with a backup in F:\rips is in a drive: Backup on that drive;
+  expect "already exists. Overwrite?" with No highlighted; Enter; nothing is backed up. Claude
+  puts THE_CENTENNIAL's record back afterwards.
+- **Result:** PASSED 2026-11-29 (rip confirm only; the optional Backup step was not run)
+
+### H-T10 — Saved for the other GPU: red, greyed, Show Files locked
+- **Description:** a Transcode record saved for the other vendor shows red in the main window and
+  can't be ticked in the Run window, where Show Files is switched on and locked; saving clears it.
+- **Steps:** Transcode, Input F:\remux_test. Select Kull, its file, Save Transcode Settings.
+  Claude then changes `"GpuVendor"` in its record to "Intel". Select another folder and back to
+  Kull. Expect: the file red; hovering shows "Saved for Intel; Preferences is set to NVIDIA. Save
+  the settings again to run it." Run (Show Files off). Expect: Show Files ticks itself and is
+  greyed; Kull's file is red, greyed, can't be ticked, same tooltip; ticking Kull's folder leaves
+  the file unticked. Close. Select the file, Save Transcode Settings (Yes to overwrite). Expect:
+  green. Run. Expect: Show Files usable again.
+- **Result:** PASSED 2026-11-29
+
+### H-T11 — Record names a track the file doesn't have
+- **Description:** on selection, missing tracks are listed and the file shows red; a run fails
+  that file, logged.
+- **Steps:** Claude adds audio stream 99 to Privy-deleted's Remux record. Remux, Input
+  F:\remux_test, select 1776, then Privy-deleted. Expect: "Settings Don't Match" listing "audio
+  track 99"; the file red, its tooltip saying the same. Output F:\rips\remux_out_test. Run, Show
+  Files on, tick Privy-deleted (it is not greyed: only a probe can see this), Start, Continue if
+  asked. Expect: the log line "The saved settings name tracks this file doesn't have: audio track
+  99..."; the row red; nothing new in Output. Close. Claude puts the record back.
+- **Result:** PASSED 2026-11-29 (correction to step 6: the row is not coloured. The Run window colours a row only through the move step, and a folder with a failed file never reaches it; queued as new behaviour)
+
+### H-T12 — A run uses the record's own quality flags
+- **Description:** the quality flags saved with a file are the ones its run uses, and a difference
+  from Preferences shows the Warning column.
+- **Steps:** Claude changes Kull's Transcode record `"QualityFlags"` to
+  "-cq 20 -spatial-aq 1 -aq-strength 10". Transcode, Input F:\remux_test, select Kull's file.
+  Expect: the Warning column "NVENC Quality Flags differ from App Settings". Output
+  F:\rips\transcode_out_test. Run, Show Files on, tick Kull's file, tick Test Mode, Start,
+  Continue if asked. Expect: the command holds "-cq 20". Let it finish. Close. Claude moves Kull
+  back and removes its record.
+- **Result:** PASSED 2026-11-29 (run slow with BDO in the foreground)
 
 ## Before this document
 

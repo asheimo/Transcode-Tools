@@ -446,7 +446,7 @@ public partial class RipView : UserControl
         bool overwrite = false;
         if (DiscStore.BackupExists(isoPath))
         {
-            if (!Confirm($"{name} already exists. Overwrite?", "Backup"))
+            if (!Confirm($"{name} already exists. Overwrite?", "Backup", cancelIsDefault: true))
             {
                 StatusText.Text = $"{name} left as it was.";
                 return;
@@ -455,7 +455,7 @@ public partial class RipView : UserControl
         }
         else if (DiscStore.HasBackupLog(backupFolder, name))
         {
-            if (!Confirm($"{name} has been processed before. Back it up again?", "Backup"))
+            if (!Confirm($"{name} has been processed before. Back it up again?", "Backup", cancelIsDefault: true))
             {
                 StatusText.Text = $"{name} left as it was.";
                 return;
@@ -630,8 +630,11 @@ public partial class RipView : UserControl
         return path;
     }
 
-    private bool Confirm(string message, string caption) =>
-        ShowMessage(message, caption, MessageBoxButton.YesNo, MessageBoxImage.Question)
+    // cancelIsDefault: Enter answers No. Used on the questions asked
+    // before a job runs or overwrites (Andy, 2026-11-29).
+    private bool Confirm(string message, string caption, bool cancelIsDefault = false) =>
+        ShowMessage(message, caption, MessageBoxButton.YesNo, MessageBoxImage.Question,
+                    cancelIsDefault ? MessageBoxResult.No : MessageBoxResult.Yes)
             == MessageBoxResult.Yes;
 
     // Every message box in Rip mode is owned by the main window: it opens
@@ -639,10 +642,11 @@ public partial class RipView : UserControl
     // another program is in front (a rip finishing in the background)
     // (Andy, 2026-11-26: an owner-less box opened under the app).
     private MessageBoxResult ShowMessage(string text, string caption,
-        MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None) =>
+        MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None,
+        MessageBoxResult defaultResult = MessageBoxResult.None) =>
         Window.GetWindow(this) is { } owner
-            ? MessageBox.Show(owner, text, caption, buttons, icon)
-            : MessageBox.Show(text, caption, buttons, icon);
+            ? MessageBox.Show(owner, text, caption, buttons, icon, defaultResult)
+            : MessageBox.Show(text, caption, buttons, icon, defaultResult);
 
     private void OpenBackupLog(OpticalDriveRow drive)
     {
@@ -1803,7 +1807,7 @@ public partial class RipView : UserControl
         // backed up again after it was completed) is replaced only on a Yes,
         // asked here rather than after a long rip.
         if (moveIso && DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, disc.Name)) &&
-            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Complete"))
+            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Complete", cancelIsDefault: true))
         {
             StatusText.Text = $"{disc.Name} was not completed.";
             return;
@@ -1811,7 +1815,8 @@ public partial class RipView : UserControl
         if (toRip.Count == 0)
         {
             if (moveIso &&
-                !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be moved to Completed.", "Complete"))
+                !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be moved to Completed.", "Complete",
+                                    cancelIsDefault: true))
                 return;
             if (await MarkCompleteAsync(disc, moveIso))
                 StatusText.Text = moveIso ? $"{disc.Name} is complete; its ISO was moved to Completed." : $"{disc.Name} is complete.";
@@ -1855,7 +1860,7 @@ public partial class RipView : UserControl
 
         var existing = items.Where(i => File.Exists(i.Target)).Select(i => i.Target).ToList();
         if (existing.Count > 0 &&
-            !Confirm("Files already exist. Overwrite?", "Complete"))
+            !Confirm("Files already exist. Overwrite?", "Complete", cancelIsDefault: true))
             return;
 
         var folders = items.Select(i => Path.GetDirectoryName(i.Target)!)
@@ -1872,7 +1877,7 @@ public partial class RipView : UserControl
                              string.Join("\n", unmatched)
                            : "") +
                        (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
-        if (!ConfirmDialog.Show(Window.GetWindow(this), question, "Complete")) return;
+        if (!ConfirmDialog.Show(Window.GetWindow(this), question, "Complete", cancelIsDefault: true)) return;
 
         string logPath;
         try

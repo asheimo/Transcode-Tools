@@ -89,10 +89,9 @@ public sealed class AppSettings
     // Controls which hardware acceleration pipeline CommandBuilder emits.
     // "NVIDIA" → CUDA/NVENC/CUVID (existing pipeline).
     // "Intel"  → QSV pipeline (Intel Quick Sync Video).
-    // Changing this does not invalidate saved settings files — the saved
-    // command is stored verbatim and is not rebuilt from the vendor setting.
-    // Only new builds (View Command / Save Settings / run without settings)
-    // pick up the active vendor.
+    // A file's settings record keeps the vendor and quality flags it was
+    // saved with (FileSettings); after this changes, a file saved for the
+    // other vendor won't run until its settings are saved again.
     public string GpuVendor { get; set; } = "NVIDIA";
 
     // ── NVENC defaults ───────────────────────────────────────────────

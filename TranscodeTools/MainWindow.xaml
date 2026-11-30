@@ -394,6 +394,8 @@
                                                    Visibility="{Binding HasResolutionMismatch, Converter={StaticResource BoolToVisibility}}"/>
                                     <TextBlock Text="{Binding DisplayName}"
                                                    Background="{Binding Background}"
+                                                   ToolTip="{Binding SettingsProblem}"
+                                                   ToolTipService.IsEnabled="{Binding HasSettingsProblem}"
                                                    Padding="2,1">
                                         <TextBlock.ContextMenu>
                                             <ContextMenu>

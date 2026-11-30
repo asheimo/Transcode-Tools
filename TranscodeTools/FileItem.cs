@@ -97,6 +97,27 @@ public class FileLeafNode : FileTreeNode
         set { _hasResolutionMismatch = value; OnPropertyChanged(); }
     }
 
+    // True when the file has a saved settings record for the current mode.
+    public bool HasSettings { get; set; }
+
+    // Why the file's saved settings can't be used as they stand (saved for
+    // the other GPU, unreadable, or naming tracks the file doesn't have),
+    // or "" when there is no problem. Shown as the file's tooltip; the
+    // file is shown red and won't run until its settings are saved again.
+    private string _settingsProblem = "";
+    public string SettingsProblem
+    {
+        get => _settingsProblem;
+        set
+        {
+            _settingsProblem = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasSettingsProblem));
+        }
+    }
+
+    public bool HasSettingsProblem => _settingsProblem.Length > 0;
+
     // Tooltip text for the resolution mismatch warning.
     // e.g. "Resolution mismatch: filename says 1080p, ffprobe reports 2160p"
     private string _resolutionMismatchTooltip = "";

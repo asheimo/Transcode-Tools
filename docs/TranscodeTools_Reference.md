@@ -17,7 +17,7 @@ Transcode Tools is a personal media processing utility migrated from VB.NET WinF
 | Step 6b — Run window: Transcode | **✓ Complete** | Direct ffmpeg CUDA pipeline; confirmed optimal settings `-preset p5 -cq 19 -spatial-aq 1 -aq-strength 10` |
 | Step 7 — Style MessageBoxes | **✓ Complete** | Aero2 ControlTemplate override |
 | Step 8 — TV show folder hierarchy | **✓ Complete** | Show/Season TreeView nodes |
-| Step 9 — Right-click rename from TreeView | **✓ Complete** | File rename + .txt settings rename; case-only fix with two-step temp rename |
+| Step 9 — Right-click rename from TreeView | **✓ Complete** | File rename + settings record rename; case-only fix with two-step temp rename |
 | Step 10 — Adjustable splitter | **✓ Complete** | Three-dot grip, shared column layout |
 | Step 11 — App opens centered | **✓ Complete** | `WindowStartupLocation=CenterScreen` |
 | Step 12 — Code refactor/cleanup | **Pending** | Includes dark mode/Fluent theme, DataGrid conversion |
@@ -31,22 +31,43 @@ Transcode Tools is a personal media processing utility migrated from VB.NET WinF
 - TreeViewItem full ControlTemplate override — eliminates Aero2 RelativeSource binding errors
 - Default window width: 1000px, 50/50 panel split
 - Run window: episode-level checkboxes show white (no settings) or green (has settings), matching movie-level behaviour
-- Run window: full command displayed before each file processes (with blank line separator). Transcode no-settings path runs from defaults without saving a .txt file.
+- Run window: full command displayed before each file processes (with blank line separator). Transcode no-settings path runs from defaults without saving settings.
 - Log files: written to `<OutputDir>\Logs\yyyyMMdd_HHmmss\<FolderName>\<n>.log`. Contains timestamped header, command, and run output. Progress lines stripped from plain logs. View Log right-click opens session folder in Explorer (hidden when logging off). Logs folder excluded from folder tree.
-- Verbose logging — split into two independently toggled settings under Write Log Files. mkvmerge Verbose Logging (Remux): invokes mkvmerge with `-v`, raising verbosity to level 2 and adding Matroska element detail to the log file. ffmpeg Verbose Logging (Transcode): ffmpeg runs at user-selected log level (warning/info/verbose/debug, default verbose) without `-stats`; all output redirected to log file; Run window shows animated text ticker "Processing… [---- ] Details in log file". Ticker clears on completion. Log level resets to verbose when ffmpeg verbose logging is disabled. Both settings are gated by Write Log Files and are injected into the command at runtime — the saved settings .txt file stays canonical.
+- Verbose logging — split into two independently toggled settings under Write Log Files. mkvmerge Verbose Logging (Remux): invokes mkvmerge with `-v`, raising verbosity to level 2 and adding Matroska element detail to the log file. ffmpeg Verbose Logging (Transcode): ffmpeg runs at user-selected log level (warning/info/verbose/debug, default verbose) without `-stats`; all output redirected to log file; Run window shows animated text ticker "Processing… [---- ] Details in log file". Ticker clears on completion. Log level resets to verbose when ffmpeg verbose logging is disabled. Both settings are gated by Write Log Files and are applied when the command is built at run time.
 - Right-click rename from folder list (folder-level rename) — completed
 - Audio drag disabled state: no cursor feedback when fewer than 2 tracks selected — completed
-- User Preferences: Delete settings .txt from within app (with confirmation) — completed
-- User Preferences: Browse/open-in-explorer for settings .txt folder — completed
+- Delete Settings File (right-click a file) removes its settings record, with confirmation — completed
+- Open Settings Folder (right-click a file) opens its Remux\ or Transcode\ settings folder — completed
 - User Preferences: NVENC Quality Flags field added to Default Options — completed
 - User Preferences: Default NVENC Preset dropdown (None, p1–p7) added to Default Options — completed
 - Auto-move completed folders — on a successful run, only the files that ran move to the same place under `<InputDirectory>\Completed\` (`File.Move`, a rename on the same drive), so a later disc of a season merges into the folder an earlier one left there. The move unit is the selected folder — a movie folder or a show's season folder; a season or (with Show Files on) a file that wasn't ticked stays in Input. A source folder, and a show folder left with no seasons, is removed once empty. Moves run in parallel with processing; each folder is queued immediately when all its files succeed (a folder with a failed file moves nothing). Files already in Completed\ under the same name are listed in one Yes/No box at Start, before anything runs: Yes overwrites them as their folders move, with no second warning; No runs anyway and leaves the folders holding them in Input ("Move skipped (files already in Completed)", red). A file that appears in Completed\ during the run is not overwritten; its folder fails, red and logged. TreeViewItem background flashes amber then green on success, red on failure; each movie or season row colours on its own. Cancel waits for in-flight moves to finish before enabling Close. (Group G part 4, 2026-11-28: G-T13..G-T18.) Opt-out checkbox in User Preferences ("Disable automatic move of completed folders") defaults off. MainWindow tree refreshes on Run window close.
 - Run window output checkmarks — on open and after each run, an async background scan compares input folder .mkv files against the output folder. Appends an amber ✓ to folder labels where all files are present, and to individual file labels in Show Files mode. Label text colour is unchanged. Cancels and restarts on Show Files toggle.
-- Subtitle track naming — Title column added to the Remux subtitle list. Display-only cell; edited via right-click → "Edit Title…" which opens a modal dialog. Probed from `tags.title` on load. Emitted as `--track-name TID:"value"` to mkvmerge when non-empty. Restored from the saved settings .txt file via regex on the command string. Carries through any subsequent transcode automatically because `-c:s copy` preserves the Matroska Name element mkvmerge writes. Scope is subtitles only — audio Title remains display-only for now.
-- View Command — always builds from current UI state; blocking conditions (no output directory, no audio selected) fire normally. If a settings file exists, compares current command against saved file; if different, shows amber warning: "The current selections differ from the saved settings file."
-- Settings mismatch detection — on settings file load: Preset field turns amber when saved preset differs from `AppSettings.DefaultPreset`. Warning column appears in video table when saved NVENC quality flags differ from `AppSettings.NvencQualityFlags` (compared as `-flag value` pairs). Both exempt for DoVi streams. Column removed automatically when switching to a file with no mismatch.
+- Subtitle track naming — Title column added to the Remux subtitle list. Display-only cell; edited via right-click → "Edit Title…" which opens a modal dialog. Probed from `tags.title` on load. Emitted as `--track-name TID:"value"` to mkvmerge when non-empty. Saved in the settings record and restored from it. Carries through any subsequent transcode automatically because `-c:s copy` preserves the Matroska Name element mkvmerge writes. Scope is subtitles only — audio Title remains display-only for now.
+- View Command — builds from the on-screen choices (the Output Directory box stands in for the run's Output); blocking conditions (no output directory, no audio selected) fire normally. When the file has a settings record and the on-screen choices differ from it (GPU vendor and quality flags left out), an amber warning says so: "The current selections differ from the saved settings file." [H-T6]
+- Settings mismatch detection — on loading a Transcode settings record: Preset field turns amber when the saved preset differs from `AppSettings.DefaultPreset`. Warning column appears in the video table when the record's quality flags differ from the active vendor's flags in Preferences (compared as `-flag value` pairs, in any order). Both exempt for DoVi streams. Column removed automatically when switching to a file with no mismatch, and cleared by saving.
 - Screen-sleep / system-sleep keep-awake — while a Run window is processing, the app calls `SetThreadExecutionState` with `ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED` to prevent Windows idle-timer sleep and keep the display on. Released on run completion, cancel, or window close. Fixes the NVENC stall observed when the display sleeps mid-job (NVIDIA driver drops the GPU to a low-power state and the encode session stalls until the display wakes), and the latent risk of full system sleep mid-job. Implemented in `PowerKeepAwake.cs`; acquired/released around the run loop in `RunRemux.StartBtn_Click`. Applies to both remux and transcode runs.
 - Single-instance enforcement — `App.OnStartup` acquires a named mutex (`Local\TranscodeTools_SingleInstance_v1`) before any other initialisation. A second launch detects the existing instance, brings its main window to the foreground via `SetForegroundWindow` (with `ShowWindow` restore if minimised), shows an "Already Running" message box, and exits cleanly without constructing MainWindow. Mutex released in `OnExit`. `Local\` scope means concurrent instances are blocked per Windows user session — different users on the same machine each get their own. Single Run window per app instance is already enforced by `MainWindow.Run_Click` using `ShowDialog` (modal); no additional guard needed.
+
+## Run Window — Output Safety
+
+Group H, 2026-11-29 (Andy). Shared by Remux and Transcode (`RunRemux.xaml.cs`).
+
+- Every file goes to `<Output>\<folder>\<file>`, the Run window's Output. The command is built at run time from the file's settings record (see Settings Records), so no path is ever saved. [H-T1]
+- Files are written to `<Output>\Processing\<folder>\<file>` and moved into place (a rename on the same drive) only when they finish cleanly. Cancel or failure deletes the staged file, so no partial file is left and the file already in Output is untouched. Each file's staging path is emptied before it runs, which clears anything a crash left. `Processing\` is in the global exclusion list and is removed once empty. [H-T1, H-T3, H-T7]
+- Output files that already exist are listed in one box at Start, each by its display name (Andy, from H-T2: the movie or show folder without its {tags}, year kept so remakes stay apart, then "- Privy" for an extra, "- Director's Cut" for an edition, the episode part for an episode, nothing more for a main title; the Completed\ box lists the same way), capped at 20 lines: "N files already exist. Overwrite?", buttons Continue / Cancel, Cancel the default. Continue replaces them as each file finishes; Cancel means nothing runs. It is asked before the Completed\ box. A file that appears in Output during the run is not replaced: that file fails (red, logged) and the finished file stays in `Processing\` with its path in the log. [H-T2, H-T3, H-T4]
+- mkvmerge's exit code 1 (finished with warnings) counts as done, logged "mkvmerge finished with warnings"; 2 is an error. ffmpeg: 0 is done. robocopy: 0-7 is done. [not tested: no file at hand that makes mkvmerge warn]
+- A settings record that can't be read is a failure (logged), not a silent pass.
+- Cancel is the default (Enter answers No / Cancel, and in the app-styled boxes Cancel carries the accent colour, since the accented button reads as the default) on the boxes asked before a job runs or overwrites: Rip's backup "already exists" and "processed before", Complete's "older backup in Completed", "Files already exist" and both Complete confirms; the Run window's overwrite and Completed\ boxes. Apply, Clear names and Clear History keep their old default. [H-T4, H-T8]
+
+## Settings Records
+
+Group H, 2026-11-29 (Andy). A file's Remux and Transcode settings are JSON records of the choices made for it (`FileSettings.cs`), replacing the old settings .txt files that held a finished command line. The command is built from the record each time the file runs.
+
+- Kept at `<Input>\Remux\<folder>\<file>.json` and `<Input>\Transcode\<folder>\<file>.json`. Saved through a temporary file swapped into place. Saving no longer needs an Output Directory. [H-T1]
+- Remux records hold the audio tracks kept (in output order, with the default), and the subtitle tracks kept (default, forced, title). Transcode records hold output format, preset, every audio row in table order (kept or not, format, width, bitrate, derived sub-rows after their parent), the burned subtitle track, and the GPU vendor with its quality flags at save time. Tracks are named by their stream number in the source. No paths, tool locations or titles are saved. [H-T1, H-T12]
+- The quality flags belong to the file: a run uses the record's flags, not the current Preferences. A record saved for the other GPU vendor won't run until saved again: the main window shows the file red with the reason as its tooltip; in the Run window Show Files is switched on and locked while any such file is listed, and those files are greyed so they can't be ticked. A record that can't be read is treated the same way. [H-T10]
+- A record naming tracks the file doesn't have: on selecting the file, a "Settings Don't Match" box lists them, the tracks that match are applied, and the file shows red until saved again. In a run, each file with a record is probed just before it runs (one ffprobe per file) and such a file fails, logged. [H-T11]
+- Old settings .txt files: choosing an Input folder in Remux or Transcode looks under its `Remux\` and `Transcode\` for .txt files; if any, one box says they are no longer used and offers Delete / Cancel, Delete the default (Andy: what users should be encouraged to do). Cancel leaves them, and they are offered again the next time the folder is chosen. They are never read. Loose .txt files elsewhere are not touched. [H-T9]
 
 ## File Name Corrections
 
@@ -56,12 +77,12 @@ All three features are grouped under 'File Name Corrections' in User Preferences
 
 - Summary dialog on folder load shows proposed renames with per-item checkboxes
 - Permanent dialog — user reviews and selectively applies on every load
-- Renames folder on disk + matching .txt settings files
+- Renames folder on disk + matching settings folders
 - User-editable acronym list in preferences (HDR, UHD, DTS, etc.)
 - Preference checkbox to disable (default: on)
 - Case-only renames use two-step temp folder as intermediate step (Windows case-insensitive FS)
 - Plex tags in braces (`{tmdb-9334}`, `{edition-Extended}`) are left exactly as written; a dash inside one is never taken for the category dash (2026-11-23, for Rip mode's TMDB names)
-- Extras/featurette .mkv files auto-renamed on folder select (no dialog) — applies `ToTitleCase` to files with a known category suffix (`-featurette`, `-deleted`, `-behindthescenes`, etc.) in both movie and TV season folders. Skips main title files and episode files (S01E01, S01E100, S1940E017, S01E01E02: two to four season digits, two or three episode digits). Matching .txt settings files renamed automatically.
+- Extras/featurette .mkv files auto-renamed on folder select (no dialog) — applies `ToTitleCase` to files with a known category suffix (`-featurette`, `-deleted`, `-behindthescenes`, etc.) in both movie and TV season folders. Skips main title files and episode files (S01E01, S01E100, S1940E017, S01E01E02: two to four season digits, two or three episode digits). Matching settings records renamed automatically.
 
 ### Auto-Append Resolution
 
@@ -69,7 +90,7 @@ All three features are grouped under 'File Name Corrections' in User Preferences
 - Appends resolution label (`-1080p`, `-2160p` etc.) to filenames that lack one
 - Skips files with existing resolution suffix by default
 - 'Always verify via ffprobe' option in preferences (default: off)
-- Renames matching .txt settings files
+- Renames matching settings records
 - Per Plex docs: resolution label comes after edition tag — e.g. `Title (Year) {edition-X}-1080p.mkv`
 
 ### Missing Year Detection
@@ -141,12 +162,12 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Phase 2 — Width dropdown enabled (Keep, 5.1, Stereo). Stereo auto-applies `-af aresample=matrix_encoding=dplii`. Width options capped at source channel count — no upmixing. BitRate dropdown dynamic per Width: Stereo capped at 640, 5.1 and above up to 1536. Bitrate ceiling enforced on lossy sources. 768 removed as non-standard. Cascade resets: Width change resets BitRate if now out of range; Format change to Keep resets both.
 - BitRate options: 1536, 1024, 640, 448, 384, 320, 256, 192. (768 removed — non-standard)
 - Archiving strategy: keep remuxed version as archive master (not raw rip, not transcode). Preferred output audio: lossless source encoded to eac3 for maximum Plex compatibility. DTS vs eac3 distinction is largely folklore at equivalent bitrates — eac3 wins on device compatibility.
-- Sub-row restore on settings load. Saved commands with duplicate `-map 0:a:N` entries are detected on load and derived lossy sub-rows are synthesised automatically.
+- Derived lossy sub-rows are saved in the settings record (each after its lossless parent) and rebuilt from it on load.
 
 ## Subtitles
 
 - Default: copy selected subtitle tracks
-- Burn checkbox restore on settings load implemented — the saved command is searched via regex for the bracketed `[0:s:N]` token inside filter_complex (token-scanning on `command.Split(' ')` does not work because the quoted filter_complex value collapses into a single token)
+- The burned subtitle track is saved in the settings record (by stream number) and restored from it on load
 - Green bar artifact at bottom of frame resolved via hevc_metadata bitstream filter (see SPS crop fix below)
 - Cancel warning message now distinguishes auto-move state: reads "Job cancelled." when auto-move is disabled, and "Job cancelled. Waiting for folder moves to complete…" otherwise
 - PGS/VOBSUB confirmed working filter chain (GPU overlay): `[0:v]scale_cuda=format=yuv420p[main];[0:s:0]fps=24000/1001,format=yuva420p,hwupload_cuda[sub];[main][sub]overlay_cuda=ts_sync_mode=nearest:repeatlast=1[vout]`
@@ -251,6 +272,8 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Auto-move testing — pending: TV show colouring (multi-season row colours up); partial TV show failure (show row stays default); cancel mid-run (waiting message, completed folders still move); cancel before any folder completes (no moves, straight to Close); same folder run twice (now merges or asks, see G-T13..G-T18); `Completed\`/`Logs\`/`Remux\`/`Transcode\` hidden in both trees.
 - User wiki / manual — user-facing documentation covering all features; to be written once feature set is stable
 - robocopy verbose logging — deferred pending assessment of practical value (mkvmerge verbose logging implemented)
+- Replace robocopy with a copy done in the app (stream copy with its own progress) — raised by Andy 2026-11-29; kept out of group H to keep that change small
+- Remux `--title` is cut at the first dash in the file name, so a `{tmdb-N}` tag leaves the title as "1776 (1972) {tmdb" (seen in a saved settings file, 2026-11-29). Still so with settings records: the title is built at run time by the same rule. Not yet discussed
 - IsDefault/IsForced checkbox rework (currently read-only)
 - Debug/comparison tool: time definition input for frame captures at same timestamp for source vs transcode
 - CPU encoding (x264/x265) — rough implementation next, followed by design discussion on how to handle encode method selection (NVENC vs QSV vs CPU) in the UI

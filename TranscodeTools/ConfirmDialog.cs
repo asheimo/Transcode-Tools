@@ -18,7 +18,12 @@ namespace TranscodeTools;
 internal static class ConfirmDialog
 {
     // True when Confirm is clicked; false for Cancel, Esc or closing.
-    public static bool Show(Window owner, string message, string title, string confirmLabel = "Confirm")
+    // cancelIsDefault: Enter clicks Cancel rather than Confirm, and Cancel
+    // takes the accent colour, since the accented button reads as the
+    // default (Andy, 2026-11-29). Used on the boxes asked before a job
+    // runs or overwrites.
+    public static bool Show(Window owner, string message, string title, string confirmLabel = "Confirm",
+                            bool cancelIsDefault = false)
     {
         var win = new Window
         {
@@ -43,11 +48,19 @@ internal static class ConfirmDialog
         text.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
 
         // IsCancel closes the dialog with no result on click or Esc.
-        var cancel = new Button { Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
-        cancel.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
+        var cancel = new Button
+        {
+            Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0),
+            IsCancel = true, IsDefault = cancelIsDefault,
+        };
+        cancel.SetResourceReference(FrameworkElement.StyleProperty, cancelIsDefault ? "AccentButton" : "FlatButton");
 
-        var confirm = new Button { Content = confirmLabel, MinWidth = 80, Padding = new Thickness(10, 0, 10, 0), IsDefault = true };
-        confirm.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
+        var confirm = new Button
+        {
+            Content = confirmLabel, MinWidth = 80, Padding = new Thickness(10, 0, 10, 0),
+            IsDefault = !cancelIsDefault,
+        };
+        confirm.SetResourceReference(FrameworkElement.StyleProperty, cancelIsDefault ? "FlatButton" : "AccentButton");
         confirm.Click += (_, _) => win.DialogResult = true;
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
