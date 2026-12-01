@@ -18,9 +18,15 @@
 // per listed title, from the disc's record (TitleNaming.BuildRows): the
 // Name cell edits in place, the Type dropdown picks Main title, Edition
 // or a Plex extras type, and one Apply button above the list saves every
-// changed row to the record. Complete rips the named titles into the
+// changed row to the record. Rip Disc rips the named titles into the
 // Output folder under their Plex names (MakeMkvRip) and then marks the
-// disc complete; each title's # cell turns green or red as it rips.
+// disc complete; each title's # cell turns green or red as it rips. Up
+// to Preferences' Discs ripped at once rip together; a Rip Disc over
+// that is Queued (RipQueue). A failure turns its disc row red, with View
+// log beside the message when a log holds the details; Rip Disc's end
+// is reported on the status line (Andy, 2026-12-01: no message boxes for
+// it; ShowCompleteMessages brings the success and cancel ones back for
+// looking into an odd run).
 //
 // Above the list sit the disc's name (the movie's name, typed to fix a
 // badly labelled disc), Find, the Multiple Titles box and the TMDB match.
@@ -122,6 +128,9 @@ public partial class RipView : UserControl
     // would unmount it under the other.
     private readonly HashSet<string> _busyIsos = new(StringComparer.OrdinalIgnoreCase);
 
+    // The discs Rip Disc is ripping, and those queued behind the limit.
+    private readonly RipQueue _ripQueue = new();
+
     // The player, created the first time a disc is played. The disc it is
     // playing, that disc's row (which turns red if the player fails), and
     // the player.log its messages go to.
@@ -157,12 +166,24 @@ public partial class RipView : UserControl
 
     private const string SelectDiscText = "Click Load Disc on a disc above to see its titles.";
 
+    // The message boxes for a Rip Disc that finished or was cancelled. Off
+    // (Andy, 2026-12-01): the row and the status line say it. Set true and
+    // rebuild to have them back while looking into an odd run. Failures
+    // never use a box: the row turns red, with View log.
+    private static readonly bool ShowCompleteMessages = false;
+
+    // How long a finished disc's row reads "Moving ISO to Completed" before
+    // it leaves the list (MarkCompleteAsync).
+    private static readonly TimeSpan MoveShownFor = TimeSpan.FromSeconds(5);
+
     public RipView()
     {
         InitializeComponent();
         DriveList.ItemsSource = Drives;
         JobList.ItemsSource   = Jobs;
         TitleList.ItemsSource = TitleRows;
+        ListFill.Attach(DriveList, DriveDiscColumn);
+        ListFill.Attach(JobList, JobStatusColumn);
         ClearTitles(SelectDiscText);
 
         // Leaving Rip mode stops the disc; closing the app releases VLC
@@ -697,6 +718,7 @@ public partial class RipView : UserControl
         }
         else
         {
+            job.ClearResult();
             await OpenTitlesAsync(job);
         }
     }
@@ -719,6 +741,18 @@ public partial class RipView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is RipJob job)
             job.Cancel();
+    }
+
+    // View log on a red disc row: opens the log that holds the failure.
+    private void ViewLog_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkContentElement)?.DataContext is not RipJob { ErrorLog: { } path }) return;
+        if (!File.Exists(path))
+        {
+            StatusText.Text = $"{path} was not found.";
+            return;
+        }
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
 
     // Lists the disc's titles below and selects its row, so the row shows
@@ -844,6 +878,10 @@ public partial class RipView : UserControl
     {
         var backup = DiscStore.IsoPath(job.BackupFolder, job.Disc);
 
+        // info.log once MakeMKV's info run has started writing it: a failure
+        // before then (the DVD title table) is not in it, so has no View log.
+        string? infoLogStarted = null;
+
         if (_busyIsos.Contains(backup))
         {
             job.Status = $"{job.Disc} is already being read.";
@@ -885,6 +923,7 @@ public partial class RipView : UserControl
             var infoLog = System.IO.Path.Combine(record.RunLogFolder, MakeMkvInfo.LogFileName);
 
             job.Status = "running MakeMKV info";
+            infoLogStarted = infoLog;
             await Task.Run(() => MakeMkvInfo.RunAsync(makeMkv, mkvMerge, backup, infoLog, record, progress, job.Token));
             await Task.Run(() => DiscStore.Save(job.BackupFolder, record));
 
@@ -894,6 +933,7 @@ public partial class RipView : UserControl
         catch (OperationCanceledException)
         {
             job.Finish("Cancelled.", false);
+            job.ShowResult("Cancelled");
         }
         catch (Exception ex) when (ex is MakeMkvException or IsoMountException or DiscSourceException
                                       or IfoFormatException or IOException or UnauthorizedAccessException)
@@ -901,7 +941,7 @@ public partial class RipView : UserControl
             // Every failure is visible and carries the program's own
             // message rather than a house one that hides it. Anything else
             // is a bug and goes to the app's unexpected-error handler.
-            job.Finish(ex.Message, true);
+            job.Fail(ex.Message, infoLogStarted);
         }
         finally
         {
@@ -1143,7 +1183,7 @@ public partial class RipView : UserControl
     private void TitleList_PreparingCellForEdit(object? sender, DataGridPreparingCellForEditEventArgs e)
     {
         ApplyButton.IsEnabled    = true;
-        CompleteButton.IsEnabled = false;
+        RipDiscButton.IsEnabled = false;
 
         // The editing template is laid out after this event, so the box is
         // looked for once it has been.
@@ -1581,10 +1621,10 @@ public partial class RipView : UserControl
         UpdateMatchText();
     }
 
-    // Naming: Apply while there are changes, Complete while there are none
-    // and the disc has names saved by Apply (Andy, 2026-11-27: Complete
+    // Naming: Apply while there are changes, Rip Disc while there are none
+    // and the disc has names saved by Apply (Andy, 2026-11-27: Rip Disc
     // stays off until Apply has been clicked). A complete disc: Edit, and
-    // Complete disabled. Both disabled while a job runs on the disc.
+    // Rip Disc disabled. Both disabled while a job runs on the disc.
     // Before Find nothing can be saved; a TV pick can be saved (the disc's
     // match only) but not completed, since its titles can't be named yet.
     private void UpdatePanelButtons()
@@ -1598,7 +1638,7 @@ public partial class RipView : UserControl
 
         ApplyButton.Content      = complete ? "Edit" : "Apply";
         ApplyButton.IsEnabled    = !busy && (complete || (changes && found));
-        CompleteButton.IsEnabled = !busy && !complete && !changes && named && open;
+        RipDiscButton.IsEnabled = !busy && !complete && !changes && named && open;
     }
 
     // Saves every changed row's name and type, and the disc's name, match
@@ -1777,40 +1817,44 @@ public partial class RipView : UserControl
         job.Step   = NextStep(disc);
     }
 
-    // Complete finishes the disc: it rips every named title not yet ripped
+    // Rip Disc (Complete until 2026-12-01) finishes the disc: it rips every named title not yet ripped
     // (MakeMkvRip), each under its Plex name in its movie folder under the
     // Output folder, then marks the disc complete. One confirm covers it,
     // after an overwrite confirm when target files already exist. The rip
     // runs as the disc's job, so the row shows its progress and its Cancel
     // stops it, and the title list is locked while it runs. A title that
     // fails is rejected and the rest go ahead; the disc is marked complete
-    // only once every named title has ripped, and the result is announced
-    // in a message, not only on the status line. With nothing left to rip,
-    // Complete only marks the disc complete. A disc with no names saved is
+    // only once every named title has ripped. The result goes on the status
+    // line; a failure also turns the row red with View log
+    // (ShowCompleteMessages). With nothing left to rip,
+    // Rip Disc only marks the disc complete. A disc with no names saved is
     // refused, and so is one whose naming waits for Find. The confirm lists what has no TMDB match (warn, don't block:
-    // Andy, 2026-11-23). Each disc's rip runs on its own; several discs can
-    // rip at once (MakeMkvRip).
-    private async void Complete_Click(object sender, RoutedEventArgs e)
+    // Andy, 2026-11-23). Up to Preferences' Discs ripped at once rip
+    // together, each its titles one at a time; past that the row reads
+    // Queued and the rip starts by itself when a disc ahead finishes
+    // (RipQueue, Andy 2026-12-01). Cancel on a queued disc takes it out of
+    // line with nothing ripped; the status line says so.
+    private async void RipDisc_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedDisc is not { } disc) return;
 
         if (!disc.Titles.Any(t => t.Name.Length > 0))
         {
-            ShowMessage("Name at least one title and Apply before Complete.", "Complete",
+            ShowMessage("Name at least one title and Apply before Rip Disc.", "Rip Disc",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         if (_identity?.NamingWaits is { } waits)
         {
-            ShowMessage(waits, "Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowMessage(waits, "Rip Disc", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         if (FindJob(disc.Name, _backupFolder) is not { } job) return;
         if (job.IsRunning)
         {
-            StatusText.Text = $"{disc.Name} is busy. Complete it once its job finishes.";
+            StatusText.Text = $"{disc.Name} is busy. Rip it once its job finishes.";
             return;
         }
 
@@ -1822,7 +1866,7 @@ public partial class RipView : UserControl
         // backed up again after it was completed) is replaced only on a Yes,
         // asked here rather than after a long rip.
         if (moveIso && DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, disc.Name)) &&
-            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Complete", cancelIsDefault: true))
+            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Rip Disc", cancelIsDefault: true))
         {
             StatusText.Text = $"{disc.Name} was not completed.";
             return;
@@ -1830,17 +1874,20 @@ public partial class RipView : UserControl
         if (toRip.Count == 0)
         {
             if (moveIso &&
-                !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be moved to Completed.", "Complete",
+                !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be moved to Completed.", "Rip Disc",
                                     cancelIsDefault: true))
                 return;
             if (await MarkCompleteAsync(disc, moveIso))
-                StatusText.Text = moveIso ? $"{disc.Name} is complete; its ISO was moved to Completed." : $"{disc.Name} is complete.";
+            {
+                if (!moveIso) job.ShowResult("Complete");
+                StatusText.Text = $"{disc.Name} complete." + (moveIso ? " ISO was moved to Completed." : "");
+            }
             return;
         }
 
         if (string.IsNullOrWhiteSpace(_output) || !Directory.Exists(_output))
         {
-            ShowMessage("Choose an Output Directory to rip into first.", "Complete",
+            ShowMessage("Choose an Output Directory to rip into first.", "Rip Disc",
                             MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -1851,7 +1898,7 @@ public partial class RipView : UserControl
         var backup       = DiscStore.IsoPath(backupFolder, disc.Name);
         if (!DiscStore.BackupExists(backup))
         {
-            ShowMessage($"{disc.Name} has no backup to rip: {backup} was not found.", "Complete",
+            ShowMessage($"{disc.Name} has no backup to rip: {backup} was not found.", "Rip Disc",
                             MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -1865,7 +1912,7 @@ public partial class RipView : UserControl
                 (tvExtras
                     ? "A TV disc's extras go in its season's folder: Find the show again to choose the season, and Apply."
                     : "Type the name above the title list, or Find it, and Apply."),
-                "Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "Rip Disc", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -1875,7 +1922,7 @@ public partial class RipView : UserControl
 
         var existing = items.Where(i => File.Exists(i.Target)).Select(i => i.Target).ToList();
         if (existing.Count > 0 &&
-            !Confirm("Files already exist. Overwrite?", "Complete", cancelIsDefault: true))
+            !Confirm("Files already exist. Overwrite?", "Rip Disc", cancelIsDefault: true))
             return;
 
         var folders = items.Select(i => Path.GetDirectoryName(i.Target)!)
@@ -1892,7 +1939,7 @@ public partial class RipView : UserControl
                              string.Join("\n", unmatched)
                            : "") +
                        (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
-        if (!ConfirmDialog.Show(Window.GetWindow(this), question, "Complete", cancelIsDefault: true)) return;
+        if (!ConfirmDialog.Show(Window.GetWindow(this), question, "Rip Disc", cancelIsDefault: true)) return;
 
         string logPath;
         try
@@ -1901,16 +1948,26 @@ public partial class RipView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            ShowMessage(ex.Message, "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            job.Fail($"Rip failed: {ex.Message}", null);
+            StatusText.Text = $"{disc.Name}: Rip failed: {ex.Message}";
             return;
         }
 
-        if (ReferenceEquals(_playerDisc, disc)) ClosePlayer();
+        // The rip clears the disc's titles, as Stop does (Andy, 2026-12-01);
+        // clicking its row lists them again, locked, to watch the rip.
+        if (ReferenceEquals(_selectedDisc, disc))
+        {
+            ClearTitles(SelectDiscText);
+            JobList.SelectedItem = null;
+        }
+        else if (ReferenceEquals(_playerDisc, disc))
+        {
+            ClosePlayer();
+        }
         await _playerClosing;
 
         job.Begin();
-        _busyIsos.Add(backup);
-        job.Status = $"(1/{items.Count}) opening";
+        job.Status = "Queued";
         UpdateForJob(disc);
 
         // Created here, on the UI thread, so its callbacks come back to it.
@@ -1930,12 +1987,26 @@ public partial class RipView : UserControl
                 TitleRows.FirstOrDefault(r => ReferenceEquals(r.Title, title))?.RipChanged());
         }
 
-        var cancelled = false;
-        string? error = null;
         try
         {
-            var ripsAtOnce = AppSettings.Instance.RipTitlesAtOnce;
-            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, disc, backup, output, logPath, items, ripsAtOnce,
+            await _ripQueue.EnterAsync(job.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            job.Finish("Cancelled.", false);
+            job.ShowResult("Taken out of queue");
+            UpdateForJob(disc);
+            StatusText.Text = $"{disc.Name} was taken out of the queue. Nothing was ripped.";
+            return;
+        }
+
+        var cancelled = false;
+        string? error = null;
+        _busyIsos.Add(backup);
+        job.Status = $"(1/{items.Count}) opening";
+        try
+        {
+            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, disc, backup, output, logPath, items,
                 progress, TitleDone, job.Token));
         }
         catch (OperationCanceledException)
@@ -1949,6 +2020,7 @@ public partial class RipView : UserControl
         finally
         {
             _busyIsos.Remove(backup);
+            _ripQueue.Release();
         }
 
         var ripped = items.Where(i => i.Title.FileName != null).ToList();
@@ -1957,40 +2029,62 @@ public partial class RipView : UserControl
         if (cancelled)
         {
             job.Finish("Cancelled.", false);
+            job.ShowResult($"Cancelled: {ripped.Count} of {items.Count} ripped");
             UpdateForJob(disc);
-            ShowMessage($"The rip of {disc.Name} was cancelled. {ripped.Count} of {items.Count} titles ripped.",
-                            "Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+            ReportComplete($"The rip of {disc.Name} was cancelled. {ripped.Count} of {items.Count} titles ripped.");
             return;
         }
         if (error != null)
         {
-            job.Finish(error, true);
+            job.Fail(error, AppendRipLog(logPath, $"Failed: {error}"));
             UpdateForJob(disc);
-            ShowMessage(error, "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusText.Text = $"{disc.Name}: Rip failed: {error}";
             return;
         }
         if (failed.Count > 0)
         {
-            job.Finish($"{ripped.Count} of {items.Count} ripped, {failed.Count} failed", true);
+            job.Fail($"{ripped.Count} of {items.Count} ripped, {failed.Count} failed",
+                     File.Exists(logPath) ? logPath : null);
             UpdateForJob(disc);
-            ShowMessage(
-                $"{disc.Name} is not complete: {ripped.Count} of {items.Count} titles ripped.\n\n" +
-                string.Join("\n", failed.Select(i => $"Title {i.Title.Number}: {i.Title.RipError}")) +
-                $"\n\nDetails are in {logPath}. Complete again rips only the titles not yet ripped.",
-                "Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
+            StatusText.Text = $"{disc.Name} is not complete: {failed.Count} of {items.Count} titles failed " +
+                              "(View log on its row has why). Rip Disc again rips only the titles not yet ripped.";
             return;
         }
 
         job.Finish(RecordCounts(disc), false);
         UpdateForJob(disc);
         if (!await MarkCompleteAsync(disc, moveIso)) return;
-        ShowMessage(
-            $"{disc.Name} is complete. {Count(ripped.Count, "title")} ripped into:\n{string.Join("\n", folders)}" +
-            (moveIso ? "\n\nIts ISO was moved to Completed." : ""),
-            "Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        // A moved disc has left the list; one left in place keeps the result.
+        if (!moveIso) job.ShowResult($"Complete: {ripped.Count} of {items.Count} ripped");
+        ReportComplete($"{disc.Name} complete, {Count(ripped.Count, "title")} ripped." +
+                       (moveIso ? " ISO was moved to Completed." : ""));
     }
 
-    // The movies Complete is about to rip with no TMDB match, one line each:
+    // The end of a Rip Disc that finished or was cancelled: on the status
+    // line, and in a box only with ShowCompleteMessages.
+    private void ReportComplete(string text)
+    {
+        StatusText.Text = text;
+        if (ShowCompleteMessages)
+            ShowMessage(text, "Rip Disc", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    // Adds a line to rip.log after the rip has closed it; the log's path, or
+    // null when it can't be written.
+    private static string? AppendRipLog(string logPath, string line)
+    {
+        try
+        {
+            File.AppendAllText(logPath, $"{Environment.NewLine}{line}{Environment.NewLine}");
+            return logPath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    // The movies Rip Disc is about to rip with no TMDB match, one line each:
     // on an ordinary disc the disc's own name, on a Multiple Titles disc
     // each main title.
     private const string TypedEpisodesHeading = "Typed, not picked from the show's TMDB episodes:";
@@ -2019,18 +2113,23 @@ public partial class RipView : UserControl
             if (ReferenceEquals(_playerDisc, disc)) ClosePlayer();
             await _playerClosing;
         }
+        // The row reads "Moving ISO to Completed" for at least MoveShownFor
+        // before the disc leaves the list: on a fast drive the move is
+        // instant and the disc would just vanish (Andy, 2026-12-01).
+        var job       = FindJob(disc.Name, _backupFolder);
+        var moveShown = Stopwatch.StartNew();
         if (moveIso)
         {
+            job?.ShowResult("Moving ISO to Completed");
             try
             {
-                // Complete_Click asked before reaching here when one was there.
+                // RipDisc_Click asked before reaching here when one was there.
                 DiscStore.DeleteBackup(completed);
                 DiscStore.MoveBackup(iso, completed);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                ShowMessage($"{disc.Name} was not marked complete: its ISO could not be moved: {ex.Message}",
-                    "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+                FailComplete(disc, $"its ISO could not be moved: {ex.Message}");
                 return false;
             }
         }
@@ -2054,11 +2153,10 @@ public partial class RipView : UserControl
                 }
                 catch (Exception moveEx) when (moveEx is IOException or UnauthorizedAccessException)
                 {
-                    undo = $"\n\nIts ISO could not be moved back from {completed}: {moveEx.Message}";
+                    undo = $" Its ISO could not be moved back from {completed}: {moveEx.Message}";
                 }
             }
-            ShowMessage($"{disc.Name} was not marked complete: its record could not be saved: {ex.Message}{undo}",
-                "Complete Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            FailComplete(disc, $"its record could not be saved: {ex.Message}{undo}");
             return false;
         }
 
@@ -2068,13 +2166,32 @@ public partial class RipView : UserControl
 
         if (moveIso)
         {
-            if (FindJob(disc.Name, _backupFolder) is { } job) Jobs.Remove(job);
+            var left = MoveShownFor - moveShown.Elapsed;
+            if (left > TimeSpan.Zero) await Task.Delay(left);
+            if (job != null) Jobs.Remove(job);
             if (ReferenceEquals(_selectedDisc, disc)) ClearTitles(SelectDiscText);
             return true;
         }
         UpdateJobRow(disc);
         UpdateForJob(disc);
         return true;
+    }
+
+    // A disc that could not be marked complete: the reason goes to its
+    // naming.log, beside the "marked complete" lines, and its row turns red
+    // with View log on that log (none when it can't be written).
+    private void FailComplete(DiscRecord disc, string reason)
+    {
+        string? log = null;
+        try
+        {
+            TitleNaming.Log(disc, _backupFolder, $"not marked complete: {reason}");
+            log = Path.Combine(TitleNaming.LogFolder(disc, _backupFolder), TitleNaming.LogFileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+        FindJob(disc.Name, _backupFolder)?.Fail($"Not marked complete: {reason}", log);
+        StatusText.Text = $"{disc.Name} was not marked complete: {reason}";
     }
 
     // The disc's title list, if listed, after its job started or stopped or
@@ -2088,7 +2205,11 @@ public partial class RipView : UserControl
         UpdatePanelButtons();
     }
 
-    // A job (info or rip) is running on the disc.
+    // Called when Preferences closes: a raised Discs ripped at once starts
+    // the discs queued behind the old limit.
+    public void StartQueuedRips() => _ripQueue.Advance();
+
+    // A job (info or rip, queued or running) is on the disc.
     private bool IsBusy(DiscRecord disc) => FindJob(disc.Name, _backupFolder) is { IsRunning: true };
 
     // Edit on a complete disc: back to Naming, with the titles editable. A
@@ -2203,7 +2324,6 @@ public partial class RipView : UserControl
     private void OnPlayerStarted(int titles)
     {
         if (_playerJob == null) return;
-        _playerJob.Tracks = titles;
         if (_player != null) VideoWindow.FillParent(_player.MediaPlayer.Hwnd);
         PlayerCover.Visibility = Visibility.Collapsed;
     }
@@ -2468,8 +2588,7 @@ public partial class RipView : UserControl
     {
         WritePlayerLog($"failed: {ex}");
         if (_playerJob is not { } job) return;
-        job.Status  = $"Player: {ex.Message}";
-        job.IsError = true;
+        job.Fail($"Player: {ex.Message}", _playerLogPath);
     }
 }
 

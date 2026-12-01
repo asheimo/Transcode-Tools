@@ -146,7 +146,7 @@ public sealed class TitleRecord
     // did not skip.
     public int? SameAs { get; set; }
 
-    // Set by Complete's rip (MakeMkvRip). FileName is the ripped file's
+    // Set by Rip Disc's rip (MakeMkvRip). FileName is the ripped file's
     // full path, under its Plex name in its movie folder; null until the
     // title has ripped. RipError is why its last rip failed; null when it
     // has not failed.

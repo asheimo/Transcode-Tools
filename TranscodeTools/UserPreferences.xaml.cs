@@ -40,7 +40,7 @@ public partial class UserPreferences : Window
         string MakeMKV_Path,
         List<string> RipHiddenExtraTypes,
         string TmdbReadAccessToken,
-        int    RipTitlesAtOnce,
+        int    RipDiscsAtOnce,
         string MKVMerge_Defaults,
         string MKVMerge_Options,
         string RoboCopy_Defaults,
@@ -83,7 +83,7 @@ public partial class UserPreferences : Window
             s.MakeMKV_Path,
             s.RipHiddenExtraTypes.ToList(),
             s.TmdbReadAccessToken,
-            s.RipTitlesAtOnce,
+            s.RipDiscsAtOnce,
             s.MKVMerge_Defaults,
             s.MKVMerge_Options,
             s.RoboCopy_Defaults,
@@ -148,7 +148,7 @@ public partial class UserPreferences : Window
             });
         }
         TbxTmdbToken.Text = s.TmdbReadAccessToken;
-        TbxRipTitlesAtOnce.Text = s.RipTitlesAtOnce.ToString();
+        TbxRipDiscsAtOnce.Text = s.RipDiscsAtOnce.ToString();
 
         // Encode tab — vendor selector (triggers panel swap via SelectionChanged)
         CbxGpuVendor.SelectedItem = s.GpuVendor;
@@ -222,8 +222,8 @@ public partial class UserPreferences : Window
             .Select(c => (string)c.Tag)
             .ToList();
         s.TmdbReadAccessToken = TbxTmdbToken.Text.Trim();
-        if (int.TryParse(TbxRipTitlesAtOnce.Text, out var ripsAtOnce) && ripsAtOnce > 0)
-            s.RipTitlesAtOnce = ripsAtOnce;
+        if (int.TryParse(TbxRipDiscsAtOnce.Text, out var discsAtOnce) && discsAtOnce > 0)
+            s.RipDiscsAtOnce = discsAtOnce;
 
         // Encode
         s.GpuVendor = CbxGpuVendor.SelectedItem as string ?? "NVIDIA";
@@ -303,7 +303,7 @@ public partial class UserPreferences : Window
         s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
         s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
         s.TmdbReadAccessToken     = _snapshot.TmdbReadAccessToken;
-        s.RipTitlesAtOnce         = _snapshot.RipTitlesAtOnce;
+        s.RipDiscsAtOnce          = _snapshot.RipDiscsAtOnce;
         s.MKVMerge_Defaults       = _snapshot.MKVMerge_Defaults;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;
         s.RoboCopy_Defaults       = _snapshot.RoboCopy_Defaults;

@@ -37,4 +37,5 @@
 | **Transcode dropdowns** | Defined as `x:Array` in Window.Resources; always StaticResource binding, never RelativeSource |
 | **ComboBox theming** | Full ControlTemplate in ThemeResources.xaml — do not revert to brush key overrides |
 | **TreeViewItem theming** | Full ControlTemplate in ThemeResources.xaml — eliminates Aero2 RelativeSource binding errors |
+| **GridViewColumnHeader theming** | Full ControlTemplate in ThemeResources.xaml, from Aero2 with the hover and pressed highlight removed (headers sort nothing) — do not revert to a colour-only style |
 | **RefreshHistoryDropdowns** | Sets ComboBox text inside suppress block — do not restore `SelectedItem=null` (clears Text) |

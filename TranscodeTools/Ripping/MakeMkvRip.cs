@@ -1,10 +1,10 @@
 // ============================================================
 // MakeMkvRip.cs
 // ------------------------------------------------------------
-// The rip behind Rip mode's Complete: every named title not yet ripped,
+// The rip behind Rip mode's Rip Disc: every named title not yet ripped,
 // one `makemkvcon -r --noscan --minlength=0 mkv <source> <title> <folder>`
 // run each. Logged to rip.log beside the disc's other logs (naming.log,
-// info.log), appended on every Complete.
+// info.log), appended on every Rip Disc.
 //
 // The source is the backup, as the info run reads it: `iso:<file>` for
 // a DVD's image, `file:<folder>` for a Blu-ray's BDMV folder. The title
@@ -16,9 +16,9 @@
 // (measured 2026-11-18, 1.18.3), and a successful run names no file in
 // its output (measured 2026-08-14). So each title rips into a folder of
 // its own, <Output>\Ripping\<DISC>\t<N>\ (StagingFolder), emptied for
-// it: the one .mkv that appears there is that title's, whatever else is
-// ripping at the same time (Andy, 2026-11-27: each disc runs its own
-// loop, and a disc can run several rips at once). The file is renamed
+// it: the one .mkv that appears there is that title's, whatever another
+// disc is ripping at the same time (Andy, 2026-11-27: each disc runs its
+// own loop). The file is renamed
 // to the title's Plex name and moved into its folder,
 // <Output>\<movie>\<name>.mkv, or for a TV disc
 // <Output>\<show>\Season NN\<name>.mkv (TitleNaming.TargetFolder), on the same
@@ -27,10 +27,9 @@
 // started. Ripping\ is in the global exclusion list (ExcludedFolders),
 // so Remux never lists it.
 //
-// Titles rip `ripsAtOnce` at a time (Preferences, starting at 1). Each
-// title's MakeMKV output and RipMonitor summary go to rip.log as one
-// block when the title ends, so titles ripping side by side don't
-// interleave there.
+// A disc's titles rip one at a time, in title order (Andy, 2026-12-01:
+// ripping them side by side was measured and is not wanted). How many
+// discs rip at once is RipQueue's, set in Preferences.
 //
 // A title is rejected, and its reason kept on the title (RipError) and
 // logged, when: MakeMKV has no number for it; it failed the info run's
@@ -43,22 +42,18 @@
 // rejected title's folder is deleted with whatever is in it, so nothing
 // half-made is left looking finished, and the other titles go ahead.
 //
-// Cancel kills every running MakeMKV, deletes their folders and stops;
+// Cancel kills the running MakeMKV, deletes its title's folder and stops;
 // the titles already ripped keep their files. No disk-space check: the
 // user is responsible for space (Andy, 2026-11-19).
 //
-// Progress: titles started of the total, and the average of MakeMKV's
-// bar for the titles saving. Each run first reopens the whole backup
+// Progress: the title ripping, of the total, and MakeMKV's bar for it
+// once it is saving. Each run first reopens the whole backup
 // ("Opening DVD/Blu-ray disc") with a bar of its own that runs 0-100
 // quickly, then saves the title ("Saving all titles to MKV files", PRGT
 // code 5024 on DVD and Blu-ray alike, measured on 82 rips). Only the
-// saving bar is shown; until a running title is saving, the row reads
+// saving bar is shown; until the title is saving, the row reads
 // "opening" with no percentage (Andy, 2026-11-28: a short wait beats a
 // percentage that runs twice; G-T10).
-//
-// While each title rips, RipMonitor samples the drives and MakeMKV's
-// CPU: a summary per title in rip.log and every sample in rip_perf.csv
-// beside it, to show whether ripping titles side by side helps.
 // ============================================================
 
 using System.IO;
@@ -66,8 +61,8 @@ using System.Text;
 
 namespace TranscodeTools;
 
-// `Index` titles started of `Count`, and MakeMKV's bar for the titles
-// saving, averaged, 0..1; null while no running title has started saving.
+// `Index` is the title ripping, of `Count`, and `Fraction` MakeMKV's bar
+// for its saving, 0..1; null until it has started saving.
 public sealed record RipProgress(int Index, int Count, double? Fraction);
 
 // A title to rip and the file it becomes.
@@ -89,11 +84,11 @@ public static class MakeMkvRip
     public static string StagingFolder(string outputFolder, string discName) =>
         Path.Combine(outputFolder, StagingFolderName, discName);
 
-    // Rips the items, `ripsAtOnce` at a time. `titleDone` is called after
-    // every title, ripped or rejected, one call at a time, to save the
-    // record. Throws OperationCanceledException on cancel, and
-    // IOException / UnauthorizedAccessException if rip.log can't be
-    // written or `titleDone` can't save.
+    // Rips the items one at a time, in order. `titleDone` is called after
+    // every title, ripped or rejected, to save the record. Throws
+    // OperationCanceledException on cancel, and IOException /
+    // UnauthorizedAccessException if rip.log can't be written or
+    // `titleDone` can't save.
     public static async Task RunAsync(
         string makeMkvPath,
         DiscRecord disc,
@@ -101,7 +96,6 @@ public static class MakeMkvRip
         string outputFolder,
         string logPath,
         IReadOnlyList<RipItem> items,
-        int ripsAtOnce,
         IProgress<RipProgress> progress,
         Action<TitleRecord> titleDone,
         CancellationToken token)
@@ -115,100 +109,48 @@ public static class MakeMkvRip
         log.WriteLine($"Backup:  {backupPath}");
         log.WriteLine($"Output:  {outputFolder}");
         log.WriteLine($"Titles:  {string.Join(", ", items.Select(i => i.Title.Number))}");
-        log.WriteLine($"At once: {ripsAtOnce}");
         log.WriteLine(new string('-', 60));
 
         var source     = disc.BluRay ? $"file:{backupPath}" : $"iso:{backupPath}";
-        var csvPath    = Path.Combine(Path.GetDirectoryName(logPath)!, RipMonitor.CsvFileName);
         var discFolder = StagingFolder(outputFolder, disc.Name);
-
-        // Guards rip.log, rip_perf.csv, titleDone and the progress counts,
-        // which the titles ripping side by side share.
-        var gate      = new object();
-        var fractions = new double[items.Count];
-        var saving    = new bool[items.Count];
-        var running   = new HashSet<int>();
-        int started   = 0;
-        int ripped    = 0;
-
-        void Report()
-        {
-            lock (gate)
-            {
-                var savingNow = running.Where(r => saving[r]).ToList();
-                progress.Report(new RipProgress(started, items.Count,
-                    savingNow.Count == 0 ? null : savingNow.Average(r => fractions[r])));
-            }
-        }
-
-        using var slots = new SemaphoreSlim(Math.Max(1, ripsAtOnce));
-
-        async Task RipTitleAsync(int i)
-        {
-            await slots.WaitAsync(token);
-            try
-            {
-                var (title, target) = items[i];
-                lock (gate)
-                {
-                    started++;
-                    running.Add(i);
-                }
-                Report();
-
-                var block = new StringWriter();
-                block.WriteLine();
-                block.WriteLine($"title {title.Number} -> {target}");
-                title.FileName  = null;
-                title.FileBytes = 0;
-                try
-                {
-                    title.RipError = await RipOneAsync(makeMkvPath, disc, title, source, backupPath, outputFolder,
-                        Path.Combine(discFolder, $"t{title.Number}"), target, block, csvPath, gate,
-                        new Relay<MakeMkvProgress>(p =>
-                        {
-                            lock (gate) fractions[i] = p.Total;
-                            Report();
-                        }),
-                        () =>
-                        {
-                            lock (gate)
-                            {
-                                saving[i]    = true;
-                                fractions[i] = 0;
-                            }
-                            Report();
-                        },
-                        token);
-                    block.WriteLine(title.RipError == null
-                        ? $"title {title.Number}: ripped, {title.FileBytes:N0} bytes"
-                        : $"title {title.Number}: REJECTED: {title.RipError}");
-                }
-                finally
-                {
-                    lock (gate)
-                    {
-                        running.Remove(i);
-                        saving[i] = false;
-                        log.Write(block.ToString());
-                    }
-                }
-
-                lock (gate)
-                {
-                    if (title.RipError == null) ripped++;
-                    titleDone(title);
-                }
-            }
-            finally
-            {
-                slots.Release();
-            }
-        }
+        int ripped     = 0;
 
         try
         {
-            await Task.WhenAll(Enumerable.Range(0, items.Count).Select(i => RipTitleAsync(i)));
+            for (int i = 0; i < items.Count; i++)
+            {
+                var (title, target) = items[i];
+                var index = i + 1;
+                progress.Report(new RipProgress(index, items.Count, null));
+
+                // Set once MakeMKV moves on from reopening the backup to
+                // saving; read on the threads reading its output.
+                int saving = 0;
+
+                log.WriteLine();
+                log.WriteLine($"title {title.Number} -> {target}");
+                title.FileName  = null;
+                title.FileBytes = 0;
+                title.RipError = await RipOneAsync(makeMkvPath, disc, title, source,
+                    Path.Combine(discFolder, $"t{title.Number}"), target, log,
+                    new Relay<MakeMkvProgress>(p =>
+                    {
+                        if (Volatile.Read(ref saving) == 1)
+                            progress.Report(new RipProgress(index, items.Count, p.Total));
+                    }),
+                    () =>
+                    {
+                        Volatile.Write(ref saving, 1);
+                        progress.Report(new RipProgress(index, items.Count, 0));
+                    },
+                    token);
+                log.WriteLine(title.RipError == null
+                    ? $"title {title.Number}: ripped, {title.FileBytes:N0} bytes"
+                    : $"title {title.Number}: REJECTED: {title.RipError}");
+
+                if (title.RipError == null) ripped++;
+                titleDone(title);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -232,12 +174,12 @@ public static class MakeMkvRip
     }
 
     // Rips one title through its own folder to `target`. Null when it
-    // ripped; otherwise why not. `log` is the title's own block.
+    // ripped; otherwise why not. MakeMKV's output goes to `log`, rip.log.
     // `savingStarted` is called when MakeMKV moves on from reopening the
     // backup to saving the title.
     private static async Task<string?> RipOneAsync(
-        string makeMkvPath, DiscRecord disc, TitleRecord title, string source, string backupPath,
-        string outputFolder, string folder, string target, TextWriter log, string csvPath, object gate,
+        string makeMkvPath, DiscRecord disc, TitleRecord title, string source,
+        string folder, string target, TextWriter log,
         IProgress<MakeMkvProgress> bars, Action savingStarted, CancellationToken token)
     {
         if (title.MakeMkvTitle is not int makeMkvTitle)
@@ -262,32 +204,24 @@ public static class MakeMkvRip
             "mkv", source, makeMkvTitle.ToString(), folder,
         };
 
-        var monitor = new RipMonitor(backupPath, outputFolder);
         MakeMkvResult result;
-        monitor.Start();
         try
         {
             result = await MakeMkv.RunAsync(makeMkvPath, args, log, bars, token,
-                onLine: line => { if (line.StartsWith(SavingTask, StringComparison.Ordinal)) savingStarted(); },
-                onStarted: monitor.Attach);
+                onLine: line => { if (line.StartsWith(SavingTask, StringComparison.Ordinal)) savingStarted(); });
         }
         catch (OperationCanceledException)
         {
-            await monitor.StopAsync();
             DeleteFolder(folder, log);
             throw;
         }
         catch (MakeMkvException ex)
         {
-            await monitor.StopAsync();
             DeleteFolder(folder, log);
             return ex.Message;
         }
-        await monitor.StopAsync();
 
         var created = Directory.GetFiles(folder, "*.mkv");
-        monitor.WriteSummary(log, title.Number, created.Length == 1 ? new FileInfo(created[0]).Length : null);
-        lock (gate) monitor.AppendCsv(csvPath, disc.Name, title.Number);
         if (result.ExitCode != 0)
         {
             DeleteFolder(folder, log);

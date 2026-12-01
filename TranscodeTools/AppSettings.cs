@@ -211,11 +211,10 @@ public sealed class AppSettings
     // tab of Preferences.
     public List<string> RipHiddenExtraTypes { get; set; } = new();
 
-    // How many of a disc's titles Complete rips at once, each through its
-    // own folder (MakeMkvRip). Starts at 1, so nothing changes until the
-    // drive and CPU numbers RipMonitor records show more helps (Andy,
-    // 2026-11-27). Set on the Rip tab of Preferences.
-    public int RipTitlesAtOnce { get; set; } = 1;
+    // How many discs Rip Disc rips at once; one over this is queued until
+    // another finishes (RipQueue). Each disc rips its titles one at a time
+    // (Andy, 2026-12-01). Set on the Rip tab of Preferences.
+    public int RipDiscsAtOnce { get; set; } = 1;
 
     // The user's own TMDB API Read Access Token, used by Rip mode's Find
     // (Tmdb.cs). Each user brings their own; it is kept here in

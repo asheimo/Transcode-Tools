@@ -3,7 +3,7 @@
      ============================================================
      Tabbed preferences window. Six tabs:
        1. Tool Paths   — external executable paths
-       2. Rip          — extras types, TMDB token, titles ripped at once
+       2. Rip          — extras types, TMDB token, discs ripped at once
        3. Remux        — MKVMerge and RoboCopy defaults
        4. Encode       — GPU vendor, presets, quality flags, HEVC default
        5. File Management — title case, resolution append, auto-move
@@ -178,12 +178,12 @@
                                    TextWrapping="Wrap"
                                    Text="Used by Find to look up movies on TMDB. Use your own token: the API Read Access Token from your account's API settings on themoviedb.org, not the shorter API Key."/>
 
-                        <!-- How many of a disc's titles Complete rips at once -->
+                        <!-- How many discs Complete rips at once -->
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,4">
-                            <TextBlock Text="Titles ripped at once:"
+                            <TextBlock Text="Discs ripped at once:"
                                        Style="{StaticResource PrefLabel}"
                                        VerticalAlignment="Center"/>
-                            <TextBox x:Name="TbxRipTitlesAtOnce"
+                            <TextBox x:Name="TbxRipDiscsAtOnce"
                                      Width="50"
                                      Margin="8,0,0,0"
                                      VerticalContentAlignment="Center"
@@ -192,7 +192,7 @@
                         <TextBlock Style="{StaticResource HintText}"
                                    Margin="22,0,0,10"
                                    TextWrapping="Wrap"
-                                   Text="Per disc. Each title rips through its own folder, so several can run at once; rip.log and rip_perf.csv record the drive and CPU use that shows whether more than 1 is faster."/>
+                                   Text="How many discs Rip Disc can rip at the same time. Each disc rips one title at a time; a disc over this is Queued until another disc finishes."/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

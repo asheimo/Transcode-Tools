@@ -10,7 +10,7 @@
 // gets no row either (Andy, 2026-11-19: "if it's not on a playlist we
 // don't care"); MakeMKV's own label is not the test, since it labels
 // titles by clip that a playlist does play (MakeMkvInfo). Only the titles named here are ripped, by
-// Complete (MakeMkvRip), and a title left unnamed simply isn't. Once
+// Rip Disc (MakeMkvRip), and a title left unnamed simply isn't. Once
 // ripped, or once its rip has failed, a row's # cell turns green or
 // red (RipState).
 //
@@ -686,7 +686,7 @@ public static class TitleNaming
 
     // The episodes being saved that were typed rather than picked from the
     // show's list (or typed on a disc with no match), as lines for Apply's
-    // and Complete's confirm. A warning, not a block (Andy, 2026-11-26).
+    // and Rip Disc's confirm. A warning, not a block (Andy, 2026-11-26).
     public static List<string> TypedEpisodes(IEnumerable<(int Number, TvEpisode Episode)> episodes, IReadOnlyCollection<TvEpisode> showEpisodes) =>
         episodes.Where(x => !showEpisodes.Contains(x.Episode))
                 .Select(x => $"  title {x.Number}  {EpisodeLabel(x.Episode)}")

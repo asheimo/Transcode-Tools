@@ -84,6 +84,15 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | I-T4 | No match TV disc: season typed | PASSED | 2026-11-30 |
 | I-T5 | Disc saved before the season was asked | PASSED | 2026-11-30 |
 | I-T6 | DVD title contents from the IFO cells | PASSED | 2026-11-30 |
+| J-T1 | Preferences: Discs ripped at once | PASSED | 2026-12-01 |
+| J-T2 | Second disc queued, then rips by itself | PASSED | 2026-12-01 |
+| J-T3 | Cancel a queued disc | PASSED on rerun | 2026-12-01 |
+| J-T4 | Raising the limit starts a queued disc | PASSED | 2026-12-01 |
+| J-T5 | Disc list layout | PASSED | 2026-12-01 |
+| J-T6 | Complete ends with no message box | PASSED | 2026-12-01 |
+| J-T7 | Failed title: red row and View log | PASSED | 2026-12-01 |
+| J-T8 | List headers don't highlight | PASSED | 2026-12-01 |
+| J-T9 | Moving ISO shown before the disc leaves | PASSED | 2026-12-01 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -820,6 +829,131 @@ the originals), the backups and the SPY x FAMILY rips in F:\remux_test removed, 
   recorded no contents; their records were set aside and the rebuilt app ran them again. Also run
   on LOONEY_TUNES_GOLDEN_DISC_1: title 1, 1:43:35, contains titles 2-15 (the 14 cartoons, whose
   runtimes sum to 1:43:35 exactly) and 21-22)
+
+## Group J — Discs ripped at once (Andy, 2026-12-01)
+
+A disc rips its titles one at a time; "Titles ripped at once" and RipMonitor (rip_perf.csv) are
+removed. Preferences → Rip → Discs ripped at once (default 1) limits how many discs' Complete rip
+together; one over the limit reads Queued and starts by itself, in click order, when a disc ahead of
+it finishes; Cancel takes a queued disc out of line.
+
+Setup (Claude, before each of J-T2..J-T4): BLUES_BROTHERS_DOM and 1SCORPION_KING_2KULL_CONQUEROR
+records copied to `disc.json.before-groupJ`, then reopened (not complete) with Blues Brothers titles
+15 and 16 and Scorpion King titles 6 and 12 unripped; their earlier rips moved out of the Output so
+no overwrite box appears. Backup `F:\rips`, Output `F:\remux_test`. Blues Brothers' two titles take
+about 1:45 together, long enough for the steps.
+
+### J-T1 — Preferences: Discs ripped at once
+- **Description:** the Rip tab has Discs ripped at once (default 1) in place of Titles ripped at
+  once; a settings.json still holding the old setting loads with no recovery message.
+- **Steps:** Rebuild, start the app. Expect: no "settings.json could not be read" message.
+  Preferences → Rip. Expect: "Discs ripped at once:" with 1, its hint below; no "Titles ripped at
+  once". Type 3, Cancel; open Preferences again. Expect: 1. Close.
+- **Result:** PASSED 2026-12-01
+
+### J-T2 — Second disc queued, then rips by itself
+- **Description:** at the limit, a second Complete is queued and starts on its own when the first
+  disc finishes; each disc rips one title at a time.
+- **Steps:** Discs ripped at once = 1. Rip mode, Backup F:\rips, Output F:\remux_test. Load Disc on
+  BLUES_BROTHERS_DOM, Complete, Confirm. Expect: its row "(1/2) opening", then "(1/2) ripping N%".
+  Load Disc on 1SCORPION_KING_2KULL_CONQUEROR, Complete, Confirm. Expect: its row reads "Queued", its
+  button reads Cancel, its title list locked. Wait. Expect: Blues Brothers goes on to "(2/2)" (never
+  two titles at once) and finishes with its message; then Scorpion King starts by itself, "(1/2)
+  opening", and finishes with its message. Claude checks: both discs' rip.log have no "At once" line
+  and their log folders no rip_perf.csv; the four files are in their movie folders; no Ripping\ left.
+- **Result:** PASSED 2026-12-01 (Blues Brothers 12:24:26, Scorpion King started 12:26:07 after it;
+  no new rip_perf.csv, the old ones in those log folders are from 11-27)
+
+### J-T3 — Cancel a queued disc
+- **Description:** Cancel on a queued disc takes it out of line with nothing ripped; the disc ahead
+  carries on.
+- **Steps:** Claude resets both discs. Discs ripped at once = 1. Blues Brothers Complete, Confirm;
+  Scorpion King Complete, Confirm. Expect: Scorpion King "Queued". Click its Cancel. Expect: its row
+  "Taken out of queue", the status line "1SCORPION_KING_2KULL_CONQUEROR was taken out of the queue. Nothing
+  was ripped.", no message box; Blues Brothers still ripping. Let Blues Brothers finish. Expect:
+  Scorpion King does not start. Load Disc on Scorpion King. Expect: titles 6 and 12 unripped (no
+  green), Complete enabled. Stop.
+- **Result:** FAILED 2026-12-01 (first run): the row read "Ready", not "Cancelled." - a finished row
+  showed its message only while running or failed, so the step was wrong; the status line message
+  wasn't seen (Andy: it is too far from the list to notice). Everything else as expected.
+- **Remediation:** a row keeps its last result until the disc is next used ("Taken out of queue"),
+  since the row is where you look (Andy, 2026-12-01). Step changed to expect it.
+- **Rerun result:** PASSED 2026-12-01
+
+### J-T4 — Raising the limit starts a queued disc
+- **Description:** a limit raised in Preferences starts discs already queued, without waiting for
+  the disc ahead to finish.
+- **Steps:** Claude resets both discs. Discs ripped at once = 1. Blues Brothers Rip Disc, Confirm;
+  Scorpion King Rip Disc, Confirm. Expect: Scorpion King "Queued". Preferences → Rip: Discs ripped
+  at once = 2, OK. Expect: Scorpion King starts at once ("(1/2) opening") while Blues Brothers is
+  still ripping; both finish. Set Discs ripped at once back to 1. Claude puts both records back from
+  `disc.json.before-groupJ` and the earlier rips back in place.
+- **Result:** PASSED 2026-12-01
+
+Added 2026-12-01 (Andy, after J-T3): the Complete button is now Rip Disc (its boxes and messages
+too); a disc in the player reads "Active", not "Playing"; Rip Disc clears the title list as Stop
+does (clicking the row lists it again, locked). J-T4..J-T7 below use the new names.
+
+Added 2026-12-01 (Andy, after J-T2): Complete's message boxes removed (success and cancel behind
+`ShowCompleteMessages` in code, failures replaced by the red row with View log); the Tracks column
+removed and the lists' columns filling their width. J-T3 and J-T4 run on this build: where they
+finish a disc, expect the status line and no box.
+
+### J-T5 — Disc list layout
+- **Description:** no Tracks column; no empty strip after the Load Disc or Backup buttons; Disc
+  wide enough for 1SCORPION_KING_2KULL_CONQUEROR; Status (disc list) and Disc (drive list) take
+  the width the other columns leave.
+- **Steps:** Rebuild, start, Rip mode. Expect: disc list columns Disc | Status | button, the
+  button against the list's right edge; 1SCORPION_KING_2KULL_CONQUEROR shown whole. Drive list:
+  Backup against its right edge. Widen and narrow the window, and drag the splitter between the two
+  lists. Expect: Status (and the drive list's Disc) grow and shrink with it, the buttons stay at the
+  right edge, no sideways scroll bar. Drag the Disc column's header edge narrower. Expect: Status
+  widens to keep the button at the edge.
+- **Result:** PASSED 2026-12-01 (the full-name check after Claude put the two discs' ISOs back in ISO\)
+
+### J-T6 — Complete ends with no message box
+- **Description:** a finished or cancelled Complete reports on the status line only.
+- **Steps:** Covered by J-T3/J-T4's finished discs (status line "<DISC> complete, 2 titles ripped. ISO was
+  moved to Completed.", no box). Then: Claude resets Blues Brothers. Rip Disc, Confirm; while title 15 rips,
+  its row's Cancel. Expect: row "Cancelled: 0 of 2 ripped", status line "The rip of BLUES_BROTHERS_DOM was
+  cancelled. 0 of 2 titles ripped.", no box.
+- **Result:** PASSED 2026-12-01
+
+### J-T7 — Failed title: red row and View log
+- **Description:** a title Rip Disc rejects turns the row red with View log, which opens rip.log
+  at the reason; no box.
+- **Steps:** Claude resets Blues Brothers with titles 15 and 16 marked ripped, so Complete rips
+  only what is named next. Load Disc on BLUES_BROTHERS_DOM; title 27 (0:00:59, a clip played only
+  inside longer playlists, which Rip Disc can't check): Featurette, name "Clip Test". Apply,
+  Confirm. Rip Disc, Confirm. Expect: the row red, Status "0 of 1 ripped, 1 failed" with View log at
+  the right; the status line says it is not complete; no box. Click View log. Expect: rip.log opens,
+  its last run has "title 27: REJECTED: it failed the info run's check: built from clip ...". Claude
+  restores the record from `disc.json.before-groupJ`.
+- **Result:** PASSED 2026-12-01 (record restored from disc.json.before-groupJ after)
+
+### J-T8 — List headers don't highlight
+- **Description:** a list header no longer lights up on hover or click (Andy, 2026-12-01, from J-T3:
+  the old WinForms ListView could turn that off; WPF can't without a template, so the header got a
+  full template from Aero2 minus its highlight). App-wide.
+- **Steps:** Rip mode: hover over and click each header in the drive list and the disc list.
+  Expect: no colour change. Drag a column edge. Expect: the column resizes as before, divider line
+  unchanged. Remux mode: select a file, then do the same on the track lists' headers (audio,
+  subtitles). Expect: the same.
+- **Result:** PASSED 2026-12-01
+
+### J-T9 — Moving ISO shown before the disc leaves
+- **Description:** after a rip with the ISO move on, the row reads "Moving ISO to Completed" for at
+  least 5 seconds before the disc leaves the list (Andy, 2026-12-01: on a fast drive the disc just
+  vanished).
+- **Steps:** Claude resets Scorpion King. Load Disc on 1SCORPION_KING_2KULL_CONQUEROR, Rip Disc,
+  Confirm. Expect: after "(2/2) ripping", the row reads "Moving ISO to Completed" for about 5
+  seconds, then leaves the list; the status line "1SCORPION_KING_2KULL_CONQUEROR complete, 2 titles
+  ripped. ISO was moved to Completed."
+- **Result:** PASSED 2026-12-01
+
+Cleanup (Claude, 2026-12-01): both records put back from `disc.json.before-groupJ` (identical by
+cmp) and the backups removed; both ISOs in ISO\; the Group J rips in F:\remux_test removed and
+Scorpion King's earlier rip renamed back; no Ripping\ left.
 
 ## Before this document
 

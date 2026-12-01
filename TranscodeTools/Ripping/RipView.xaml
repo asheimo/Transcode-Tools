@@ -112,9 +112,11 @@
             </Style.Triggers>
         </Style>
 
+        <!-- Cells stretch so View log sits at the Status column's right end. -->
         <Style x:Key="JobRowStyle" TargetType="ListViewItem"
                BasedOn="{StaticResource {x:Type ListViewItem}}">
             <Setter Property="ContextMenu" Value="{StaticResource JobRowMenu}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsError}" Value="True">
                     <Setter Property="Background" Value="{x:Static local:RipColors.FailedRow}"/>
@@ -188,15 +190,18 @@
 
             <!-- Drives box. The button stays visible on every row; it is
                  disabled only for a drive with no disc, and its tooltip
-                 says what it will do or why it cannot. -->
+                 says what it will do or why it cannot. Disc takes the width
+                 the other columns leave (ListFill), so the button sits at
+                 the list's right edge. -->
             <ListView Grid.Row="2" Grid.Column="0"
                       x:Name="DriveList"
                       ItemContainerStyle="{StaticResource DriveRowStyle}"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListView.View>
                     <GridView>
                         <GridViewColumn Header="Drive" Width="60"  DisplayMemberBinding="{Binding Letter}"/>
-                        <GridViewColumn Header="Disc"  Width="180" DisplayMemberBinding="{Binding Label}"/>
+                        <GridViewColumn x:Name="DriveDiscColumn" Header="Disc" Width="180" DisplayMemberBinding="{Binding Label}"/>
                         <!-- The backup's progress while it runs -->
                         <GridViewColumn Header="%" Width="50">
                             <GridViewColumn.CellTemplate>
@@ -234,9 +239,10 @@
                  when a Backup folder loads. Selecting a row does nothing more
                  than select it, except on a disc whose job runs: that lists its
                  titles below, locked, without playing it. Status is Ready or
-                 Playing (a running or failed job's message while there is one);
-                 Tracks is the number of titles VLC lists, once the disc has been
-                 loaded. Load Disc plays the disc and lists its titles below;
+                 Playing (a running or failed job's message while there is one,
+                 with View log beside a failure that has a log) and takes the
+                 width the other columns leave (ListFill), so the button sits at
+                 the list's right edge. Load Disc plays the disc and lists its titles below;
                  Stop stops it; Cancel, shown while the disc's job runs, stops
                  the job. The right-click menu opens the disc's folder or
                  cancels its job. -->
@@ -245,28 +251,39 @@
                       SelectionMode="Single"
                       ItemContainerStyle="{StaticResource JobRowStyle}"
                       SelectionChanged="JobList_SelectionChanged"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListView.View>
                     <GridView>
-                        <GridViewColumn Header="Disc" Width="180"
+                        <GridViewColumn Header="Disc" Width="250"
                                         DisplayMemberBinding="{Binding Disc, TargetNullValue=''}"/>
-                        <GridViewColumn Header="Status" Width="150">
+                        <GridViewColumn x:Name="JobStatusColumn" Header="Status" Width="150">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Style="{StaticResource JobStatusText}"
-                                               Text="{Binding ShownStatus, TargetNullValue=''}"
-                                               ToolTip="{Binding ShownStatus, TargetNullValue=''}"/>
+                                    <!-- View log stays whole at the right; the
+                                         message is cut short before it. -->
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Margin="8,0,0,0"
+                                                   Visibility="{Binding HasErrorLog, Converter={StaticResource BoolToVisibility}}">
+                                            <Hyperlink Click="ViewLog_Click"
+                                                       Foreground="{DynamicResource AccentColor}"
+                                                       ToolTip="{Binding ErrorLog}">View log</Hyperlink>
+                                        </TextBlock>
+                                        <TextBlock Style="{StaticResource JobStatusText}"
+                                                   Text="{Binding ShownStatus, TargetNullValue=''}"
+                                                   ToolTip="{Binding ShownStatus, TargetNullValue=''}"/>
+                                    </DockPanel>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
-                        <GridViewColumn Header="Tracks" Width="60"
-                                        DisplayMemberBinding="{Binding Tracks, TargetNullValue=''}"/>
                         <!-- Load Disc / Stop, or Cancel while the disc's job runs. -->
                         <GridViewColumn Header="" Width="110">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
                                     <Button Content="{Binding PlayText}"
                                             Style="{StaticResource FlatButton}"
+                                            HorizontalAlignment="Left"
                                             Padding="12,2"
                                             Click="PlayButton_Click"/>
                                 </DataTemplate>
@@ -433,16 +450,17 @@
                         Padding="16,3"
                         IsEnabled="False"
                         Click="Apply_Click"/>
-                <!-- Marks the disc complete. Disabled while there are changes
-                     not yet applied, and on a disc already complete. -->
+                <!-- Rip Disc (was Complete; Andy, 2026-12-01): rips the named
+                     titles, then marks the disc complete. Disabled while there
+                     are changes not yet applied, and on a disc already complete. -->
                 <Button Grid.Column="5"
-                        x:Name="CompleteButton"
-                        Content="Complete"
+                        x:Name="RipDiscButton"
+                        Content="Rip Disc"
                         Style="{StaticResource AccentButton}"
                         Padding="16,3"
                         Margin="8,0,0,0"
                         IsEnabled="False"
-                        Click="Complete_Click"/>
+                        Click="RipDisc_Click"/>
             </Grid>
 
             <!-- Why the title list is locked while naming waits: the disc not

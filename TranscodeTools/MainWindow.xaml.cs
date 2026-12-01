@@ -2802,6 +2802,9 @@ public partial class MainWindow : Window
     {
         var prefs = new UserPreferences { Owner = this };
         prefs.ShowDialog();
+
+        // A raised Discs ripped at once starts discs queued behind the old limit.
+        RipContent.StartQueuedRips();
     }
 
     // ── Menu handlers ────────────────────────────────────────────────
