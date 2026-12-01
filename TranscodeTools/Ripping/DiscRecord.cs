@@ -75,6 +75,12 @@ public sealed class DiscRecord
     // disc with no match.
     public List<TvEpisode> Episodes { get; set; } = new();
 
+    // A TV disc's season, chosen on Find right after the show (or after No
+    // match): its episodes are offered from it and its extras rip into its
+    // folder. 0 is Specials, for a bonus disc. Null on a movie, and on a TV
+    // disc until chosen (Andy, 2026-11-30; I-T2).
+    public int? Season { get; set; }
+
     public List<TitleRecord> Titles { get; set; } = new();
 }
 
@@ -125,11 +131,13 @@ public sealed class TitleRecord
     // against its own playlist's.
     public bool Verified { get; set; }
 
-    // Blu-ray: the other titles this title's playlist plays in full -
-    // every clip of each one's own playlist is among this one's clips
-    // (MakeMkvInfo.RecordContents). A recorded fact, not a verdict: a Play
-    // All holds its episodes, and a scene with a shared tail clip holds
-    // that clip's title too. The TV pick rule reads it. Empty on a DVD.
+    // The other titles this title plays in full. Blu-ray: every clip of
+    // each one's own playlist is among this one's clips (MakeMkvInfo.
+    // RecordContents). DVD: every playing cell of each one is among this
+    // one's, in the same title set (DiscTitles.ReadDvd). A recorded fact,
+    // not a verdict: a Play All holds its episodes, and a scene with a
+    // shared tail clip holds that clip's title too. The TV pick rule reads
+    // it.
     public List<int> Contains { get; set; } = new();
 
     // Set when MakeMKV's info run skipped this title as a copy of another

@@ -264,8 +264,25 @@ public partial class MainWindow : Window
         Top  = Math.Max(area.Top,  Math.Min(Top,  area.Bottom - Height));
     }
 
-    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    // While the Rip view still holds VLC the close waits: the player is
+    // released first (RipView.ReleasePlayerAsync stops it off the UI thread),
+    // then the window closes again. A second click on X while that runs is
+    // ignored. On an app-wide shutdown (App's error handler) the close can't
+    // be held and the process ends without the release.
+    private bool _releasingPlayer;
+
+    protected override async void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        if (RipContent.HasPlayer)
+        {
+            e.Cancel = true;
+            if (_releasingPlayer) return;
+            _releasingPlayer = true;
+            await RipContent.ReleasePlayerAsync();
+            Close();
+            return;
+        }
+
         if (_mode == UserMode.Rip)
             SaveRipWindowSize();
         base.OnClosing(e);

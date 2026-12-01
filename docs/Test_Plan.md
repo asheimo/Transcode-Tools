@@ -78,6 +78,12 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | H-T10 | Saved for the other GPU: red, greyed, Show Files locked | PASSED | 2026-11-29 |
 | H-T11 | Record names a track the file doesn't have | PASSED | 2026-11-29 |
 | H-T12 | A run uses the record's own quality flags | PASSED | 2026-11-29 |
+| I-T1 | Closing the app with a disc loaded | PASSED | 2026-11-30 |
+| I-T2 | Season asked on Find; episodes bound to it | PASSED | 2026-11-30 |
+| I-T3 | Specials disc: specials and extras only | PASSED | 2026-11-30 |
+| I-T4 | No match TV disc: season typed | PASSED | 2026-11-30 |
+| I-T5 | Disc saved before the season was asked | PASSED | 2026-11-30 |
+| I-T6 | DVD title contents from the IFO cells | PASSED | 2026-11-30 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -726,6 +732,94 @@ run; neither can be made to happen on demand.
   Continue if asked. Expect: the command holds "-cq 20". Let it finish. Close. Claude moves Kull
   back and removes its record.
 - **Result:** PASSED 2026-11-29 (run slow with BDO in the foreground)
+
+## Group I — Ripping phase (Andy's order, 2026-11-30)
+
+Decisions: `Player_Integration_Plan.md`, "Player freeze on disc switch" (Andy, 2026-11-30).
+
+### I-T1 — Closing the app with a disc loaded
+- **Description:** closing the app with a disc loaded first stops VLC off the UI thread, the way a
+  disc switch does, then disposes the player and closes, so the exit can't freeze on VLC's video
+  window (option A, Andy 2026-11-30).
+- **Steps:** rebuild, start the app. Rip mode, Backup F:\rips. 1) Load Disc on BLUES_BROTHERS_DOM
+  (Blu-ray), let it play, close the app with the X. Expect: the app closes within a second or two,
+  no hang. 2) Start the app, Load Disc on THE_CENTENNIAL (DVD), let it play, File → Exit. Expect:
+  the same. 3) Start the app, Load Disc on BLUES_BROTHERS_DOM, click Stop and at once close the app
+  with the X. Expect: the same. 4) Start the app, stay in Remux mode, close it. Expect: closes as
+  before. Claude checks afterwards: no new entry in `%LocalAppData%\TranscodeTools\crash.log`.
+- **Result:** PASSED 2026-11-30
+
+Setup for I-T2..I-T5 (Claude): SPYxFAMILY_P1_D1 and LOGICAL_VOLUME_ID records copied aside as
+`disc.json.before-groupI` and put back when the group passes; Output F:\remux_test.
+
+### I-T2 — Season asked on Find; episodes bound to it
+- **Description:** picking a TV show on Find asks which season the disc holds, Specials last; Cancel
+  takes nothing; the episode list offers only that season; an episode typed outside it is refused
+  (Andy, 2026-11-30, item 12b).
+- **Steps:** rebuild, start the app. Rip mode, Backup F:\rips. SPYxFAMILY_P1_D1: Load Disc; type
+  "Spy x Family", Find, pick the TV result. Expect: a Season box "Which season of SPY x FAMILY (2022)
+  is on this disc?" listing Season 01, Season 02, Season 03, Specials (Season 00), Season 01
+  selected. Cancel. Expect: still "Not matched", naming locked. Find again, pick the TV result,
+  Season 01, OK. Expect: "Matched: SPY x FAMILY (2022) (TV show), Season 1", naming open. Title 12:
+  Episode, click the Name cell. Expect: the list holds season 1 only (s01e01..s01e25). Pick s01e01.
+  Title 21: Featurette, name "Season Extra". Title 17: Episode, type "s02e01 - Other Season", Enter.
+  Apply. Expect: Cannot Apply, "This disc is set to Season 1, but these episodes are not:" /
+  "title 17  s02e01 - Other Season" / "All the episodes on one disc must be from its season. Find
+  the show again to change the season." OK. Click title 17's Name cell, clear the text, pick
+  s01e02 from the list. Apply, Confirm. Expect: saved; disc.json has `"Season": 1` (Claude checks),
+  naming.log's disc line ends ", Season 1".
+- **Result:** PASSED 2026-11-30 (run with titles 3 and 17 as s01e02 and s01e03, then Complete: the
+  episodes and "Season Extra-featurette.mkv" ripped into `Season 01\`, the extra into the disc's season)
+
+### I-T3 — Specials disc: specials and extras only
+- **Description:** a disc set to Specials takes specials and extras with no episode named, and its
+  extras rip into Season 00 (before: "Name an episode first").
+- **Steps:** carry on from I-T2. Claude resets SPYxFAMILY's record to the before-groupI copy. Load
+  Disc; type "Spy x Family", Find, pick the TV result, Specials (Season 00), OK. Expect: "...,
+  Specials". Title 12: Episode, click the Name cell. Expect: no list opens. Set title 12's Type to
+  Special, click the Name cell. Expect: s00e01..s00e03. Pick s00e01. Title 21: Featurette, name
+  "Bonus Extra". Apply, Confirm. Expect: saved, no refusal. Complete, Confirm, let it finish.
+  Claude checks: `F:\remux_test\SPY x FAMILY (2022) {tmdb-120089}\Season 00\` holds the s00e01
+  file and "Bonus Extra-featurette.mkv"; then removes the rips and moves the ISO back.
+- **Result:** PASSED 2026-11-30 (saved and ripped with the extra alone, title 13, into `Season 00\`)
+
+### I-T4 — No match TV disc: season typed
+- **Description:** No match as a TV show asks for the season number; extras can then be named with
+  no episode, into that season's folder.
+- **Steps:** LOGICAL_VOLUME_ID: Load Disc; type "Zzq Season Show", Find, No match, TV show. Expect: a
+  Season box with "Season number (0 for Specials):" and a text box. Type "x", OK. Expect: the box
+  stays open (Andy, 2026-11-30, first run: it must also say why - now a box "Invalid entry, use
+  numerals only.", OK returns to the number box; at most four digits can be typed). Type "2", OK. Expect: "No match, named as a TV show, Season 2". Title 1: Featurette,
+  name "Bonus". Title 2: Episode, type "s01e01 - Pilot", Enter. Apply. Expect: Cannot Apply, title 2
+  not in Season 2. OK. Change title 2 to "s02e01 - Pilot", Enter. Apply, Confirm. Expect: saved
+  (Claude checks disc.json: `"Season": 2`).
+- **Result:** PASSED 2026-11-30 (on the rerun with the "Invalid entry" box; run on titles 28 and 29)
+
+### I-T5 — Disc saved before the season was asked
+- **Description:** a TV disc saved before this change takes its season from its named episodes.
+- **Steps:** Claude takes I-T2's saved SPYxFAMILY record and removes its `Season` line. Load Disc on
+  SPYxFAMILY. Expect: "Matched: SPY x FAMILY (2022) (TV show), Season 1", naming open, Complete
+  enabled. Stop.
+- **Result:** PASSED 2026-11-30
+
+Cleanup (Claude, 2026-11-30): both records put back from `disc.json.before-groupI` (checksums match
+the originals), the backups and the SPY x FAMILY rips in F:\remux_test removed, ISOs in ISO\.
+
+### I-T6 — DVD title contents from the IFO cells
+- **Description:** a DVD's info run records each title's contents from its title set's cells,
+  leaving out 0-second cells, shown in the tooltip and info.log (Andy, 2026-11-30, item 12c).
+  Expected values measured beforehand from the discs' own IFOs.
+- **Steps:** Claude renames THE_CENTENNIAL's and SB30NNW1's records to `disc.json.before-IT6` (no
+  names on either) so their info runs again. Rebuild, start the app. Rip mode, Backup F:\rips.
+  Expect: both info jobs run and finish. THE_CENTENNIAL: Load Disc, hover title 3. Expect: "Contains
+  titles 1+2"; titles 1, 2, 4, 5, 6 show no contents line. SB30NNW1: Load Disc, hover title 43.
+  Expect: "Contains titles 45+53+54". Hover title 47. Expect: "Contains titles 55+57". Hover title
+  48. Expect: "Contains titles 56+58". Stop. Claude checks each info.log for the matching "title N
+  contains titles ..." lines (also 49, 50 and 52, copies MakeMKV skipped, which have no row).
+- **Result:** PASSED 2026-11-30 (the first info runs were made by a build from before the change and
+  recorded no contents; their records were set aside and the rebuilt app ran them again. Also run
+  on LOONEY_TUNES_GOLDEN_DISC_1: title 1, 1:43:35, contains titles 2-15 (the 14 cartoons, whose
+  runtimes sum to 1:43:35 exactly) and 21-22)
 
 ## Before this document
 

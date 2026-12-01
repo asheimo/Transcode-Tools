@@ -169,12 +169,17 @@ public enum JobStep { Info, Naming, Complete }
 // The DVD title table, read from a mounted backup.
 public static class DiscTitles
 {
-    // One title record per entry in VIDEO_TS.IFO's title table. Runs on a
-    // background thread: nothing here touches the UI.
+    // One title record per entry in VIDEO_TS.IFO's title table, with its
+    // contents (TitleRecord.Contains): the other titles of its title set
+    // whose playing cells it all plays. A playing cell is one with more
+    // than 0 seconds of playback; the 0-second cells that end most program
+    // chains are each chain's own menu jump or still, play no video, and
+    // would hide every composite (Andy, 2026-11-30, measured on SB30NNW1).
+    // Runs on a background thread: nothing here touches the UI.
     public static List<TitleRecord> ReadDvd(string sourcePath)
     {
         var videoTs = IfoReader.FindVideoTs(sourcePath);
-        return Ifo.ReadTitles(IfoReader.ReadVmg(videoTs), IfoReader.VmgFileName)
+        var titles  = Ifo.ReadTitles(IfoReader.ReadVmg(videoTs), IfoReader.VmgFileName)
             .Select(t => new TitleRecord
             {
                 Number   = t.Number,
@@ -184,5 +189,19 @@ public static class DiscTitles
                 Chapters = t.Chapters,
             })
             .ToList();
+
+        var vtsIfos = new Dictionary<int, byte[]>();
+        var playing = new Dictionary<TitleRecord, HashSet<string>>();
+        foreach (var title in titles)
+        {
+            if (!vtsIfos.TryGetValue(title.Vts, out var ifo))
+                vtsIfos[title.Vts] = ifo = IfoReader.ReadVts(videoTs, title.Vts);
+            playing[title] = Ifo.ReadTitleCells(ifo, title.VtsTitle, IfoReader.VtsFileName(title.Vts))
+                .Where(c => c.Seconds > 0)
+                .Select(c => $"{title.Vts}:{c.VobId}:{c.CellId}")
+                .ToHashSet();
+        }
+        MakeMkvInfo.SetContents(playing);
+        return titles;
     }
 }

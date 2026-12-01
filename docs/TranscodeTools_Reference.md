@@ -216,6 +216,12 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Output file is renamed with a `[test-qsv]` or `[test-nvenc]` moniker (e.g. `Beetlejuice (1998)-480p [test-qsv].mkv`) and written to the normal output folder
 - If the user checks a second file while test mode is on, a warning is shown and test mode is cleared
 
+## Rip Mode — Title Contents
+
+- The info run records, for each title, the other titles it plays in full; the title's tooltip shows them ("Contains titles 2+3+4") and info.log lists them. A recorded fact, not a play-all verdict (2026-11-27). The TV pick rule reads it
+- Blu-ray: every clip of the other title's own playlist is among this title's playlist's clips
+- DVD (2026-11-30): every playing cell of the other title (by VOB id and cell id, in the same title set) is among this title's cells, read from the title set's VTS_xx_0.IFO with the title table. A playing cell has more than 0 seconds of playback; the 0-second cell that ends most program chains is that chain's own menu jump or still and is left out (Andy, measured on SB30NNW1). MakeMKV's segment field can't be used: on a DVD it numbers each title's segments from 1 [I-T6]
+
 ## Rip Mode — Find First
 
 - Naming waits for Find (2026-11-27). Until the disc is matched, the title list is locked (Name and Type don't edit, Apply is off) and a line above it says to Find the disc first. The disc name box, Find and Multiple Titles stay usable; a Multiple Titles disc doesn't wait, since each main title is matched in its own row
@@ -223,14 +229,15 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - The record keeps `Kind` (`Movie` / `Tv`) beside the TMDB match. A record saved before this with a match reads as a movie (Find searched movies only then); one with names but no match waits for Find
 - Typing in the disc's name drops the match and the Movie/TV choice, so naming locks until Find again
 - Picking a TV show also reads every season's episodes from TMDB, Specials (season 0) included; they are saved in disc.json with the match, so naming works offline, and Find again refreshes them. If they can't be read the show isn't matched
+- A TV disc then asks which season it holds (Andy, 2026-11-30): the show's seasons from TMDB, Specials (Season 00) last for a bonus disc; with No match as a TV show the season number is typed, 0 for Specials. Cancel takes nothing from that Find. The season is saved in disc.json (`Season`) and shown on the match line ("..., Season 1"); typing in the disc name drops it with the match. A TV disc saved before this takes its season from its named episodes, or waits for Find again when it has none [I-T2, I-T4, I-T5]
 
 ## Rip Mode — TV Naming
 
 - A TV disc's Type list is Episode, Special and the extras types; Main title and Edition aren't offered
 - An Episode or Special row's Name cell opens a list of the show's episodes (or Specials) as "s01e03 - Title", less those on other rows; typing narrows it, Up/Down move, Enter or a click picks. Text that isn't picked stays as typed and must read "s01e03 - Title"; Apply and Complete list such episodes as typed, not picked (a warning). With no match there is no list, so episodes are typed
 - Files: `Show (Year) {tmdb-N}\Season 01\Show (Year) - s01e03 - Title.mkv`; specials in `Season 00`; three episode digits when the season has 100 or more on TMDB. A TMDB title is made file-safe as a movie's is (a colon becomes " -"); in an episode title "/" and "|" become " - ", and symbols such as ■ and ♥ are kept
-- A disc holds one season: once an Episode row has a season, the others list only that season (Specials aren't bound), and Apply refuses episodes in two seasons or one episode on two rows
-- Extras go in the season folder of the disc's episodes. Apply refuses extras on a TV disc with no episode named
+- A disc holds one season, the one chosen on Find: Episode rows list only that season (none on a Specials disc; Specials aren't bound), and Apply refuses an episode outside it ("This disc is set to Season 1, but these episodes are not: ...") or one episode on two rows [I-T2]
+- Extras go in the disc's season folder, Season 00 on a Specials disc; a disc of only specials and extras can be named [I-T3, I-T4]
 - "Did you mean": at Apply, each typed episode with a suggestion is listed in a box like Remux's Title Case Corrections, ticked. The suggestion is the show's entry with the same season and number, or else the one in that season whose title matches ignoring case and punctuation; unticked lines are saved as typed
 - On a TV disc, closing the Played box for an unnamed title opens its Name cell with the episode list (Type set to Episode if none). Nothing is chosen for it, since disc and TMDB orders differ on some shows. The player gives up the keys until clicked
 - Names that don't fit the disc's kind (a main title or edition on a TV disc, an episode or special on a movie disc, from before the kind was known) make Apply ask "Clear names" or Cancel; cleared titles are unnamed and won't rip
@@ -255,6 +262,7 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - `settings.json` is written to a temporary file and swapped into place. A file that can't be read whole is recovered setting by setting: when it still parses as JSON each setting is read on its own; when it is cut off, the lines are read for single-line values and complete lists. The damaged file is kept as `settings.json.bad-<date>`, a message lists the settings that went back to defaults, and Preferences opens to confirm or fix them
 - Rip mode's Apply writes `disc.json` first; only a saved record moves the rows on and writes `naming.log`. A failed save puts the record back and leaves every change showing. Complete moves the ISO, then saves; a failed save moves the ISO back. A `naming.log` or `player.log` that can't be written undoes nothing and is reported on the status line
 - libbluray's debug log, `bd_debug.log`, is in `%LocalAppData%\TranscodeTools`, not beside the exe
+- Closing the app with a disc loaded: the close waits while the disc is stopped off the UI thread (as a disc switch does), then VLC is released and the window closes; disposing VLC with a disc loaded would stop it on the UI thread, which can hang on VLC's video window (2026-11-30) [I-T1]
 
 ## Known Issues
 
@@ -272,6 +280,9 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Auto-move testing — pending: TV show colouring (multi-season row colours up); partial TV show failure (show row stays default); cancel mid-run (waiting message, completed folders still move); cancel before any folder completes (no moves, straight to Close); same folder run twice (now merges or asks, see G-T13..G-T18); `Completed\`/`Logs\`/`Remux\`/`Transcode\` hidden in both trees.
 - User wiki / manual — user-facing documentation covering all features; to be written once feature set is stable
 - robocopy verbose logging — deferred pending assessment of practical value (mkvmerge verbose logging implemented)
+- Run window messages review (queued 2026-11-29, Andy: list every circumstance first, then model the wording): the cancel message, the move-result lines ("Move skipped…"), the "Files Already in Completed" box buttons (Yes/No read as stop after the overwrite box), a Test Mode "Seeking to 10:00…" line, and "--- Complete ---" printed after a failed file
+- Run window: a failed file colours its row red (queued 2026-11-29, new behaviour; today a row is coloured only by the move step)
+- View Command's quality flags: it builds with the current Preferences flags (what saving gives), not the record's flags (what a run uses) — a future question Andy wants to return to (2026-11-29)
 - Replace robocopy with a copy done in the app (stream copy with its own progress) — raised by Andy 2026-11-29; kept out of group H to keep that change small
 - Remux `--title` is cut at the first dash in the file name, so a `{tmdb-N}` tag leaves the title as "1776 (1972) {tmdb" (seen in a saved settings file, 2026-11-29). Still so with settings records: the title is built at run time by the same rule. Not yet discussed
 - IsDefault/IsForced checkbox rework (currently read-only)

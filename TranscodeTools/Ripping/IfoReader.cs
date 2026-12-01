@@ -2,7 +2,8 @@
 // IfoReader.cs
 // ------------------------------------------------------------
 // The I/O half of the DVD title read: find a disc's VIDEO_TS folder
-// and read its VIDEO_TS.IFO, the file holding the title table (Ifo).
+// and read its VIDEO_TS.IFO, the file holding the title table, and each
+// title set's VTS_xx_0.IFO, which holds its titles' cells (Ifo).
 //
 // IFO files are read whole through the filesystem. CSS scrambles
 // VOB payload, not IFOs, so this works on a mounted backup with no
@@ -49,17 +50,25 @@ public static class IfoReader
     }
 
     // The bytes of the VIDEO_TS.IFO in `videoTs`.
-    public static byte[] ReadVmg(string videoTs)
+    public static byte[] ReadVmg(string videoTs) => ReadIfo(videoTs, VmgFileName);
+
+    // The name of title set `vts`'s IFO, "VTS_03_0.IFO".
+    public static string VtsFileName(int vts) => $"VTS_{vts:00}_0.IFO";
+
+    // The bytes of title set `vts`'s IFO in `videoTs`.
+    public static byte[] ReadVts(string videoTs, int vts) => ReadIfo(videoTs, VtsFileName(vts));
+
+    private static byte[] ReadIfo(string videoTs, string fileName)
     {
-        var path = FindCaseInsensitive(videoTs, VmgFileName, directories: false)
-            ?? throw new DiscSourceException($"No {VmgFileName} in {videoTs}.");
+        var path = FindCaseInsensitive(videoTs, fileName, directories: false)
+            ?? throw new DiscSourceException($"No {fileName} in {videoTs}.");
         try
         {
             return File.ReadAllBytes(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new DiscSourceException($"{VmgFileName} could not be read: {ex.Message}");
+            throw new DiscSourceException($"{fileName} could not be read: {ex.Message}");
         }
     }
 

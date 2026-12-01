@@ -6,6 +6,8 @@
 // (the whole plot in its tooltip). Pick, or a double-click, picks the
 // selected match. For a disc's name the list ends with "No match: name
 // it as a Movie / TV show", which then asks which (Andy, 2026-11-27).
+// For a TV disc, ChooseSeason then asks which season the disc holds
+// (Andy, 2026-11-30).
 //
 // Built in code, like ConfirmDialog. Controls made in code miss
 // implicit styles, so colours and button styles are set as resource
@@ -195,6 +197,121 @@ internal static class TmdbPickDialog
         panel.Children.Add(text);
         panel.Children.Add(buttons);
         win.Content = panel;
+
+        return win.ShowDialog() == true ? chosen : null;
+    }
+
+    // Which season a TV disc holds: picked from the show's seasons on TMDB,
+    // Specials (season 0) last, or with no season list (a No match disc)
+    // typed as a number, 0 for Specials, up to four digits; anything else
+    // is refused with a message and the box stays open (Andy, 2026-11-30,
+    // from I-T4). Null for Cancel, Esc or closing.
+    public static int? ChooseSeason(Window owner, string show, IReadOnlyList<int> seasons)
+    {
+        var win = new Window
+        {
+            Title                 = "Season",
+            Owner                 = owner,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent         = SizeToContent.WidthAndHeight,
+            ResizeMode            = ResizeMode.NoResize,
+            ShowInTaskbar         = false,
+            MinWidth              = 340,
+        };
+        win.SetResourceReference(Control.BackgroundProperty, "WindowBg");
+
+        var text = new TextBlock
+        {
+            Text         = $"Which season of {show} is on this disc?",
+            FontSize     = 13,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth     = 460,
+            Margin       = new Thickness(0, 0, 0, 12),
+        };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
+
+        ListBox? list = null;
+        TextBox? number = null;
+        UIElement choice;
+        if (seasons.Count > 0)
+        {
+            list = new ListBox { MaxHeight = 300, Margin = new Thickness(0, 0, 0, 16) };
+            list.SetResourceReference(Control.BackgroundProperty,  "PanelBg");
+            list.SetResourceReference(Control.ForegroundProperty,  "ForegroundColor");
+            list.SetResourceReference(Control.BorderBrushProperty, "BorderColor");
+            foreach (var season in seasons.Where(n => n > 0).OrderBy(n => n).Concat(seasons.Where(n => n == 0)))
+                list.Items.Add(new ListBoxItem
+                {
+                    Content = season == 0 ? "Specials (Season 00)" : TitleNaming.SeasonFolder(season),
+                    Tag     = season,
+                    Padding = new Thickness(4, 3, 4, 3),
+                });
+            list.SelectedIndex = 0;
+            choice = list;
+        }
+        else
+        {
+            var hint = new TextBlock { Text = "Season number (0 for Specials):", FontSize = 13, Margin = new Thickness(0, 0, 0, 4) };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
+            number = new TextBox { Width = 80, MaxLength = 4, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 16) };
+            var stack = new StackPanel();
+            stack.Children.Add(hint);
+            stack.Children.Add(number);
+            choice = stack;
+        }
+
+        int? chosen = null;
+        var cancel = new Button { Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        cancel.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
+
+        var ok = new Button { Content = "OK", Width = 80, IsDefault = true };
+        ok.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
+        ok.Click += (_, _) =>
+        {
+            if (list != null)
+            {
+                chosen = (list.SelectedItem as ListBoxItem)?.Tag as int?;
+            }
+            else
+            {
+                var typed = number!.Text.Trim();
+                if (typed.Length == 0 || !typed.All(char.IsAsciiDigit))
+                {
+                    MessageBox.Show(win, "Invalid entry, use numerals only.", "Season",
+                                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                    number.Focus();
+                    number.SelectAll();
+                    return;
+                }
+                chosen = int.Parse(typed);
+            }
+            if (chosen != null) win.DialogResult = true;
+        };
+        if (list != null)
+            list.MouseDoubleClick += (_, e) =>
+            {
+                if (ItemsControl.ContainerFromElement(list, (DependencyObject)e.OriginalSource) is ListBoxItem item)
+                {
+                    chosen = item.Tag as int?;
+                    win.DialogResult = true;
+                }
+            };
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(ok);
+
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(text);
+        panel.Children.Add(choice);
+        panel.Children.Add(buttons);
+        win.Content = panel;
+
+        win.Loaded += (_, _) =>
+        {
+            if (list != null) Keyboard.Focus(list.SelectedItem as ListBoxItem ?? (IInputElement)list);
+            else Keyboard.Focus(number);
+        };
 
         return win.ShowDialog() == true ? chosen : null;
     }

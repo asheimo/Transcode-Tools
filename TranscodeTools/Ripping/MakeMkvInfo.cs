@@ -63,7 +63,11 @@
 // other titles whose own playlist's clips its playlist plays in full.
 // Recorded as a fact, not judged as "play-all" (Andy, 2026-11-27): the
 // runtime-sum check it replaces marked 20 of 1776's titles, the movie
-// among them.
+// among them. A DVD's contents come from its title sets' cells, read
+// with its title table (DiscTitles), and are written to the log here.
+// MakeMKV's own segment field (26) can't serve: on a DVD it numbers each
+// title's segments from 1 (measured 2026-11-30: THE_CENTENNIAL's title 3,
+// titles 1 and 2 played in turn, reads "1-5,6-9", title 2 alone "1-4").
 //
 // --noscan keeps MakeMKV off the optical drives: without it makemkvcon
 // probes every drive at startup even when reading a backup.
@@ -158,6 +162,8 @@ public static class MakeMkvInfo
             {
                 var skipped = ParseSkipped(result.Lines, problems);
                 problems.AddRange(ApplyDvd(record, titles, skipped));
+                log.WriteLine();
+                LogContents(record, log);
             }
 
             log.WriteLine();
@@ -356,16 +362,31 @@ public static class MakeMkvInfo
                 clipsOf[title] = playlist.Clips.ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
 
-        foreach (var (title, clips) in clipsOf)
+        SetContents(clipsOf);
+        LogContents(record, log);
+    }
+
+    // Each title's contents from what it plays (a Blu-ray title's clips, a
+    // DVD title's playing cells): the other titles whose parts are all among
+    // its own and are not the very same set. A title with no parts contains
+    // nothing and is in none.
+    public static void SetContents(Dictionary<TitleRecord, HashSet<string>> parts)
+    {
+        foreach (var (title, own) in parts)
         {
-            title.Contains = clipsOf
-                .Where(o => o.Key != title && o.Value.IsProperSubsetOf(clips))
-                .Select(o => o.Key.Number)
-                .OrderBy(n => n)
-                .ToList();
-            if (title.Contains.Count > 0)
-                log.WriteLine($"title {title.Number} contains titles {string.Join("+", title.Contains)}");
+            title.Contains = own.Count == 0
+                ? new List<int>()
+                : parts.Where(o => o.Key != title && o.Value.Count > 0 && o.Value.IsProperSubsetOf(own))
+                       .Select(o => o.Key.Number)
+                       .OrderBy(n => n)
+                       .ToList();
         }
+    }
+
+    private static void LogContents(DiscRecord record, StreamWriter log)
+    {
+        foreach (var title in record.Titles.Where(t => t.Contains.Count > 0).OrderBy(t => t.Number))
+            log.WriteLine($"title {title.Number} contains titles {string.Join("+", title.Contains)}");
     }
 
     // Every playlist on the Blu-ray by file name, in name order. One that

@@ -29,8 +29,9 @@
 // (TmdbPickDialog); the list ends with "No match: name it as a Movie /
 // TV show". Naming waits for Find (Andy, 2026-11-27): the list stays
 // locked, with a line saying why, until a match or the No match line is
-// picked; a TV show keeps it locked until episode naming is built. The
-// main title and its editions are named from the pick, "Title (Year)
+// picked. A TV disc then asks which season it holds, Specials for a bonus
+// disc (Andy, 2026-11-30): its episodes come from that season and its
+// extras rip into its folder. The main title and its editions are named from the pick, "Title (Year)
 // {tmdb-N}", or with No match from the typed name alone. Typing in the
 // name drops the match and locks naming again, since the match was found
 // for the old name. On a Multiple Titles disc each main title takes its
@@ -164,7 +165,8 @@ public partial class RipView : UserControl
         TitleList.ItemsSource = TitleRows;
         ClearTitles(SelectDiscText);
 
-        // Leaving Rip mode stops the disc; closing the app releases VLC.
+        // Leaving Rip mode stops the disc; closing the app releases VLC
+        // (MainWindow.OnClosing calls ReleasePlayerAsync).
         // Leaving Rip mode also hides the player's overlay: it sits in
         // LibVLCSharp's own see-through window over the app, which LibVLCSharp
         // hides only when the VideoView unloads, and a mode switch only
@@ -175,7 +177,6 @@ public partial class RipView : UserControl
             PlayerOverlay.Visibility = IsVisible ? Visibility.Visible : Visibility.Collapsed;
             if (!IsVisible) ClosePlayer();
         };
-        Dispatcher.ShutdownStarted += (_, _) => _player?.Dispose();
     }
 
     // Loaded fires once the view is in the window, even while it is
@@ -1311,9 +1312,9 @@ public partial class RipView : UserControl
         UpdateMatchText();
     }
 
-    // Typing in the disc's name drops its match, its movie-or-TV choice and
-    // a show's episode list, which locks naming until Find again: all were
-    // settled for the name as it was.
+    // Typing in the disc's name drops its match, its movie-or-TV choice, a
+    // show's episode list and its season, which locks naming until Find
+    // again: all were settled for the name as it was.
     private void DiscNameBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressDiscHeader || _identity == null) return;
@@ -1321,6 +1322,7 @@ public partial class RipView : UserControl
         _identity.Match    = null;
         _identity.Kind     = null;
         _identity.Episodes = Array.Empty<TvEpisode>();
+        _identity.Season   = null;
     }
 
     // The title list locks on a complete disc, while a job runs on it, and
@@ -1494,13 +1496,26 @@ public partial class RipView : UserControl
             if (!ReferenceEquals(_selectedDisc, disc)) return;
         }
 
+        // A TV disc's season is asked now, from the show's seasons, or typed
+        // with No match. Cancel takes nothing from this Find.
+        int? season = null;
+        if (pick.Kind == MediaKind.Tv)
+        {
+            var showLabel = pick.Match is { } shown ? MatchLabel(shown) : query;
+            season = TmdbPickDialog.ChooseSeason(Window.GetWindow(this), showLabel,
+                                                 episodes.Select(ep => ep.Season).Distinct().ToList());
+            if (season is null || !ReferenceEquals(_selectedDisc, disc)) return;
+        }
+
         identity.Match    = pick.Match;
         identity.Kind     = pick.Kind;
         identity.Episodes = episodes;
+        identity.Season   = season;
+        var seasonText = season is int s ? $", {TitleNaming.SeasonLabel(s)}" : "";
         StatusText.Text = pick.Match is { } match
             ? $"Matched {MatchLabel(match)} ({KindLabel(pick.Kind)})" +
-              (pick.Kind == MediaKind.Tv ? $", {EpisodeSummary(episodes)}" : "") + ". Apply to save it."
-            : $"No match, named as a {KindLabel(pick.Kind)}. Apply to save it.";
+              (pick.Kind == MediaKind.Tv ? $", {EpisodeSummary(episodes)}" : "") + seasonText + ". Apply to save it."
+            : $"No match, named as a {KindLabel(pick.Kind)}{seasonText}. Apply to save it.";
     }
 
     // "26 episodes in 2 seasons, 3 specials", for the status line and naming.log.
@@ -1540,9 +1555,10 @@ public partial class RipView : UserControl
         }
         else
         {
+            var seasonText = identity is { Kind: MediaKind.Tv, Season: int season } ? $", {TitleNaming.SeasonLabel(season)}" : "";
             MatchText.Text =
-                identity.Match is { } discMatch ? $"Matched: {MatchLabel(discMatch)} ({KindLabel(identity.Kind ?? MediaKind.Movie)})"
-                : identity.Kind is { } kind     ? $"No match, named as a {KindLabel(kind)}"
+                identity.Match is { } discMatch ? $"Matched: {MatchLabel(discMatch)} ({KindLabel(identity.Kind ?? MediaKind.Movie)}){seasonText}"
+                : identity.Kind is { } kind     ? $"No match, named as a {KindLabel(kind)}{seasonText}"
                 : "Not matched";
             return;
         }
@@ -1635,8 +1651,6 @@ public partial class RipView : UserControl
             .Concat(TitleNaming.Duplicates(rows))
             .Concat(TitleNaming.EpisodeProblems(rows))
             .ToList();
-        if (TitleNaming.ExtrasWithoutSeason(rows) is { } noSeason)
-            problems.Add(noSeason);
         if (problems.Count > 0)
         {
             ShowMessage(string.Join("\n", problems), "Cannot Apply", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -1660,7 +1674,7 @@ public partial class RipView : UserControl
         // the record back as it was and leaves every change showing.
         var before     = changed.Concat(misfits)
                                 .Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Tmdb, r.Title.Episode)).ToList();
-        var discBefore = (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.MultipleTitles);
+        var discBefore = (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles);
         identity.SaveTo(disc);
         var lines = changed.Select(TitleNaming.SetName).ToList();
         foreach (var row in misfits)
@@ -1676,6 +1690,7 @@ public partial class RipView : UserControl
                             (disc.Tmdb is { } m ? $"TMDB {MatchLabel(m)} id {m.Id}" : "no TMDB match") +
                             (disc.Kind is { } k ? $", {KindLabel(k)}" : "") +
                             (disc.Tmdb != null && disc.Kind == MediaKind.Tv ? $", {EpisodeSummary(disc.Episodes)}" : "") +
+                            (disc.Season is int season ? $", {TitleNaming.SeasonLabel(season)}" : "") +
                             (disc.MultipleTitles ? ", multiple titles" : ""));
         try
         {
@@ -1690,7 +1705,7 @@ public partial class RipView : UserControl
                 title.Tmdb      = tmdb;
                 title.Episode   = episode;
             }
-            (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.MultipleTitles) = discBefore;
+            (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles) = discBefore;
             ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
@@ -1848,7 +1863,7 @@ public partial class RipView : UserControl
             ShowMessage(
                 $"Titles {string.Join(", ", noFolder.Select(t => t.Number))} have no folder to rip into. " +
                 (tvExtras
-                    ? "A TV disc's extras go in its episodes' season folder: name an episode and Apply."
+                    ? "A TV disc's extras go in its season's folder: Find the show again to choose the season, and Apply."
                     : "Type the name above the title list, or Find it, and Apply."),
                 "Complete", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -2212,6 +2227,24 @@ public partial class RipView : UserControl
     {
         await previous;
         await player.CloseAsync();
+    }
+
+    // Whether VLC is still held, so the app must release it before closing.
+    public bool HasPlayer => _player != null;
+
+    // Releases VLC when the app closes. Disposing a player with a disc loaded
+    // stops it on the calling thread, and a stop on the UI thread can wait
+    // forever on VLC's video window (DiscPlayer.CloseAsync). So the disc is
+    // closed the usual way first, with the stop on a worker thread, and the
+    // player is disposed only once VLC has stopped.
+    public async Task ReleasePlayerAsync()
+    {
+        ClosePlayer();
+        await _playerClosing;
+        if (_player == null) return;
+        PlayerVideo.MediaPlayer = null;
+        _player.Dispose();
+        _player = null;
     }
 
     // The cover and the frame in the panel colour, with a message. PlayDisc
