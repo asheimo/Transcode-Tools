@@ -1005,6 +1005,7 @@ Output `F:\remux_test`.
   saved (status line unchanged, the name still shows its edit). Stop, then Load Disc on
   BLUES_BROTHERS_DOM again. Expect: title 39's name as it was, no ` 2`. Stop.
 - **Result:** PASSED 2026-12-01
+- **Note:** Claude's setup for this group had the same FileBytes null error found in group L, so the app rebuilt BLUES_BROTHERS_DOM's record at 19:50 (log folder 20261201_195058); Andy set the disc up himself in the app to run the test, so the result stands.
 
 ### K-T5 — Overwrite question, Cancel the default
 - **Description:** Rip Disc's "Files already exist" is ConfirmDialog with Cancel and Overwrite,
@@ -1014,6 +1015,7 @@ Output `F:\remux_test`.
   (no Rip Disc confirm, the row not ripping), the trailer file in F:\remux_test untouched. Stop.
   Claude puts the record back from `disc.json.before-groupK` and checks the trailer file's date.
 - **Result:** PASSED 2026-12-01 (record restored; trailer still dated 2026-11-27, no Ripping\ folder)
+- **Note:** Claude's setup for this group had the same FileBytes null error found in group L, so the app rebuilt BLUES_BROTHERS_DOM's record at 19:50 (log folder 20261201_195058); Andy set the disc up himself in the app to run the test, so the result stands.
 
 ### K-T6 — Icons and dark title bars
 - **Description:** OK boxes carry Windows' own icon and every window's title bar follows the
@@ -1026,6 +1028,68 @@ Output `F:\remux_test`.
   Personalization → Colors → Choose your mode: Light). Expect: the main window's title bar turns
   light with the app's colours. Switch Windows back to dark. Expect: it turns dark again.
 - **Result:** PASSED 2026-12-01 (Andy: "it looks excellent")
+
+## Group L — Rip Disc's overwrite box (Andy, 2026-12-01)
+
+When target files already exist, Rip Disc first shows an overwrite box listing them the way Remux
+and Transcode's box does (display names, at most 20, then "...and N more"; FileListing), buttons
+Cancel and Continue, Cancel the default; then its usual confirm. Built first as one box holding
+both (item 5's "asks twice"); Andy found it too busy (L-T1 first look) and chose two boxes, the
+overwrite first. The change from before item 5: the overwrite box lists the files and reads
+Continue. The listing moved out of RunRemux into FileListing.cs so all the boxes share it; Remux and
+Transcode's boxes are unchanged.
+
+Setup (Claude, 2026-12-01, redone 20:55): the first setup set an unripped title's FileBytes to
+null; FileBytes is a number that can't be null, so the app couldn't read either record, treated
+both discs as having none and ran a fresh info run at 20:48 that replaced them (Rip Disc
+unavailable). Both restored from `disc.json.before-groupL` and set up again with FileBytes 0, then
+loaded with the app's own DiscRecord class before handing over. 1SCORPION_KING_2KULL_CONQUEROR
+(Multiple Titles) reopened with titles 6 (The Scorpion King, whose file is in the Output) and 12
+(Kull, whose target is not: only a -480p copy) unripped. BLUES_BROTHERS_DOM reopened with title 15
+(the main title, whose target is not in the Output: only a -1080p copy) unripped. Backup
+`F:\rips`, Output `F:\remux_test`. Restart the app before L-T1.
+
+### L-T1 — Overwrite box first, Cancel rips nothing
+- **Description:** with files to overwrite, Rip Disc first shows a box listing them, buttons Cancel
+  and Continue, Cancel the default; Cancel stops there.
+- **Steps:** Rebuild, start the app, Rip mode, Backup F:\rips, Output F:\remux_test. Load Disc on
+  1SCORPION_KING_2KULL_CONQUEROR. Rip Disc. Expect: a box with the question-mark icon reading "1
+  file already exists. Overwrite?" and "The Scorpion King (2002)", nothing else; buttons Cancel
+  and Continue, Cancel accented. Press Enter. Expect: the box closes, no other box opens, nothing
+  rips. Stop.
+- **Result:** PASSED 2026-12-01 (first look at the one-box version: "This is so busy"; rebuilt as two boxes, then passed)
+
+### L-T2 — Continue, then the rip confirm
+- **Description:** Continue leads to the usual Rip Disc confirm; Confirm rips, the existing file
+  is replaced, the new one written, and the disc marked complete.
+- **Steps:** Load Disc on 1SCORPION_KING_2KULL_CONQUEROR. Rip Disc. Click Continue. Expect: the Rip
+  Disc confirm, "Rip 2 titles into: F:\remux_test\The Scorpion King (2002) {tmdb-9334},
+  F:\remux_test\Kull the Conqueror (1997) {tmdb-17832} and mark 1SCORPION_KING_2KULL_CONQUEROR
+  complete? Its ISO will be moved to Completed.", buttons Cancel and Confirm. Click Confirm.
+  Expect: the row rips "(1/2)" then "(2/2)" and finishes; the status line
+  "1SCORPION_KING_2KULL_CONQUEROR complete, 2 titles ripped. ISO was moved to Completed."; after
+  about 5 s the disc leaves the list. Claude checks both files in F:\remux_test have today's date
+  and no Ripping\ is left, then moves the ISO back from Completed\, removes the new Kull rip and
+  puts the record back from `disc.json.before-groupL`.
+- **Result:** PASSED 2026-12-01 (both files dated 21:08, no Ripping\ left; ISO moved back, record restored, the new Kull rip removed)
+
+### L-T3 — Nothing to overwrite: Confirm
+- **Description:** with no files to overwrite the box has no overwrite lines and its button reads
+  Confirm.
+- **Steps:** Load Disc on BLUES_BROTHERS_DOM. Rip Disc. Expect: one box with the question-mark icon
+  reading "Rip 1 title into: F:\remux_test\The Blues Brothers (1980) {tmdb-525} and mark
+  BLUES_BROTHERS_DOM complete? Its ISO will be moved to Completed.", no "already exist" line;
+  buttons Cancel and Confirm, Cancel accented. Cancel. Expect: nothing rips. Stop. Claude puts the
+  record back from `disc.json.before-groupL`.
+- **Result:** PASSED 2026-12-01 (record restored)
+
+### L-T4 — Remux's overwrite box unchanged
+- **Description:** the Run window's overwrite box lists files as before, now through FileListing.
+- **Steps:** Remux mode, Input F:\remux_test, Output F:\rips\remux_out_test. Run. Tick
+  "1776 (1972) {tmdb-14902}". Start. Expect: "3 files already exist. Overwrite?" listing "1776
+  (1972) - Director's Cut", "1776 (1972) - Privy", "1776 (1972) - Teaser"; buttons Cancel and
+  Continue, Cancel accented. Cancel. Expect: nothing runs. Close.
+- **Result:** PASSED 2026-12-01
 
 ## Before this document
 

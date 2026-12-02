@@ -83,9 +83,6 @@ public partial class RunRemux : Window
     private readonly HashSet<string> _overwriteFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _heldFolders    = new(StringComparer.OrdinalIgnoreCase);
 
-    // Lines of the clash prompt's file list before it is cut short.
-    private const int ClashListMax = 20;
-
     // Output files already present that the user chose to overwrite
     // (Continue at Start). Only these may be replaced when a finished file
     // moves into place.
@@ -945,10 +942,7 @@ public partial class RunRemux : Window
         if (clashing.Count == 0) return true;
         var existing = clashing.Select(FinalOutputPath).ToList();
 
-        var listed = string.Join("\n", clashing.Take(ClashListMax)
-                                                .Select(f => DisplayName(f.FolderName, f.FileName)));
-        if (existing.Count > ClashListMax)
-            listed += $"\n\u2026and {existing.Count - ClashListMax} more";
+        var listed = FileListing.Lines(clashing.Select(f => (f.FolderName, f.FileName)).ToList());
 
         var heading = existing.Count == 1 ? "1 file already exists." : $"{existing.Count} files already exist.";
         if (!ConfirmDialog.Show(this, $"{heading} Overwrite?\n\n{listed}", "Files Already Exist",
@@ -958,39 +952,6 @@ public partial class RunRemux : Window
         _overwriteOutputs.UnionWith(existing);
         return true;
     }
-
-    // ── Display names ─────────────────────────────────────────────────
-    // How a file is named in the Run window's boxes (Andy, 2026-11-29):
-    // the movie or show (folder name without its {tags}, year kept so
-    // remakes stay apart), then what the file is:
-    //   extra      1776 (1972) - Privy
-    //   edition    1776 (1972) - Director's Cut
-    //   main title 1776 (1972)
-    //   episode    SPY x FAMILY (2022) - s01e01 - OPERATION STRIX
-    // folder is relative to Input ("Movie (Year)" or "Show\Season 01").
-    private static string DisplayName(string folder, string fileName)
-    {
-        var top   = folder.Split(Path.DirectorySeparatorChar)[0];
-        var title = PlexTags.Replace(top, "").Trim();
-        var name  = Path.GetFileNameWithoutExtension(fileName);
-
-        var episode = MainWindow.EpisodePattern.Match(name);
-        if (episode.Success)
-            return $"{title} - {name[episode.Index..]}";
-
-        var lastDash = name.LastIndexOf('-');
-        if (lastDash > 0 && TitleType.Extras.Any(t =>
-                t.Suffix.Equals(name[(lastDash + 1)..], StringComparison.OrdinalIgnoreCase)))
-            return $"{title} - {name[..lastDash].Trim()}";
-
-        var edition = EditionTag.Match(name);
-        return edition.Success ? $"{title} - {edition.Groups[1].Value}" : title;
-    }
-
-    private static readonly System.Text.RegularExpressions.Regex PlexTags =
-        new(@"\s*\{[^{}]*\}");
-    private static readonly System.Text.RegularExpressions.Regex EditionTag =
-        new(@"\{edition-([^{}]+)\}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     // ── Clash prompt ──────────────────────────────────────────────────
     // Lists the files about to run that already have a file of the same
@@ -1006,10 +967,7 @@ public partial class RunRemux : Window
             .ToList();
         if (clashes.Count == 0) return;
 
-        var listed = string.Join("\n", clashes.Take(ClashListMax)
-            .Select(rel => DisplayName(Path.GetDirectoryName(rel)!, Path.GetFileName(rel))));
-        if (clashes.Count > ClashListMax)
-            listed += $"\n\u2026and {clashes.Count - ClashListMax} more";
+        var listed = FileListing.Lines(clashes.Select(rel => (Path.GetDirectoryName(rel)!, Path.GetFileName(rel))).ToList());
 
         var answer = MessageBox.Show(this,
             $"These files already exist in Completed:\n\n{listed}\n\n" +

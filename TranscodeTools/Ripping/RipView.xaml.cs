@@ -466,7 +466,7 @@ public partial class RipView : UserControl
         bool overwrite = false;
         if (DiscStore.BackupExists(isoPath))
         {
-            if (!Confirm($"{name} already exists. Overwrite?", "Backup", "Overwrite", cancelIsDefault: true))
+            if (!Confirm($"{name} already exists. Overwrite?", "Backup", "Continue", cancelIsDefault: true))
             {
                 StatusText.Text = $"{name} left as it was.";
                 return;
@@ -645,7 +645,8 @@ public partial class RipView : UserControl
     }
 
     // A question in the app's look (ConfirmDialog), its button named for
-    // what it does (Andy, 2026-12-01: no Yes/No). cancelIsDefault: Enter
+    // what it does (Andy, 2026-12-01: no Yes/No); an overwrite question's
+    // button reads Continue in every mode (Andy, 2026-12-01). cancelIsDefault: Enter
     // answers Cancel. Used on the questions asked before a job runs or
     // overwrites (Andy, 2026-11-29).
     private bool Confirm(string message, string caption, string confirmLabel, bool cancelIsDefault = false) =>
@@ -1798,8 +1799,11 @@ public partial class RipView : UserControl
 
     // Rip Disc (Complete until 2026-12-01) finishes the disc: it rips every named title not yet ripped
     // (MakeMkvRip), each under its Plex name in its movie folder under the
-    // Output folder, then marks the disc complete. One confirm covers it,
-    // after an overwrite confirm when target files already exist. The rip
+    // Output folder, then marks the disc complete. When target files
+    // already exist, a box listing them asks first (Continue / Cancel, as
+    // the Run window's overwrite box does); then one confirm covers the rip
+    // (Andy, 2026-12-01: two boxes, the overwrite first - one box holding
+    // both was too busy). The rip
     // runs as the disc's job, so the row shows its progress and its Cancel
     // stops it, and the title list is locked while it runs. A title that
     // fails is rejected and the rest go ahead; the disc is marked complete
@@ -1844,7 +1848,7 @@ public partial class RipView : UserControl
         // backed up again after it was completed) is replaced only on a Yes,
         // asked here rather than after a long rip.
         if (moveIso && DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, disc.Name)) &&
-            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Rip Disc", "Replace", cancelIsDefault: true))
+            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Rip Disc", "Continue", cancelIsDefault: true))
         {
             StatusText.Text = $"{disc.Name} was not completed.";
             return;
@@ -1896,9 +1900,16 @@ public partial class RipView : UserControl
             .Select(t => new RipItem(t, Path.Combine(output, TitleNaming.TargetFolder(t, disc), t.Name + ".mkv")))
             .ToList();
 
-        var existing = items.Where(i => File.Exists(i.Target)).Select(i => i.Target).ToList();
+        // Listed as Remux and Transcode list theirs (FileListing), each by its
+        // folder under the Output folder and its file name.
+        var existing = items.Where(i => File.Exists(i.Target))
+                            .Select(i => (Path.GetRelativePath(output, Path.GetDirectoryName(i.Target)!),
+                                          Path.GetFileName(i.Target)))
+                            .ToList();
         if (existing.Count > 0 &&
-            !Confirm("Files already exist. Overwrite?", "Rip Disc", "Overwrite", cancelIsDefault: true))
+            !Confirm((existing.Count == 1 ? "1 file already exists." : $"{existing.Count} files already exist.") +
+                     $" Overwrite?\n\n{FileListing.Lines(existing)}",
+                     "Rip Disc", "Continue", cancelIsDefault: true))
             return;
 
         var folders = items.Select(i => Path.GetDirectoryName(i.Target)!)
@@ -1915,7 +1926,7 @@ public partial class RipView : UserControl
                              string.Join("\n", unmatched)
                            : "") +
                        (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
-        if (!ConfirmDialog.Show(Window.GetWindow(this), question, "Rip Disc", cancelIsDefault: true)) return;
+        if (!Confirm(question, "Rip Disc", "Confirm", cancelIsDefault: true)) return;
 
         string logPath;
         try
