@@ -277,8 +277,7 @@ internal static class TmdbPickDialog
                 var typed = number!.Text.Trim();
                 if (typed.Length == 0 || !typed.All(char.IsAsciiDigit))
                 {
-                    MessageBox.Show(win, "Invalid entry, use numerals only.", "Season",
-                                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageDialog.Show(win, "Invalid entry, use numerals only.", "Season", DialogIcon.Warning);
                     number.Focus();
                     number.SelectAll();
                     return;

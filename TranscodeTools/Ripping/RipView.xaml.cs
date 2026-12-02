@@ -236,7 +236,7 @@ public partial class RipView : UserControl
 
     public void ClearBackupHistory()
     {
-        if (!Confirm("Clear the backup directory history?", "Clear Backup History")) return;
+        if (!Confirm("Clear the backup directory history?", "Clear Backup History", "Clear")) return;
 
         AppSettings.Instance.RecentRipBackupFolders.Clear();
         AppSettings.Instance.Save();
@@ -246,7 +246,7 @@ public partial class RipView : UserControl
     // The list it clears is Remux's Input history too.
     public void ClearOutputHistory()
     {
-        if (!Confirm("Clear the output directory history?", "Clear Output History")) return;
+        if (!Confirm("Clear the output directory history?", "Clear Output History", "Clear")) return;
 
         AppSettings.Instance.RecentInputFolders.Clear();
         AppSettings.Instance.Save();
@@ -421,9 +421,7 @@ public partial class RipView : UserControl
         {
             ShowMessage(
                 "Please set a backup folder.",
-                "No Backup Directory",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "No Backup Directory", DialogIcon.Warning);
             return;
         }
 
@@ -456,7 +454,7 @@ public partial class RipView : UserControl
             playing.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
             playingJob.BackupFolder.Equals(backupFolder, StringComparison.OrdinalIgnoreCase))
         {
-            ShowMessage($"Stop {name} in the player first.", "Backup", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowMessage($"Stop {name} in the player first.", "Backup", DialogIcon.Warning);
             return;
         }
 
@@ -468,7 +466,7 @@ public partial class RipView : UserControl
         bool overwrite = false;
         if (DiscStore.BackupExists(isoPath))
         {
-            if (!Confirm($"{name} already exists. Overwrite?", "Backup", cancelIsDefault: true))
+            if (!Confirm($"{name} already exists. Overwrite?", "Backup", "Overwrite", cancelIsDefault: true))
             {
                 StatusText.Text = $"{name} left as it was.";
                 return;
@@ -477,7 +475,7 @@ public partial class RipView : UserControl
         }
         else if (DiscStore.HasBackupLog(backupFolder, name))
         {
-            if (!Confirm($"{name} has been processed before. Back it up again?", "Backup", cancelIsDefault: true))
+            if (!Confirm($"{name} has been processed before. Back it up again?", "Backup", "Back up again", cancelIsDefault: true))
             {
                 StatusText.Text = $"{name} left as it was.";
                 return;
@@ -505,9 +503,7 @@ public partial class RipView : UserControl
         {
             ShowMessage(
                 "Insufficient Disk Space Available",
-                "Insufficient Disk Space",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "Insufficient Disk Space", DialogIcon.Warning);
             return;
         }
 
@@ -635,40 +631,33 @@ public partial class RipView : UserControl
         {
             ShowMessage(
                 "Please set the MakeMKV path in Preferences.",
-                "MakeMKV Path Not Set",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "MakeMKV Path Not Set", DialogIcon.Warning);
             return null;
         }
         if (!File.Exists(path))
         {
             ShowMessage(
                 $"MakeMKV was not found at {path}.",
-                "MakeMKV Not Found",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "MakeMKV Not Found", DialogIcon.Warning);
             return null;
         }
         return path;
     }
 
-    // cancelIsDefault: Enter answers No. Used on the questions asked
-    // before a job runs or overwrites (Andy, 2026-11-29).
-    private bool Confirm(string message, string caption, bool cancelIsDefault = false) =>
-        ShowMessage(message, caption, MessageBoxButton.YesNo, MessageBoxImage.Question,
-                    cancelIsDefault ? MessageBoxResult.No : MessageBoxResult.Yes)
-            == MessageBoxResult.Yes;
+    // A question in the app's look (ConfirmDialog), its button named for
+    // what it does (Andy, 2026-12-01: no Yes/No). cancelIsDefault: Enter
+    // answers Cancel. Used on the questions asked before a job runs or
+    // overwrites (Andy, 2026-11-29).
+    private bool Confirm(string message, string caption, string confirmLabel, bool cancelIsDefault = false) =>
+        ConfirmDialog.Show(Window.GetWindow(this), message, caption, confirmLabel, cancelIsDefault);
 
-    // Every message box in Rip mode is owned by the main window: it opens
-    // centred on the app and stays above it, even when it pops up while
-    // another program is in front (a rip finishing in the background)
+    // Every message box in Rip mode is in the app's look with Windows' own
+    // icon (MessageDialog; Andy, 2026-12-01), and owned by the main window:
+    // it opens centred on the app and stays above it, even when it pops up
+    // while another program is in front (a rip finishing in the background)
     // (Andy, 2026-11-26: an owner-less box opened under the app).
-    private MessageBoxResult ShowMessage(string text, string caption,
-        MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None,
-        MessageBoxResult defaultResult = MessageBoxResult.None) =>
-        Window.GetWindow(this) is { } owner
-            ? MessageBox.Show(owner, text, caption, buttons, icon, defaultResult)
-            : MessageBox.Show(text, caption, buttons, icon, defaultResult);
+    private void ShowMessage(string text, string caption, DialogIcon icon) =>
+        MessageDialog.Show(Window.GetWindow(this), text, caption, icon);
 
     private void OpenBackupLog(OpticalDriveRow drive)
     {
@@ -1144,9 +1133,7 @@ public partial class RipView : UserControl
         {
             ShowMessage(
                 $"The folder for {job.Disc} was not found:\n{folder}",
-                "Folder Not Found",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "Folder Not Found", DialogIcon.Warning);
             return;
         }
         Process.Start("explorer.exe", $"\"{folder}\"");
@@ -1399,9 +1386,7 @@ public partial class RipView : UserControl
             {
                 ShowMessage(
                     $"Titles {string.Join(", ", notMain)} are named as extras or editions. A Multiple Titles disc takes main titles only.",
-                    "Multiple Titles",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                    "Multiple Titles", DialogIcon.Warning);
                 _suppressDiscHeader = true;
                 MultipleTitlesCheck.IsChecked = false;
                 _suppressDiscHeader = false;
@@ -1429,9 +1414,7 @@ public partial class RipView : UserControl
         {
             ShowMessage(
                 "Please set your TMDB Read Access Token in Preferences.",
-                "TMDB Token Not Set",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+                "TMDB Token Not Set", DialogIcon.Warning);
             return;
         }
 
@@ -1444,15 +1427,13 @@ public partial class RipView : UserControl
             row = TitleList.SelectedItem as NamingRow;
             if (row?.Type != TitleType.MainTitle)
             {
-                ShowMessage("Select a main title row to find its movie.", "Find",
-                                MessageBoxButton.OK, MessageBoxImage.Information);
+                ShowMessage("Select a main title row to find its movie.", "Find", DialogIcon.Information);
                 return;
             }
             query = TitleNaming.StripExtension(row.Name).Trim();
             if (query.Length == 0)
             {
-                ShowMessage("Type the movie's name in its row first.", "Find",
-                                MessageBoxButton.OK, MessageBoxImage.Information);
+                ShowMessage("Type the movie's name in its row first.", "Find", DialogIcon.Information);
                 return;
             }
         }
@@ -1461,8 +1442,7 @@ public partial class RipView : UserControl
             query = DiscNameBox.Text.Trim();
             if (query.Length == 0)
             {
-                ShowMessage("Type the movie's name first.", "Find",
-                                MessageBoxButton.OK, MessageBoxImage.Information);
+                ShowMessage("Type the movie's name first.", "Find", DialogIcon.Information);
                 return;
             }
         }
@@ -1479,7 +1459,7 @@ public partial class RipView : UserControl
         catch (TmdbException ex)
         {
             StatusText.Text = $"Find failed: {ex.Message}";
-            ShowMessage(ex.Message, "Find", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowMessage(ex.Message, "Find", DialogIcon.Warning);
             return;
         }
         finally
@@ -1496,8 +1476,7 @@ public partial class RipView : UserControl
         if (row != null && results.Count == 0)
         {
             StatusText.Text = $"TMDB has no movie matching \"{query}\".";
-            ShowMessage($"TMDB has no movie matching \"{query}\".", "Find",
-                            MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowMessage($"TMDB has no movie matching \"{query}\".", "Find", DialogIcon.Information);
             return;
         }
 
@@ -1526,7 +1505,7 @@ public partial class RipView : UserControl
             {
                 StatusText.Text = $"Find failed: {ex.Message}";
                 ShowMessage($"The episodes of {MatchLabel(show)} could not be read, so it was not matched.\n\n{ex.Message}",
-                            "Find", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            "Find", DialogIcon.Warning);
                 return;
             }
             finally
@@ -1693,7 +1672,7 @@ public partial class RipView : UserControl
             .ToList();
         if (problems.Count > 0)
         {
-            ShowMessage(string.Join("\n", problems), "Cannot Apply", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowMessage(string.Join("\n", problems), "Cannot Apply", DialogIcon.Warning);
             return;
         }
 
@@ -1707,7 +1686,7 @@ public partial class RipView : UserControl
                        : misfits.Count > 0 ? "Clear the names?"
                        : "Save the disc's name?") +
                       (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
-        if (!Confirm(message, "Apply")) return;
+        if (!Confirm(message, "Apply", changed.Count == 0 && misfits.Count > 0 ? "Clear" : "Save")) return;
 
         // disc.json is written first. Only once it has saved do the rows
         // count as saved and naming.log get its lines; a failed save puts
@@ -1746,7 +1725,7 @@ public partial class RipView : UserControl
                 title.Episode   = episode;
             }
             (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles) = discBefore;
-            ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", DialogIcon.Error);
             return;
         }
 
@@ -1840,14 +1819,13 @@ public partial class RipView : UserControl
 
         if (!disc.Titles.Any(t => t.Name.Length > 0))
         {
-            ShowMessage("Name at least one title and Apply before Rip Disc.", "Rip Disc",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowMessage("Name at least one title and Apply before Rip Disc.", "Rip Disc", DialogIcon.Information);
             return;
         }
 
         if (_identity?.NamingWaits is { } waits)
         {
-            ShowMessage(waits, "Rip Disc", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowMessage(waits, "Rip Disc", DialogIcon.Information);
             return;
         }
 
@@ -1866,7 +1844,7 @@ public partial class RipView : UserControl
         // backed up again after it was completed) is replaced only on a Yes,
         // asked here rather than after a long rip.
         if (moveIso && DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, disc.Name)) &&
-            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Rip Disc", cancelIsDefault: true))
+            !Confirm($"An older backup of {disc.Name} is already in Completed. Replace it?", "Rip Disc", "Replace", cancelIsDefault: true))
         {
             StatusText.Text = $"{disc.Name} was not completed.";
             return;
@@ -1887,8 +1865,7 @@ public partial class RipView : UserControl
 
         if (string.IsNullOrWhiteSpace(_output) || !Directory.Exists(_output))
         {
-            ShowMessage("Choose an Output Directory to rip into first.", "Rip Disc",
-                            MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowMessage("Choose an Output Directory to rip into first.", "Rip Disc", DialogIcon.Warning);
             return;
         }
         if (MakeMkvPathOrWarn() is not { } makeMkv) return;
@@ -1898,8 +1875,7 @@ public partial class RipView : UserControl
         var backup       = DiscStore.IsoPath(backupFolder, disc.Name);
         if (!DiscStore.BackupExists(backup))
         {
-            ShowMessage($"{disc.Name} has no backup to rip: {backup} was not found.", "Rip Disc",
-                            MessageBoxButton.OK, MessageBoxImage.Warning);
+            ShowMessage($"{disc.Name} has no backup to rip: {backup} was not found.", "Rip Disc", DialogIcon.Warning);
             return;
         }
 
@@ -1912,7 +1888,7 @@ public partial class RipView : UserControl
                 (tvExtras
                     ? "A TV disc's extras go in its season's folder: Find the show again to choose the season, and Apply."
                     : "Type the name above the title list, or Find it, and Apply."),
-                "Rip Disc", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "Rip Disc", DialogIcon.Warning);
             return;
         }
 
@@ -1922,7 +1898,7 @@ public partial class RipView : UserControl
 
         var existing = items.Where(i => File.Exists(i.Target)).Select(i => i.Target).ToList();
         if (existing.Count > 0 &&
-            !Confirm("Files already exist. Overwrite?", "Rip Disc", cancelIsDefault: true))
+            !Confirm("Files already exist. Overwrite?", "Rip Disc", "Overwrite", cancelIsDefault: true))
             return;
 
         var folders = items.Select(i => Path.GetDirectoryName(i.Target)!)
@@ -2066,7 +2042,7 @@ public partial class RipView : UserControl
     {
         StatusText.Text = text;
         if (ShowCompleteMessages)
-            ShowMessage(text, "Rip Disc", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowMessage(text, "Rip Disc", DialogIcon.Information);
     }
 
     // Adds a line to rip.log after the rip has closed it; the log's path, or
@@ -2225,7 +2201,7 @@ public partial class RipView : UserControl
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             disc.Complete = true;
-            ShowMessage(ex.Message, "Edit Failed", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowMessage(ex.Message, "Edit Failed", DialogIcon.Error);
             return;
         }
 
@@ -2410,7 +2386,7 @@ public partial class RipView : UserControl
 
         if (_playerDisc == null) return;
         if (_playerHasKeys)
-            ShowMessage(KeyboardOnlyText, "Player", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowMessage(KeyboardOnlyText, "Player", DialogIcon.Information);
         _playerHasKeys = true;
     }
 
@@ -2524,7 +2500,7 @@ public partial class RipView : UserControl
 
         var text = string.Join(Environment.NewLine, lines);
         WritePlayerLog($"Played:{Environment.NewLine}{text}");
-        ShowMessage(text, "Played");
+        ShowMessage(text, "Played", DialogIcon.Information);
 
         // On a TV disc a played title not yet named opens its Name cell with
         // the episode list, its Type set to Episode if it has none, so the

@@ -31,6 +31,8 @@ Transcode Tools is a personal media processing utility migrated from VB.NET WinF
 - TreeViewItem full ControlTemplate override — eliminates Aero2 RelativeSource binding errors
 - GridViewColumnHeader full ControlTemplate override (2026-12-01) — Aero2's own template less its hover and pressed highlight, since no list sorts by header; the resize gripper and its divider line are unchanged. Applies to every list header in the app [J-T8]
 - Default window width: 1000px, 50/50 panel split
+- App-styled boxes (2026-12-01): MessageDialog (a message with Windows' own information, warning or error icon and one accented OK) and ConfirmDialog (the question-mark icon, Cancel and a button named for what it does) share one layout, ThemedDialog. Every box in Rip mode uses them; Remux, Transcode and Preferences still use the stock Windows MessageBox [K-T1..K-T6]
+- Dark title bars (2026-12-01): Windows draws the title bar, so the theme never reached it; DarkTitleBar asks Windows for the dark title bar on every window as it loads, and again on open windows when the Windows theme changes. App-wide (Andy) [K-T6]
 - Run window: episode-level checkboxes show white (no settings) or green (has settings), matching movie-level behaviour
 - Run window: full command displayed before each file processes (with blank line separator). Transcode no-settings path runs from defaults without saving settings.
 - Log files: written to `<OutputDir>\Logs\yyyyMMdd_HHmmss\<FolderName>\<n>.log`. Contains timestamped header, command, and run output. Progress lines stripped from plain logs. View Log right-click opens session folder in Explorer (hidden when logging off). Logs folder excluded from folder tree.

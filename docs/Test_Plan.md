@@ -955,6 +955,78 @@ Cleanup (Claude, 2026-12-01): both records put back from `disc.json.before-group
 cmp) and the backups removed; both ISOs in ISO\; the Group J rips in F:\remux_test removed and
 Scorpion King's earlier rip renamed back; no Ripping\ left.
 
+## Group K — Rip mode's message boxes in the app's look (Andy, 2026-12-01)
+
+Every box Rip mode shows uses the app's look (ripping phase item 4). OK boxes are MessageDialog: the
+message and one accented OK. Yes/No questions are ConfirmDialog, the button named for what it does
+(Clear, Overwrite, Back up again, Save, Replace); those asked before a job runs or overwrites keep
+Cancel as the default, in the accent colour. Both are laid out by ThemedDialog. Built first with no
+icon (Andy: start with no icon and see); after K-T1 (Andy: "it does look weird without icons")
+each OK box has Windows' own icon (the one it had as a MessageBox: information, warning or error),
+every ConfirmDialog question has the question mark, and every window's title bar follows the dark
+theme, app-wide (DarkTitleBar). Remux, Transcode and Preferences boxes are not part of this group.
+
+Setup (Claude, done 2026-12-01): BLUES_BROTHERS_DOM's record copied to
+`disc.json.before-groupK`, then reopened (not complete) with title 40 (Theatrical-trailer) unripped;
+its file is still in `F:\remux_test\The Blues Brothers (1980) {tmdb-525}\`. Backup `F:\rips`,
+Output `F:\remux_test`.
+
+### K-T1 — OK boxes in the app's look
+- **Description:** the player's boxes are MessageDialog: app colours, no icon, one accented OK that
+  Enter and Esc both close.
+- **Steps:** Rebuild, start the app, Rip mode, Backup F:\rips, Output F:\remux_test. Load Disc on
+  BLUES_BROTHERS_DOM. Click the player (green border), then click it again. Expect: "The player only
+  takes the keyboard..." in the app's look, title Player, no icon, OK accented. Press Enter. Expect:
+  it closes. In the player, pick any menu item with the arrows and Enter. Expect: the Played box in
+  the same look. Press Esc. Expect: it closes. Stop.
+- **Result:** PASSED 2026-12-01. Andy then asked for icons ("it does look weird without icons")
+
+### K-T2 — OK box over another dialog (Season)
+- **Description:** the Season picker's "Invalid entry" is MessageDialog, centred on the Season box,
+  and closing it goes back to that box.
+- **Steps:** Load Disc on THE_CENTENNIAL. Find. Pick "No match: name it as a Movie / TV show", then
+  TV show. In the season box type `a`, OK. Expect: "Invalid entry, use numerals only." in the app's
+  look, title Season, the yellow warning icon, centred on the season box. OK. Expect: back in the season box with
+  `a` selected. Cancel. Expect: the disc is not matched ("Not matched"). Stop.
+- **Result:** PASSED 2026-12-01
+
+### K-T3 — Question with a named button
+- **Description:** Clear Backup History asks in ConfirmDialog with Cancel and Clear, Clear the
+  default (accented); Esc answers Cancel.
+- **Steps:** Rip mode, File → Clear Backup History. Expect: "Clear the backup directory history?" with
+  the question-mark icon, buttons Cancel and Clear, Clear accented. Press Esc. Expect: the box closes; the Backup dropdown
+  still lists F:\rips.
+- **Result:** PASSED 2026-12-01
+
+### K-T4 — Apply asks Save
+- **Description:** Apply's confirm names its button Save; Cancel saves nothing.
+- **Steps:** Load Disc on BLUES_BROTHERS_DOM. In title 39's Name cell add ` 2` to the end, Enter.
+  Apply. Expect: "Save 1 name?" with the question-mark icon, buttons Cancel and Save, Save accented. Cancel. Expect: nothing
+  saved (status line unchanged, the name still shows its edit). Stop, then Load Disc on
+  BLUES_BROTHERS_DOM again. Expect: title 39's name as it was, no ` 2`. Stop.
+- **Result:** PASSED 2026-12-01
+
+### K-T5 — Overwrite question, Cancel the default
+- **Description:** Rip Disc's "Files already exist" is ConfirmDialog with Cancel and Overwrite,
+  Cancel the default and accented; Enter rips nothing.
+- **Steps:** Load Disc on BLUES_BROTHERS_DOM. Rip Disc. Expect: "Files already exist. Overwrite?" with
+  the question-mark icon, buttons Cancel and Overwrite, Cancel accented. Press Enter. Expect: the box closes, nothing rips
+  (no Rip Disc confirm, the row not ripping), the trailer file in F:\remux_test untouched. Stop.
+  Claude puts the record back from `disc.json.before-groupK` and checks the trailer file's date.
+- **Result:** PASSED 2026-12-01 (record restored; trailer still dated 2026-11-27, no Ripping\ folder)
+
+### K-T6 — Icons and dark title bars
+- **Description:** OK boxes carry Windows' own icon and every window's title bar follows the
+  Windows theme, app-wide, including when the theme changes while the app is open.
+- **Steps:** Windows in dark mode. Rebuild, start the app. Expect: the main window's title bar is
+  dark. Rip mode: Load Disc on BLUES_BROTHERS_DOM, click the player twice. Expect: the Player box
+  with the blue information icon and a dark title bar. OK. Stop. Open Preferences. Expect: dark title
+  bar. Cancel. Remux mode, choose any Input folder with files, open the Run window. Expect: dark
+  title bar. Close it. Leave the app open and switch Windows to light mode (Settings →
+  Personalization → Colors → Choose your mode: Light). Expect: the main window's title bar turns
+  light with the app's colours. Switch Windows back to dark. Expect: it turns dark again.
+- **Result:** PASSED 2026-12-01 (Andy: "it looks excellent")
+
 ## Before this document
 
 Earlier rounds were recorded only in the session handoffs (`vlc_menu_probe\docs\handoffs`):

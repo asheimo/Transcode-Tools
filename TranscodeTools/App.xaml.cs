@@ -173,6 +173,9 @@ public partial class App : Application
         // Apply the correct theme immediately on startup
         ApplySystemTheme();
 
+        // Every window's title bar follows the theme too (DarkTitleBar.cs).
+        DarkTitleBar.Register();
+
         // Subscribe to the Windows system event that fires when the user
         // changes their theme in Windows Settings.
         // += is how you ATTACH an event handler in C#.
@@ -268,6 +271,9 @@ public partial class App : Application
         // automatically pick up the new colour values.
         existing.Insert(0, newDict);
         if (current != null) existing.Remove(current);
+
+        // Windows draws the title bars, so open windows are told separately.
+        DarkTitleBar.ApplyAll();
     }
 
     // Reads the Windows registry to determine if dark mode is enabled.
