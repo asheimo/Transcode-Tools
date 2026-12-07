@@ -60,6 +60,7 @@ public partial class UserPreferences : Window
         bool   MkvMergeVerbose,
         bool   FfmpegVerboseLogging,
         string FfmpegLogLevel,
+        bool   RipVerboseLogging,
         bool   DisableMoveCompleted
     );
 
@@ -103,6 +104,7 @@ public partial class UserPreferences : Window
             s.MkvMergeVerbose,
             s.FfmpegVerboseLogging,
             s.FfmpegLogLevel,
+            s.RipVerboseLogging,
             s.DisableMoveCompleted
         );
 
@@ -197,6 +199,8 @@ public partial class UserPreferences : Window
         CbxFfmpegLogLevel.SelectedItem      = s.FfmpegLogLevel;
         if (CbxFfmpegLogLevel.SelectedItem == null) CbxFfmpegLogLevel.SelectedIndex = 2; // verbose
         CbxFfmpegLogLevel.IsEnabled         = s.WriteLogFiles && s.FfmpegVerboseLogging;
+        ChkRipVerboseLogging.IsChecked      = s.RipVerboseLogging;
+        ChkRipVerboseLogging.IsEnabled      = s.WriteLogFiles;
         ChkAutoMoveCompleted.IsChecked      = s.DisableMoveCompleted;
         TbxHistorySize.Text                 = s.RecentFolderHistorySize.ToString();
     }
@@ -261,6 +265,7 @@ public partial class UserPreferences : Window
         s.WriteLogFiles        = ChkWriteLogFiles.IsChecked == true;
         s.MkvMergeVerbose      = ChkMkvMergeVerbose.IsChecked == true;
         s.FfmpegVerboseLogging = ChkFfmpegVerboseLogging.IsChecked == true;
+        s.RipVerboseLogging    = ChkRipVerboseLogging.IsChecked == true;
         s.FfmpegLogLevel       = CbxFfmpegLogLevel.SelectedItem as string ?? "verbose";
         s.DisableMoveCompleted = ChkAutoMoveCompleted.IsChecked == true;
         if (int.TryParse(TbxHistorySize.Text, out var histSize) && histSize > 0)
@@ -323,6 +328,7 @@ public partial class UserPreferences : Window
         s.WriteLogFiles           = _snapshot.WriteLogFiles;
         s.MkvMergeVerbose         = _snapshot.MkvMergeVerbose;
         s.FfmpegVerboseLogging    = _snapshot.FfmpegVerboseLogging;
+        s.RipVerboseLogging       = _snapshot.RipVerboseLogging;
         s.FfmpegLogLevel          = _snapshot.FfmpegLogLevel;
         s.DisableMoveCompleted    = _snapshot.DisableMoveCompleted;
 
@@ -364,10 +370,12 @@ public partial class UserPreferences : Window
         var writeOn = ChkWriteLogFiles.IsChecked == true;
         ChkMkvMergeVerbose.IsEnabled      = writeOn;
         ChkFfmpegVerboseLogging.IsEnabled = writeOn;
+        ChkRipVerboseLogging.IsEnabled    = writeOn;
         if (!writeOn)
         {
             ChkMkvMergeVerbose.IsChecked      = false;
             ChkFfmpegVerboseLogging.IsChecked = false;
+            ChkRipVerboseLogging.IsChecked    = false;
             CbxFfmpegLogLevel.IsEnabled       = false;
         }
     }
@@ -387,9 +395,6 @@ public partial class UserPreferences : Window
         if (!verboseOn)
             CbxFfmpegLogLevel.SelectedItem = "verbose";
     }
-
-    private void ChkAutoMoveCompleted_Changed(object sender, RoutedEventArgs e)
-        => SaveSettings();
 
     // ── Input validation ─────────────────────────────────────────────
     private void DigitsOnly_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)

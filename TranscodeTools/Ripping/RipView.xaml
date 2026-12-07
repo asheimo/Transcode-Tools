@@ -38,8 +38,12 @@
 
         <!-- Right-click menu on a disc row. x:Shared="False" gives each row
              its own instance; one shared ContextMenu can only have one parent.
-             Cancel stops the disc's running job (info or rip). -->
+             Cancel stops the disc's running job (info or rip). Show Output
+             opens the disc's output window; View Log its log folder, or a
+             box saying why there are no logs (OpenLogFolder). -->
         <ContextMenu x:Key="JobRowMenu" x:Shared="False">
+            <MenuItem Header="Show Output" Click="ShowOutput_Click"/>
+            <MenuItem Header="View Log" Click="ViewLogMenu_Click"/>
             <MenuItem Header="Open Folder in Explorer" Click="OpenDiscFolder_Click"/>
             <MenuItem Header="Cancel"
                       IsEnabled="{Binding IsRunning}"
@@ -260,15 +264,16 @@
                         <GridViewColumn x:Name="JobStatusColumn" Header="Status" Width="150">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <!-- View log stays whole at the right; the
-                                         message is cut short before it. -->
+                                    <!-- The red row's link (View log, or Show
+                                         Output with Write Log Files off) stays
+                                         whole at the right; the message is cut
+                                         short before it. -->
                                     <DockPanel LastChildFill="True">
                                         <TextBlock DockPanel.Dock="Right"
                                                    Margin="8,0,0,0"
-                                                   Visibility="{Binding HasErrorLog, Converter={StaticResource BoolToVisibility}}">
-                                            <Hyperlink Click="ViewLog_Click"
-                                                       Foreground="{DynamicResource AccentColor}"
-                                                       ToolTip="{Binding ErrorLog}">View log</Hyperlink>
+                                                   Visibility="{Binding IsError, Converter={StaticResource BoolToVisibility}}">
+                                            <Hyperlink Click="FailureLink_Click"
+                                                       Foreground="{DynamicResource AccentColor}"><Run Text="{Binding FailureLinkText, Mode=OneWay}"/></Hyperlink>
                                         </TextBlock>
                                         <TextBlock Style="{StaticResource JobStatusText}"
                                                    Text="{Binding ShownStatus, TargetNullValue=''}"

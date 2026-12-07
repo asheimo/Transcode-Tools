@@ -18,6 +18,17 @@ The application is portable — no installer required.
 3. Run `TranscodeTools.exe`
 4. On first launch, open User Preferences → Tool Paths and set the paths to the dependencies below
 
+The app keeps everything beside `TranscodeTools.exe`: its settings (`settings.json`, including your TMDB token), `crash.log` and libbluray's `bd_debug.log`. Put it in a folder you can write to (not Program Files); copying the folder takes your settings with it.
+
+### Upgrading to this version
+
+Settings and logs moved, and nothing is carried over from the old places. On first launch Preferences opens; set your tool paths and TMDB token again. Then delete what the older version left behind:
+
+- `%AppData%\TranscodeTools\` (the old `settings.json`)
+- `%LocalAppData%\TranscodeTools\` (the old `crash.log` and `bd_debug.log`)
+- `%LocalAppData%\Transcode_Tools\` (left by the original VB.NET version)
+- In each Rip Backup folder, the old log folders `Logs\<date_time>\` and `Logs\Backup\`. Rip now writes one folder per disc, `Logs\<disc>\`.
+
 ### System Requirements
 
 - Windows x64

@@ -6,7 +6,8 @@
 // (BackupJob) and the info run (MakeMkvInfo); the rip joins them.
 //
 // Robot mode prints one record per line, "TYPE:field,field,...".
-// Every line except PRGV goes to the stage's log, is kept for the
+// Every line except PRGV goes to the stage's log (a RipLog session,
+// which keeps the raw data lines only with verbose logging), is kept for the
 // caller to read, and can be watched as it arrives (onLine). PRGV
 // lines arrive many times a second, so they drive progress instead
 // of burying the log: the bar for the step running now and the bar

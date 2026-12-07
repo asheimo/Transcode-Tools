@@ -21,7 +21,10 @@
 //     without it there are no Blu-ray picks.
 //
 // Start and Stop follow one disc at a time; the reader itself lives
-// as long as the player.
+// as long as the player. libbluray writes one log for the whole app
+// session, cleared when the reader is created (at start-up), so
+// ReadSession hands back the part one disc wrote, for the disc's own
+// bd_debug.log with verbose logging (group M).
 // ============================================================
 
 using System.IO;
@@ -46,6 +49,7 @@ internal sealed class BdLogReader : IDisposable
     private readonly Action<MessageLevel, string> _send;
     private CancellationTokenSource? _stop; // set while following
     private long _position;
+    private long _sessionStart;             // where the log ended when the disc opened
 
     public event Action<string>? PlaylistSelected;
     public event Action? MenuCallMasked;
@@ -56,11 +60,20 @@ internal sealed class BdLogReader : IDisposable
     [DllImport("msvcrt.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private static extern int _putenv(string envString);
 
+    // The log is cleared once per app session. A player made again later
+    // (verbose logging switched, RipView.PlayDiscAsync) must not delete
+    // the file libbluray may still hold open.
+    private static bool _cleared;
+
     public BdLogReader(string path, Action<MessageLevel, string> send)
     {
         _path = path;
         _send = send;
-        File.Delete(_path);
+        if (!_cleared)
+        {
+            File.Delete(_path);
+            _cleared = true;
+        }
         SetCrtEnvironment("BD_DEBUG_MASK", DebugMask);
         SetCrtEnvironment("BD_DEBUG_FILE", _path);
     }
@@ -70,6 +83,7 @@ internal sealed class BdLogReader : IDisposable
     public void Start()
     {
         Stop();
+        _sessionStart = File.Exists(_path) ? new FileInfo(_path).Length : 0;
         _stop = new CancellationTokenSource();
         _ = FollowAsync(_stop.Token);
         _ = CheckLogAppearsAsync(_stop.Token);
@@ -85,6 +99,26 @@ internal sealed class BdLogReader : IDisposable
     public void Dispose()
     {
         Stop();
+    }
+
+    // What libbluray wrote since the last Start, as text; empty when the
+    // log can't be read.
+    public string ReadSession()
+    {
+        try
+        {
+            if (!File.Exists(_path)) return "";
+            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length <= _sessionStart) return "";
+            stream.Position = _sessionStart;
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _send(MessageLevel.Info, $"bd log not copied: {ex.Message}");
+            return "";
+        }
     }
 
     private static void SetCrtEnvironment(string name, string value)

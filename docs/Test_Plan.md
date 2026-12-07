@@ -225,7 +225,8 @@ Records backed up as `disc.json.before-groupC` (THE_CENTENNIAL, 1776).
   been processed before. Back it up again?" — No. Move 1776's backup logs aside; Backup on E:.
   Expect: no question, the backup starts; Cancel it (partial backup deleted). Logs and record put
   back.
-- **Result:** PASSED 2026-11-27
+- **Result:** PASSED 2026-11-27 (superseded by M-T2b: the question is now judged from Completed\
+  and the record, not the logs)
 
 ### C-T3 — Older backup already in Completed
 - **Description:** a disc backed up again after it was completed is listed, and Complete asks
@@ -1090,6 +1091,205 @@ loaded with the app's own DiscRecord class before handing over. 1SCORPION_KING_2
   (1972) - Director's Cut", "1776 (1972) - Privy", "1776 (1972) - Teaser"; buttons Cancel and
   Continue, Cancel accented. Cancel. Expect: nothing runs. Close.
 - **Result:** PASSED 2026-12-01
+
+## Group M — Ripping's shared log handler and the portable app (Step 5, Andy 2026-12-04)
+
+Rip logs move to one folder per disc, `<Backup>\Logs\<DISC>\`, one file per kind (backup,
+info, naming, player, rip; with Rip Verbose Logging also bd_debug and vlc), only ever added to,
+each session starting with a `==== <Kind> <date time> ====` line. One background writer (RipLog)
+writes them; nothing is written on the UI thread. Write Log Files off: nothing is written for Rip,
+as for Remux/Transcode. Verbose adds MakeMKV's raw lines (SINFO/TINFO/CINFO/DRV/PRGC/PRGT/TCOUNT),
+the player's Debug lines, bd_debug.log and vlc.log. Show Output (disc row right-click, and the new
+Window menu in Rip mode) shows a disc's job output, live, until the disc is next used. View log
+opens the disc's log folder, as Remux's View Log does; a red row with logging off shows Show
+Output instead. settings.json, crash.log and bd_debug.log live beside the exe. Help -> User Guide
+opens the wiki. Plan: Step 5 in Player_Integration_Plan.md.
+
+Setup (Claude, before the tests): THE_CENTENNIAL's and STAR TREK PICARD S1 D1's records copied to
+`disc.json.before-groupM`; Claude renames THE_CENTENNIAL's record aside where a test says so.
+
+### M-T8 — First start: settings beside the exe, at defaults
+- **Description:** settings.json is read from the exe's folder; the old one in AppData is not read,
+  so the first start is at defaults and asks for the tool paths (no conversion, Andy).
+- **Steps:** Build and run the Debug build. Expect: "Please set all tool paths before continuing."
+  then Preferences opens with empty tool paths. Cancel, then close the app. Claude checks
+  `bin\Debug\net10.0-windows\` and copies your old `%AppData%\TranscodeTools\settings.json` there
+  (test setup only, so the other tests have your paths and token). Run again. Expect: no prompt,
+  your paths in Preferences.
+- **Result:** PASSED 2026-12-04 (Preferences was filled in and saved on the first start: it wrote
+  settings.json beside the exe at defaults, AppData untouched; the old one was copied over it)
+
+### M-T9 — A folder the app can't write to
+- **Description:** the app checks it can write beside itself at start-up, and says so and closes
+  rather than failing to save every setting.
+- **Steps:** Copy the `bin\Debug\net10.0-windows` folder into `C:\Program Files\` (Explorer asks for
+  admin; allow it). Run `TranscodeTools.exe` from the copy (not as admin). Expect: "Can't Write to the
+  App's Folder", naming the folder, and the app closes. Delete the copy.
+- **Result:** PASSED 2026-12-04 (the folder's contents were copied into Program Files rather than
+  the folder itself; the expected message showed and the app closed)
+
+### M-T1 — Info run: one log per disc, raw lines dropped, Show Output live
+- **Description:** the info run writes `Logs\<DISC>\info.log` with a session header; MakeMKV's raw
+  lines are left out without verbose; Show Output follows the run live.
+- **Steps:** Preferences -> Logging: Write Log Files on, Rip Verbose Logging off. Claude renames
+  THE_CENTENNIAL's disc.json aside. Rip mode, Backup Directory F:\rips. Expect: THE_CENTENNIAL's
+  row runs its info run. While it runs, right-click its row -> Show Output. Expect: the menu reads
+  Show Output, View Log, Open Folder in Explorer, Cancel; a window "Output - THE_CENTENNIAL" adding
+  lines as MakeMKV prints them. When the row reads Ready, Claude checks
+  `F:\rips\Logs\THE_CENTENNIAL\info.log`: starts "==== Info", then "Disc: THE_CENTENNIAL", MSG
+  lines, the title contents lines; no SINFO/TINFO/CINFO/DRV lines.
+- **Result:** PASSED 2026-12-04 (info.log: one "==== Info" session, 25 lines, MSG lines and the
+  title contents, no raw lines). Andy: the output window needs a Close button; added 2026-12-04,
+  checked in M-T6.
+
+### M-T6 — Window menu, rolling output, the note
+- **Description:** the Window menu (Rip mode only) lists discs with output this session; the output
+  rolls, each job under its header (Andy, 2026-12-04: Load Disc no longer clears it); the window has
+  a Close button; a disc with nothing this session shows a note; View Log with no logs says why.
+- **Steps:** Rebuild. Claude moves THE_CENTENNIAL's disc.json aside so its info run reruns on
+  start. Run, Rip mode, F:\rips. When THE_CENTENNIAL reads Ready, right-click -> Show Output.
+  Expect: the first line "==== Info <date time> ====", then the info run's lines; a Close button at
+  the bottom right. Click Close. Window menu. Expect: "Output - THE_CENTENNIAL" (and no other disc).
+  Click it; leave the window open. Load Disc on THE_CENTENNIAL. Expect: the info lines stay, and
+  "==== Player <date time> ====" then "opened F:\rips\ISO\..." are added below. Press Esc in the
+  window. Expect: it closes. Right-click STAR TREK PICARD S1 D1 -> Show Output. Expect: "Nothing has
+  run for STAR TREK PICARD S1 D1 in this session. Output is kept only while the app is open. If
+  logging is enabled, earlier runs are in its logs: right-click the disc → View Log." Close it.
+  Right-click it -> View Log. Expect: a box "No logs were found for STAR TREK PICARD S1 D1. Logging
+  was not enabled when this disc was processed, or its logs have been deleted." Switch to Remux
+  mode. Expect: no Window menu. Back to Rip mode.
+- **Result:** PASSED 2026-12-04. Andy then asked for the note and View Log to check for
+  existing logs (four note endings; a warning box when opening logs with logging off), to be built
+  after M-T6b; the note step is re-run then.
+
+### M-T6b — Complete ends the disc's output
+- **Description:** marking a disc complete adds the Complete step to its output and starts a new,
+  empty one; an open window keeps the old one until closed (Andy, 2026-12-04).
+- **Steps:** (Follows M-T6.) Load Disc on THE_CENTENNIAL; name its shortest title (any name) and
+  Apply. Window menu -> Output - THE_CENTENNIAL; leave it open. Rip Disc; confirm (and Mark
+  complete). Expect: "==== Rip <date time> ====" and the rip's lines added below the earlier ones;
+  when it finishes, "==== Complete <date time> ====", "ISO moved: ...", "marked complete"; the row
+  leaves the list and the window still shows everything. Window menu. Expect: no THE_CENTENNIAL.
+  Close the window. Claude puts THE_CENTENNIAL back: the ISO to ISO\, the record from
+  disc.json.before-groupM, the ripped file aside.
+- **Result:** PASSED 2026-12-04 (put back: ISO to ISO\, record from disc.json.before-groupM, the
+  post-test record kept as disc.json.after-MT6b; the test rip's `F:\remux_test\Centennial (1978)
+  {tmdb-5608}\` folder, holding only it, deleted)
+
+### M-T6c — The note and View Log check for logs
+- **Description:** the note for a disc with nothing this session says whether it has logs, and with
+  logging off that no new ones are written; View Log with logs and logging off warns first, then
+  opens the folder (Andy, 2026-12-04).
+- **Steps:** Rebuild; run, Rip mode, F:\rips, Write Log Files on. Right-click THE_CENTENNIAL -> Show
+  Output. Expect the note ending "Earlier runs are in its logs: right-click the disc → View Log."
+  Close. Right-click STAR TREK PICARD S1 D1 -> Show Output. Expect it ending "No logs were found for
+  this disc." Close. Preferences -> Logging: Write Log Files off; OK. THE_CENTENNIAL -> Show Output.
+  Expect "...View Log. Logging is currently disabled, no new logs will be written." Close.
+  THE_CENTENNIAL -> View Log. Expect the box "Logging is currently disabled, no new logs will be
+  written."; OK; then Explorer opens `F:\rips\Logs\THE_CENTENNIAL`. PICARD -> Show Output. Expect
+  "...No logs were found for this disc. Logging is currently disabled, no new logs will be
+  written." Close. PICARD -> View Log. Expect the box "Logging is not enabled, so no logs will be
+  written for STAR TREK PICARD S1 D1. Turn on Write Log Files in Preferences → Logging." Preferences:
+  Write Log Files back on.
+- **Result:** PASSED 2026-12-04 (no log files changed while Write Log Files was off)
+
+### M-T1b — Player and naming logs
+- **Description:** player.log and naming.log go to the disc's folder, each session with its header;
+  without verbose the player's Debug lines are left out.
+- **Steps:** With THE_CENTENNIAL loaded, play a title from the menu until the Played box shows.
+  OK. Stop. Claude checks `Logs\THE_CENTENNIAL\player.log`: "==== Player", "opened", Info lines,
+  "Played:", "closed"; no "Debug" lines.
+- **Result:** PASSED 2026-12-04 (the session's "closed" line is written at Stop; checked after it)
+
+### M-T3 — A failed rip with logging on: View log
+- **Description:** a red row's link reads View log and opens the disc's log folder; rip.log and
+  naming.log are there.
+- **Steps:** Output Directory F:\remux_test. Load Disc on STAR TREK PICARD S1 D1. Find "Star Trek
+  Picard", pick the TV show, Season 1, Apply (Save). Rip Disc; confirm. Expect: title 11 (not
+  checkable) is rejected; the row turns red, "0 of 1 ripped, 1 failed", with View log at the right.
+  Click View log. Expect: Explorer at `F:\rips\Logs\STAR TREK PICARD S1 D1\` holding naming.log,
+  player.log and rip.log. Right-click the row -> View Log. Expect: the same folder. Claude checks
+  rip.log: "==== Rip", "title 11: REJECTED".
+- **Result:** PASSED 2026-12-07
+
+### M-T3b — A failed rip with logging off: Show Output, nothing written
+- **Description:** with Write Log Files off nothing is written for Rip; the red row's link reads
+  Show Output; View Log warns that logging is off, then opens the logs M-T3 wrote.
+- **Steps:** Preferences -> Logging: Write Log Files off. Expect: Rip Verbose Logging greyed. OK.
+  Rip Disc on STAR TREK PICARD S1 D1 again; confirm. Expect: red row, link "Show Output". Click it.
+  Expect: the output window with "REJECTED" for title 11, long lines wrapped (Andy, 2026-12-07). Right-click the row -> View Log. Expect: a
+  box "Logging is currently disabled, no new logs will be written." (M-T3 left logs), then Explorer
+  opens the disc's log folder. Claude checks rip.log did not grow. Preferences: Write
+  Log Files back on.
+- **Result:** PASSED 2026-12-07 (rip.log unchanged, one Rip session). The first try showed
+  M-T3's output then a Load Disc session, since the Rip Disc step was missed; redone. Wrapping not
+  seen: the app was not rebuilt after the change; checked in M-T4.
+
+### M-T4 — Verbose: raw lines in info.log
+- **Description:** with Rip Verbose Logging on, info.log also keeps MakeMKV's raw lines.
+- **Steps:** Preferences -> Logging: Write Log Files on, Rip Verbose Logging on. Claude renames
+  THE_CENTENNIAL's disc.json aside again. Pick F:\rips again in Backup Directory. Expect: the info
+  run runs. Claude checks info.log has a second "==== Info" session holding TINFO and SINFO lines.
+- **Result:** PASSED 2026-12-07 (the new session, the 4th in info.log, is 351 lines with 72 TINFO,
+  231 SINFO and 6 CINFO lines; the earlier ones without verbose are 25 lines each). Output window
+  wraps long lines (the change from M-T3b, now built). Record put back: the run's copy kept as
+  disc.json.after-MT4.
+
+### M-T5 — Verbose: player Debug lines, bd_debug.log and vlc.log
+- **Description:** verbose adds the player's Debug lines and the disc's own bd_debug.log and
+  vlc.log; the app-folder bd_debug.log is still cleared at start-up.
+- **Steps:** (verbose still on) Load Disc on BLUES_BROTHERS_DOM. Press a few arrow keys, play
+  something until the Played box. OK. Stop. Claude checks `Logs\BLUES_BROTHERS_DOM\`: player.log's
+  new session has "Debug" lines (navigate, title ->); vlc.log starts "==== VLC"; bd_debug.log starts
+  "==== libbluray" with libbluray's lines; and `bd_debug.log` beside the exe exists.
+- **Result:** PASSED 2026-12-07 (player.log 54 Debug lines among 176, ending "closed"; vlc.log
+  2,115 lines from "==== VLC"; bd_debug.log 1,142 lines from "==== libbluray", the disc's part of
+  the working file beside the exe, which exists)
+
+### M-T2 — Backup: backup.log and "processed before"
+- **Description:** a backup writes `Logs\<DISC>\backup.log`; with its ISO gone, its record still
+  makes "processed before" be asked.
+- **Steps:** Needs a disc in the drive (any you have to hand). Write Log Files on. Backup. Expect:
+  the backup runs and the disc's row appears and runs its info run. Claude checks
+  `Logs\<DISC>\backup.log` ("==== Backup", "Disc:", "Backup complete"), then moves the new ISO
+  aside. Backup again. Expect: "<DISC> has been processed before. Back it up again?" Cancel. Claude
+  moves the ISO back.
+- **Result:** PASSED 2026-12-07 (LOONEY_TUNES_GOLDEN_DISC_2, E:: backup.log one "==== Backup" session
+  ending "Backup complete"; the ISO moved back to ISO\)
+
+### M-T2b — "Processed before" with logging off
+- **Description:** "processed before" is judged from the backup in Completed\ or the disc's record,
+  not the logs, so it is asked with Write Log Files off (Andy, 2026-12-04).
+- **Steps:** 1776 in E: (ISO in Completed\, record in Rip\1776\). Preferences -> Logging: Write Log
+  Files off. Claude moves `Logs\1776\` aside. Backup on E:. Expect: "1776 has been processed
+  before. Back it up again?" Cancel. Claude moves 1776's disc.json aside (Completed\ ISO alone).
+  Backup on E:. Expect: the same question; Cancel. Claude puts the record back and moves the
+  Completed\ ISO aside (record alone). Backup on E:. Expect: the same question; Cancel. Claude
+  puts the ISO and logs back. Write Log Files back on.
+- **Result:** PASSED 2026-12-07 (all three rounds asked; 1776 had no log folder, so none was
+  moved; no Logs\1776\ written; ISO and record put back)
+
+### M-T10 — Remux logs unchanged
+- **Description:** Remux and Transcode still log to `<Output>\Logs\<timestamp>\<folder>\`.
+- **Steps:** Remux mode, Input F:\remux_test, Output F:\rips\remux_out_test. Run, tick one folder,
+  Start (Continue if asked to overwrite). Expect: it runs as before. Claude checks a new
+  `F:\rips\remux_out_test\Logs\<timestamp>\<folder>\<file>.log`.
+- **Result:** PASSED 2026-12-07 (Logs\20261207_123858\The Scorpion King (2002) {tmdb-9334}\ holds its .log,
+  header, command and Completed line as before; the folder moved to Completed\ and was put back)
+
+### M-T11 — Help -> User Guide
+- **Description:** opens the wiki (Andy, 2026-12-04).
+- **Steps:** Help -> User Guide. Expect: the browser opens github.com/asheimo/Transcode-Tools/wiki.
+- **Result:** PASSED 2026-12-07
+
+### M-T12 — Preferences: Cancel undoes the move box too
+- **Description:** ticking "Disable automatic move of completed folders" used to save every setting
+  at once, so Cancel afterwards left the changes in settings.json. The box now saves only with the
+  rest, on OK (Andy, 2026-12-07: fix it before testing).
+- **Steps:** Preferences -> Logging: change Folder History Size (e.g. 6 to 9). File Management tab: tick
+  "Disable automatic move of completed folders". Cancel. Close the app and start it again.
+  Expect: Preferences shows the old history size and the box unticked.
+- **Result:** PASSED 2026-12-07 (settings.json still 6 and the box off)
 
 ## Before this document
 

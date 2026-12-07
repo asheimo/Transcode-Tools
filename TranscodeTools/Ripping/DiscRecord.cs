@@ -35,11 +35,6 @@ public sealed class DiscRecord
 
     public DateTime CreatedUtc { get; set; }
 
-    // The log folder of the disc's last run, <Backup>\Logs\<timestamp>\<DISC>\,
-    // holding its backup.log and info.log. Naming and the player add their
-    // logs here.
-    public string? RunLogFolder { get; set; }
-
     // Set when the disc is marked complete, cleared by Edit. Only this
     // makes a disc Complete; the app never infers it.
     public bool Complete { get; set; }

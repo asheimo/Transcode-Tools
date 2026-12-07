@@ -9,7 +9,7 @@
 // It uses the user's own API Read
 // Access Token from Preferences, sent in the Authorization header
 // rather than in the address, so it never appears in a URL or a log.
-// The token lives in settings.json under %AppData%, never in the repo.
+// The token lives in settings.json beside the exe, never in the repo.
 //
 // TMDB's terms ask for their notice in the app; it is in the About box.
 // ============================================================

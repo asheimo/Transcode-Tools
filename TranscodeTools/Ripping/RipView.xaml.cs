@@ -10,8 +10,8 @@
 // arrow keys and Enter while it has focus (click it to give it focus);
 // each pick, once the disc is back on its menu, opens a Played box
 // with what the disc's record has from the info stage for the titles
-// played. Player messages go to player.log in the disc's run log
-// folder. The player is created the first time a disc is played,
+// played. Player messages go to the disc's player.log and output
+// (RipLog). The player is created the first time a disc is played,
 // closed when Rip mode is left, and disposed when the app closes.
 //
 // The title list (a DataGrid) is where titles are named. It has one row
@@ -133,12 +133,19 @@ public partial class RipView : UserControl
 
     // The player, created the first time a disc is played. The disc it is
     // playing, that disc's row (which turns red if the player fails), and
-    // the player.log its messages go to.
+    // the disc's player.log and, with verbose logging, vlc.log sessions
+    // (RipLog). VLC's messages arrive on its own threads, so _vlcLog is
+    // read once into a local before use.
     private DiscPlayer? _player;
     private DiscRecord? _playerDisc;
     private RipJob?     _playerJob;
-    private string?     _playerLogPath;
-    private readonly object _playerLogLock = new();
+    private RipLogSession? _playerLog;
+    private volatile RipLogSession? _vlcLog;
+
+    // Each disc's naming.log session, open from the first line written
+    // until its titles are cleared (Stop, another disc, a new Backup
+    // folder) or the app closes. Keyed by "<Backup>|<DISC>".
+    private readonly Dictionary<string, RipLogSession> _namingLogs = new(StringComparer.OrdinalIgnoreCase);
 
     // The close of the disc last played, still stopping VLC on a worker
     // thread (DiscPlayer.CloseAsync). Anything that needs the disc fully
@@ -149,8 +156,6 @@ public partial class RipView : UserControl
     // Each Load Disc takes a ticket; one that waited on a close and finds a
     // newer ticket was overtaken by another Load Disc and opens nothing.
     private int _playTicket;
-
-    private const string PlayerLogFileName = "player.log";
 
     // Whether the player has the keys (its border is green). Cleared only
     // when focus moves to another control in the main window
@@ -185,6 +190,12 @@ public partial class RipView : UserControl
         ListFill.Attach(DriveList, DriveDiscColumn);
         ListFill.Attach(JobList, JobStatusColumn);
         ClearTitles(SelectDiscText);
+
+        // A Rip log that can't be written stops nothing; the status line
+        // says which file, once (RipLogWriter, on its own thread).
+        RipLogWriter.Failed += (path, message) => Dispatcher.BeginInvoke(() =>
+            StatusText.Text = $"{Path.GetFileName(path)} for {Path.GetFileName(Path.GetDirectoryName(path))} " +
+                              $"could not be written: {message}");
 
         // Leaving Rip mode stops the disc; closing the app releases VLC
         // (MainWindow.OnClosing calls ReleasePlayerAsync).
@@ -319,6 +330,7 @@ public partial class RipView : UserControl
     private void LoadDiscs()
     {
         ClearTitles(SelectDiscText);
+        CloseNamingLogs();
         _records.Clear();
 
         var problems = new List<string>();
@@ -461,8 +473,8 @@ public partial class RipView : UserControl
         // A disc seen before: asked on what is actually on disk. No stops
         // and nothing is deleted. Yes to Overwrite deletes the old ISO only
         // after the space check below has passed. "Processed before" is
-        // judged from the disc's backup logs, so a disc whose ISO went to
-        // Completed\ is still asked about; once its logs are purged it isn't.
+        // judged from its backup in Completed\ or its record (DiscStore.
+        // ProcessedBefore), so it is asked with Write Log Files off too.
         bool overwrite = false;
         if (DiscStore.BackupExists(isoPath))
         {
@@ -473,7 +485,7 @@ public partial class RipView : UserControl
             }
             overwrite = true;
         }
-        else if (DiscStore.HasBackupLog(backupFolder, name))
+        else if (DiscStore.ProcessedBefore(backupFolder, name))
         {
             if (!Confirm($"{name} has been processed before. Back it up again?", "Backup", "Back up again", cancelIsDefault: true))
             {
@@ -523,9 +535,14 @@ public partial class RipView : UserControl
         // A backup of a disc seen before redoes everything after it: its row
         // leaves the jobs list and its record is deleted now, so neither
         // shows the previous run's results while the new backup runs. A
-        // row comes back, ready, when the new backup completes.
+        // row comes back, ready, when the new backup completes, carrying on
+        // the disc's output (it rolls; only Complete starts a new one).
+        JobOutput? earlierOutput = null;
         if (FindJob(name, backupFolder) is { } oldJob)
+        {
+            earlierOutput = oldJob.Output;
             Jobs.Remove(oldJob);
+        }
         try
         {
             DiscStore.DeleteRecord(backupFolder, name);
@@ -556,11 +573,11 @@ public partial class RipView : UserControl
             return;
         }
 
-        // The backup starts the disc's run: its log folder holds backup.log,
-        // and the info job that follows writes info.log beside it.
-        var runLogFolder = DiscStore.RunLogFolder(backupFolder, DateTime.Now, name);
-        var logPath      = System.IO.Path.Combine(runLogFolder, BackupJob.LogFileName);
-        drive.BeginBackup(name, logPath);
+        // The backup's lines go to the disc's backup.log (with Write Log
+        // Files on) and to the drive's output, which the disc's row takes
+        // over once the backup succeeds.
+        drive.BeginBackup(name, backupFolder, RipLog.Enabled);
+        using var log = RipLog.Open(backupFolder, name, RipLogKind.Backup, drive.Output);
         StatusText.Text = $"Backing up {name} from {drive.Letter}.";
 
         // Progress is created here, on the UI thread, so its callbacks
@@ -573,11 +590,11 @@ public partial class RipView : UserControl
         try
         {
             await Task.Run(() => BackupJob.RunAsync(
-                makeMkv, drive.Letter, name, isoPath, logPath, progress, drive.BackupToken));
+                makeMkv, drive.Letter, name, isoPath, log, progress, drive.BackupToken));
 
             drive.FinishBackup(DriveState.Done);
-            var job = AddOrResetJob(name, drive.Letter, backupFolder);
-            job.RunLogFolder = runLogFolder;
+            var job = AddOrResetJob(name, drive.Letter, backupFolder, earlierOutput);
+            job.Output.AddRange(drive.Output);
             StatusText.Text = $"{name} backed up to {isoPath}.";
             App.Forget(RunInfoJobAsync(job));
         }
@@ -589,7 +606,9 @@ public partial class RipView : UserControl
         catch (Exception ex) when (ex is MakeMkvException or IOException or UnauthorizedAccessException)
         {
             // Every failure is visible and carries the program's own
-            // message rather than a house one that hides it.
+            // message rather than a house one that hides it. BackupJob logs
+            // MakeMKV's failures itself; a file error is logged here.
+            if (ex is not MakeMkvException) log.WriteLine($"Failed: {ex.Message}");
             drive.FinishBackup(DriveState.Failed);
             StatusText.Text = $"{name} backup failed: {ex.Message}";
         }
@@ -660,15 +679,48 @@ public partial class RipView : UserControl
     private void ShowMessage(string text, string caption, DialogIcon icon) =>
         MessageDialog.Show(Window.GetWindow(this), text, caption, icon);
 
+    // A failed backup's Log button: the disc's log folder when the backup
+    // was logged, as View log on a disc row; otherwise its output.
     private void OpenBackupLog(OpticalDriveRow drive)
     {
-        if (drive.LogPath is not { } path || !File.Exists(path))
+        if (drive.BackupLogged)
+            OpenLogFolder(drive.BackupFolder, drive.BackupDisc);
+        else
+            ShowOutput(drive.Output);
+    }
+
+    // Opens <Backup>\Logs\<DISC>\ in Explorer, as Remux's View Log opens its
+    // run's log folder (group M: the same experience in every mode).
+    // With nothing to open, says why in a box rather than the status
+    // line, so it isn't missed (Andy, 2026-12-04). The app can't tell
+    // why logs are missing, so the box gives both reasons. Logs that
+    // exist with logging off open after a box saying no new ones are
+    // being written; the box comes first so Explorer doesn't hide it.
+    private void OpenLogFolder(string backupFolder, string disc)
+    {
+        var folder = RipLog.Folder(backupFolder, disc);
+        if (!RipLog.HasLogs(backupFolder, disc))
         {
-            StatusText.Text = $"No backup log was written for {drive.BackupDisc}.";
+            ShowMessage(RipLog.Enabled
+                    ? $"No logs were found for {disc}. Logging was not enabled when this disc was processed, or its logs have been deleted."
+                    : $"Logging is not enabled, so no logs will be written for {disc}. Turn on Write Log Files in Preferences → Logging.",
+                "View Log", DialogIcon.Information);
             return;
         }
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        if (!RipLog.Enabled)
+            ShowMessage(RipLog.DisabledWarning, "View Log", DialogIcon.Information);
+        Process.Start("explorer.exe", $"\"{folder}\"");
     }
+
+    // Opens a disc's output window, or brings it forward.
+    public void ShowOutput(JobOutput output) => OutputWindow.Show(Window.GetWindow(this), output);
+
+    // Everything Show Output can open, for the Window menu: each disc with
+    // output, and a failed backup's output while its drive row holds it.
+    public List<JobOutput> OutputSources() =>
+        Jobs.Where(j => j.Output.Count > 0).Select(j => j.Output)
+            .Concat(Drives.Where(d => d.State == DriveState.Failed && d.Output.Count > 0).Select(d => d.Output))
+            .ToList();
 
     private async Task EjectAsync(OpticalDriveRow drive)
     {
@@ -708,6 +760,8 @@ public partial class RipView : UserControl
         }
         else
         {
+            // Load Disc uses the disc again: its last result is cleared.
+            // Its output rolls on; the player's session adds its own header.
             job.ClearResult();
             await OpenTitlesAsync(job);
         }
@@ -733,16 +787,29 @@ public partial class RipView : UserControl
             job.Cancel();
     }
 
-    // View log on a red disc row: opens the log that holds the failure.
-    private void ViewLog_Click(object sender, RoutedEventArgs e)
+    // The link on a red disc row: View log opens the disc's log folder;
+    // Show Output (Write Log Files off) its output.
+    private void FailureLink_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkContentElement)?.DataContext is not RipJob { ErrorLog: { } path }) return;
-        if (!File.Exists(path))
-        {
-            StatusText.Text = $"{path} was not found.";
-            return;
-        }
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        if ((sender as FrameworkContentElement)?.DataContext is not RipJob job) return;
+        if (job.FailureLinkText == "View log")
+            OpenLogFolder(job.BackupFolder, job.Disc);
+        else
+            ShowOutput(job.Output);
+    }
+
+    // Right-click on a disc row: Show Output, and View Log, which is always
+    // on the menu (OpenLogFolder says why when there is nothing to open).
+    private void ShowOutput_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is RipJob job)
+            ShowOutput(job.Output);
+    }
+
+    private void ViewLogMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is RipJob job)
+            OpenLogFolder(job.BackupFolder, job.Disc);
     }
 
     // Lists the disc's titles below and selects its row, so the row shows
@@ -815,12 +882,12 @@ public partial class RipView : UserControl
 
     // A backup of a disc that already has a row resets that row rather
     // than adding a second one for the same backup.
-    private RipJob AddOrResetJob(string disc, string drive, string backupFolder)
+    private RipJob AddOrResetJob(string disc, string drive, string backupFolder, JobOutput? output)
     {
         var existing = FindJob(disc, backupFolder);
         if (existing != null && !existing.IsRunning)
             Jobs.Remove(existing);
-        var job = new RipJob(disc, drive, backupFolder);
+        var job = new RipJob(disc, drive, backupFolder, output);
         AddJob(job);
         return job;
     }
@@ -868,10 +935,6 @@ public partial class RipView : UserControl
     {
         var backup = DiscStore.IsoPath(job.BackupFolder, job.Disc);
 
-        // info.log once MakeMKV's info run has started writing it: a failure
-        // before then (the DVD title table) is not in it, so has no View log.
-        string? infoLogStarted = null;
-
         if (_busyIsos.Contains(backup))
         {
             job.Status = $"{job.Disc} is already being read.";
@@ -895,6 +958,7 @@ public partial class RipView : UserControl
         // UI thread and can touch the job's bindings.
         var progress = new Progress<string>(message => job.Status = message);
 
+        using var log = RipLog.Open(job.BackupFolder, job.Disc, RipLogKind.Info, job.Output);
         try
         {
             var record = new DiscRecord
@@ -907,14 +971,8 @@ public partial class RipView : UserControl
             if (!record.BluRay)
                 record.Titles = await ReadDvdTitlesAsync(job, backup);
 
-            // Beside backup.log when the backup just ran; a row rebuilt from
-            // disk starts a run folder of its own.
-            record.RunLogFolder = job.RunLogFolder ?? DiscStore.RunLogFolder(job.BackupFolder, DateTime.Now, job.Disc);
-            var infoLog = System.IO.Path.Combine(record.RunLogFolder, MakeMkvInfo.LogFileName);
-
             job.Status = "running MakeMKV info";
-            infoLogStarted = infoLog;
-            await Task.Run(() => MakeMkvInfo.RunAsync(makeMkv, mkvMerge, backup, infoLog, record, progress, job.Token));
+            await Task.Run(() => MakeMkvInfo.RunAsync(makeMkv, mkvMerge, backup, log, record, progress, job.Token));
             await Task.Run(() => DiscStore.Save(job.BackupFolder, record));
 
             job.Step = NextStep(record);
@@ -931,7 +989,10 @@ public partial class RipView : UserControl
             // Every failure is visible and carries the program's own
             // message rather than a house one that hides it. Anything else
             // is a bug and goes to the app's unexpected-error handler.
-            job.Fail(ex.Message, infoLogStarted);
+            // MakeMkvInfo logs MakeMKV's failures itself; anything before
+            // or after MakeMKV (the DVD title table, saving) is logged here.
+            if (ex is not MakeMkvException) log.WriteLine($"Failed: {ex.Message}");
+            job.Fail(ex.Message);
         }
         finally
         {
@@ -1111,6 +1172,7 @@ public partial class RipView : UserControl
     // No disc's titles: the list area says why, and the player stops.
     private void ClearTitles(string message)
     {
+        if (_selectedDisc is { } shown) CloseNamingLog(shown);
         _selectedDisc = null;
         _identity     = null;
         TitleRows.Clear();
@@ -1774,19 +1836,35 @@ public partial class RipView : UserControl
     }
 
     // Adds lines to the disc's naming.log once what they record has been
-    // saved. A log that can't be written undoes nothing; the status line
-    // says so.
+    // saved. The lines are written in the background (RipLog); a log that
+    // can't be written undoes nothing, and the status line says so.
     private void WriteNamingLog(DiscRecord disc, IEnumerable<string> lines)
     {
-        try
-        {
-            foreach (var line in lines)
-                TitleNaming.Log(disc, _backupFolder, line);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            StatusText.Text += $" naming.log could not be written: {ex.Message}";
-        }
+        var log = NamingLog(disc);
+        foreach (var line in lines)
+            log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {line}");
+    }
+
+    // The disc's naming session, opened on its first line.
+    private RipLogSession NamingLog(DiscRecord disc)
+    {
+        var key = $"{_backupFolder}|{disc.Name}";
+        if (!_namingLogs.TryGetValue(key, out var log))
+            _namingLogs[key] = log = RipLog.Open(_backupFolder, disc.Name, RipLogKind.Naming, output: null);
+        return log;
+    }
+
+    private void CloseNamingLog(DiscRecord disc)
+    {
+        var key = $"{_backupFolder}|{disc.Name}";
+        if (!_namingLogs.Remove(key, out var log)) return;
+        log.Dispose();
+    }
+
+    private void CloseNamingLogs()
+    {
+        foreach (var log in _namingLogs.Values) log.Dispose();
+        _namingLogs.Clear();
     }
 
     // After naming, the disc's row shows its new counts and next step.
@@ -1928,17 +2006,9 @@ public partial class RipView : UserControl
                        (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
         if (!Confirm(question, "Rip Disc", "Confirm", cancelIsDefault: true)) return;
 
-        string logPath;
-        try
-        {
-            logPath = Path.Combine(TitleNaming.LogFolder(disc, backupFolder), MakeMkvRip.LogFileName);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            job.Fail($"Rip failed: {ex.Message}", null);
-            StatusText.Text = $"{disc.Name}: Rip failed: {ex.Message}";
-            return;
-        }
+        // The rip's lines go to the disc's rip.log and, under their own
+        // header, its output.
+        using var log = RipLog.Open(backupFolder, disc.Name, RipLogKind.Rip, job.Output);
 
         // The rip clears the disc's titles, as Stop does (Andy, 2026-12-01);
         // clicking its row lists them again, locked, to watch the rip.
@@ -1993,7 +2063,7 @@ public partial class RipView : UserControl
         job.Status = $"(1/{items.Count}) opening";
         try
         {
-            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, disc, backup, output, logPath, items,
+            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, disc, backup, output, log, items,
                 progress, TitleDone, job.Token));
         }
         catch (OperationCanceledException)
@@ -2023,18 +2093,19 @@ public partial class RipView : UserControl
         }
         if (error != null)
         {
-            job.Fail(error, AppendRipLog(logPath, $"Failed: {error}"));
+            log.WriteLine();
+            log.WriteLine($"Failed: {error}");
+            job.Fail(error);
             UpdateForJob(disc);
             StatusText.Text = $"{disc.Name}: Rip failed: {error}";
             return;
         }
         if (failed.Count > 0)
         {
-            job.Fail($"{ripped.Count} of {items.Count} ripped, {failed.Count} failed",
-                     File.Exists(logPath) ? logPath : null);
+            job.Fail($"{ripped.Count} of {items.Count} ripped, {failed.Count} failed");
             UpdateForJob(disc);
             StatusText.Text = $"{disc.Name} is not complete: {failed.Count} of {items.Count} titles failed " +
-                              "(View log on its row has why). Rip Disc again rips only the titles not yet ripped.";
+                              $"({job.FailureLinkText} on its row has why). Rip Disc again rips only the titles not yet ripped.";
             return;
         }
 
@@ -2054,21 +2125,6 @@ public partial class RipView : UserControl
         StatusText.Text = text;
         if (ShowCompleteMessages)
             ShowMessage(text, "Rip Disc", DialogIcon.Information);
-    }
-
-    // Adds a line to rip.log after the rip has closed it; the log's path, or
-    // null when it can't be written.
-    private static string? AppendRipLog(string logPath, string line)
-    {
-        try
-        {
-            File.AppendAllText(logPath, $"{Environment.NewLine}{line}{Environment.NewLine}");
-            return logPath;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     // The movies Rip Disc is about to rip with no TMDB match, one line each:
@@ -2147,9 +2203,20 @@ public partial class RipView : UserControl
             return false;
         }
 
-        WriteNamingLog(disc, moveIso
+        var completeLines = moveIso
             ? new[] { $"ISO moved: {iso} -> {completed}", "marked complete" }
-            : new[] { "marked complete" });
+            : new[] { "marked complete" };
+        WriteNamingLog(disc, completeLines);
+
+        // Complete ends the disc's output: the old one gets the Complete
+        // step as its last lines, and the disc starts a new one. A window
+        // showing the old one keeps it until it is closed (Andy, 2026-12-04).
+        if (job != null)
+        {
+            job.Output.Add(RipLog.HeaderLine("Complete"));
+            foreach (var line in completeLines) job.Output.Add(line);
+            job.NewOutput();
+        }
 
         if (moveIso)
         {
@@ -2165,19 +2232,11 @@ public partial class RipView : UserControl
     }
 
     // A disc that could not be marked complete: the reason goes to its
-    // naming.log, beside the "marked complete" lines, and its row turns red
-    // with View log on that log (none when it can't be written).
+    // naming.log, beside the "marked complete" lines, and its row turns red.
     private void FailComplete(DiscRecord disc, string reason)
     {
-        string? log = null;
-        try
-        {
-            TitleNaming.Log(disc, _backupFolder, $"not marked complete: {reason}");
-            log = Path.Combine(TitleNaming.LogFolder(disc, _backupFolder), TitleNaming.LogFileName);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-
-        FindJob(disc.Name, _backupFolder)?.Fail($"Not marked complete: {reason}", log);
+        WriteNamingLog(disc, new[] { $"not marked complete: {reason}" });
+        FindJob(disc.Name, _backupFolder)?.Fail($"Not marked complete: {reason}");
         StatusText.Text = $"{disc.Name} was not marked complete: {reason}";
     }
 
@@ -2245,19 +2304,19 @@ public partial class RipView : UserControl
             return;
         }
 
-        string logPath;
         try
         {
-            logPath = System.IO.Path.Combine(TitleNaming.LogFolder(disc, job.BackupFolder), PlayerLogFileName);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            ShowPlayerPlaceholder($"{job.Disc} was not played: its log folder could not be made: {ex.Message}");
-            return;
-        }
-
-        try
-        {
+            // VLC fixes whether it logs its debug messages when it starts, so
+            // a player made before verbose Rip logging was switched on or off
+            // is replaced, once the disc before has finished stopping.
+            if (_player is { } old && old.DebugLogs != RipLog.Verbose)
+            {
+                await _playerClosing;
+                if (ticket != _playTicket) return;
+                PlayerVideo.MediaPlayer = null;
+                old.Dispose();
+                _player = null;
+            }
             _player ??= CreatePlayer();
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
@@ -2281,9 +2340,10 @@ public partial class RipView : UserControl
         await _playerClosing;
         if (ticket != _playTicket) return;
 
-        _playerDisc    = disc;
-        _playerJob     = job;
-        _playerLogPath = logPath;
+        _playerDisc = disc;
+        _playerJob  = job;
+        _playerLog  = RipLog.Open(job.BackupFolder, job.Disc, RipLogKind.Player, job.Output);
+        _vlcLog     = _player.DebugLogs ? RipLog.Open(job.BackupFolder, job.Disc, RipLogKind.Vlc, output: null) : null;
         WritePlayerLog($"opened {backup}");
         job.IsPlaying = true;
         _player.Open(backup);
@@ -2293,8 +2353,15 @@ public partial class RipView : UserControl
 
     private DiscPlayer CreatePlayer()
     {
-        var player = new DiscPlayer();
-        player.Message      += (level, text) => WritePlayerLog($"{level,-5} {text}");
+        var player = new DiscPlayer(debugLogs: RipLog.Verbose);
+        // Debug lines (every key, title and chapter change) only with
+        // verbose logging; Info lines always.
+        player.Message      += (level, text) =>
+        {
+            if (level == MessageLevel.Debug && _playerLog is not { Verbose: true }) return;
+            WritePlayerLog($"{level,-5} {text}");
+        };
+        player.VlcLog       += line => _vlcLog?.WriteLine(line);
         player.BackOnMenu   += ShowPlayed;
         player.Failed       += PlayerFailed;
         player.TitlesListed += OnPlayerStarted;
@@ -2317,23 +2384,33 @@ public partial class RipView : UserControl
 
     // Stops the disc and empties the panel. Safe with nothing playing. The
     // panel empties at once; VLC finishes stopping in _playerClosing.
+    // With verbose logging, libbluray's lines for the disc are copied into
+    // its bd_debug.log once VLC has stopped.
     private void ClosePlayer()
     {
         if (_playerDisc != null) WritePlayerLog("closed");
+        var bdLogTo = _playerJob is { } playing && _playerLog is { Verbose: true }
+            ? (playing.BackupFolder, playing.Disc)
+            : ((string, string)?)null;
         if (_player is { } player)
-            _playerClosing = CloseAfter(_playerClosing, player);
+            _playerClosing = CloseAfter(_playerClosing, player, bdLogTo);
         _playerHasKeys = false;
         if (_playerJob != null) _playerJob.IsPlaying = false;
-        _playerDisc    = null;
-        _playerJob     = null;
-        _playerLogPath = null;
+        _playerDisc = null;
+        _playerJob  = null;
+        _playerLog?.Dispose();
+        _playerLog = null;
+        _vlcLog?.Dispose();
+        _vlcLog = null;
         ShowPlayerPlaceholder(NoDiscPlayingText);
     }
 
-    private static async Task CloseAfter(Task previous, DiscPlayer player)
+    private static async Task CloseAfter(Task previous, DiscPlayer player, (string BackupFolder, string Disc)? bdLogTo)
     {
         await previous;
-        await player.CloseAsync();
+        var bdText = await player.CloseAsync();
+        if (bdLogTo is { } to)
+            RipLog.AppendBlock(to.BackupFolder, to.Disc, RipLogKind.BdDebug, bdText);
     }
 
     // Whether VLC is still held, so the app must release it before closing.
@@ -2364,26 +2441,10 @@ public partial class RipView : UserControl
         PlayerCover.Visibility = Visibility.Visible;
     }
 
-    // player.log sits in the disc's run log folder, beside backup.log,
-    // info.log and naming.log (TitleNaming.LogFolder). A log that can't be
-    // written stops player logging for this disc rather than failing on
-    // every line, and the status line says so.
-    private void WritePlayerLog(string line)
-    {
-        lock (_playerLogLock)
-        {
-            if (_playerLogPath == null) return;
-            try
-            {
-                File.AppendAllText(_playerLogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {line}{Environment.NewLine}");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _playerLogPath = null;
-                StatusText.Text = $"player.log could not be written, so player logging stopped for this disc: {ex.Message}";
-            }
-        }
-    }
+    // The disc's player.log session (RipLog), and its output. Written in
+    // the background, so the player never waits on the disk.
+    private void WritePlayerLog(string line) =>
+        _playerLog?.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {line}");
 
     // Click the player to give it the keys. The click lands on the overlay
     // VideoView keeps above VLC's own window, so both it and the frame
@@ -2575,7 +2636,7 @@ public partial class RipView : UserControl
     {
         WritePlayerLog($"failed: {ex}");
         if (_playerJob is not { } job) return;
-        job.Fail($"Player: {ex.Message}", _playerLogPath);
+        job.Fail($"Player: {ex.Message}");
     }
 }
 
@@ -2634,9 +2695,12 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
 
     public DriveState State { get; private set; } = DriveState.Idle;
 
-    // The disc the last backup was of, and its log.
-    public string  BackupDisc { get; private set; } = "";
-    public string? LogPath    { get; private set; }
+    // The disc the last backup was of, the Backup folder it went to,
+    // whether it was logged (Write Log Files was on), and its output.
+    public string    BackupDisc   { get; private set; } = "";
+    public string    BackupFolder { get; private set; } = "";
+    public bool      BackupLogged { get; private set; }
+    public JobOutput Output       { get; private set; } = new("", "");
 
     private CancellationTokenSource? _backupCancel;
     public CancellationToken BackupToken => _backupCancel?.Token ?? CancellationToken.None;
@@ -2668,10 +2732,12 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
         Changed();
     }
 
-    public void BeginBackup(string discName, string logPath)
+    public void BeginBackup(string discName, string backupFolder, bool logged)
     {
         BackupDisc    = discName;
-        LogPath       = logPath;
+        BackupFolder  = backupFolder;
+        BackupLogged  = logged;
+        Output        = new JobOutput(discName, backupFolder);
         _progress     = 0;
         _backupCancel = new CancellationTokenSource();
         State         = DriveState.BackingUp;
@@ -2707,7 +2773,9 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
     {
         DriveState.BackingUp => $"Backing up {BackupDisc}: {Progress:P0}. Click to cancel.",
         DriveState.Done      => $"Eject {BackupDisc}.",
-        DriveState.Failed    => $"The backup of {BackupDisc} failed. Open its log.",
+        DriveState.Failed    => BackupLogged
+                                    ? $"The backup of {BackupDisc} failed. Open its log folder."
+                                    : $"The backup of {BackupDisc} failed. Show its output.",
         _                    => HasDisc ? $"Back up {Label}." : "No disc in this drive.",
     };
 

@@ -213,6 +213,7 @@ public partial class MainWindow : Window
 
         RunMenuItem.Visibility  = fileOnly;
         RunSeparator.Visibility = fileOnly;
+        WindowMenu.Visibility   = ripOnly;
 
         // Rip's Input is where new backups are written, so it is named Backup.
         OpenInputMenuItem.Header         = rip ? "Open Backup Directory" : "Open Input Directory";
@@ -2865,6 +2866,42 @@ public partial class MainWindow : Window
     }
 
     private void Preferences_Click(object sender, RoutedEventArgs e) => OpenPreferences();
+
+    // Window menu (Rip mode): one Show Output item per disc with output,
+    // listed afresh each time the menu opens (group M).
+    private void WindowMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, WindowMenu)) return;
+        WindowMenu.Items.Clear();
+        var sources = RipContent.OutputSources();
+        if (sources.Count == 0)
+        {
+            WindowMenu.Items.Add(new MenuItem { Header = "No output yet", IsEnabled = false });
+            return;
+        }
+        foreach (var output in sources)
+        {
+            var item = new MenuItem { Header = $"Output - {output.Name}" };
+            item.Click += (_, _) => RipContent.ShowOutput(output);
+            WindowMenu.Items.Add(item);
+        }
+    }
+
+    // Help -> User Guide: the wiki on GitHub, in the browser (Andy, 2026-12-04).
+    private const string UserGuideUrl = "https://github.com/asheimo/Transcode-Tools/wiki";
+
+    private void UserGuide_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(UserGuideUrl) { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            MessageBox.Show(this, $"The user guide could not be opened:\n{ex.Message}\n\n{UserGuideUrl}",
+                "User Guide", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     private void Run_Click(object sender, RoutedEventArgs e)
     {

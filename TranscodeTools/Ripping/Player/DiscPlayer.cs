@@ -21,8 +21,6 @@ public sealed class DiscPlayer : IDisposable
 {
     private readonly LibVLC _libVLC;
     private readonly SynchronizationContext _ui;
-    private readonly string? _debugLogPath;
-    private readonly object _logLock = new();
     private readonly BdLogReader _bdLog;
     private readonly Dictionary<int, string> _titleNames = new();
     private IDiscPicks? _picks;
@@ -31,33 +29,36 @@ public sealed class DiscPlayer : IDisposable
     public MediaPlayer MediaPlayer { get; }
     public DiscType DiscType { get; private set; }
 
+    // Whether VLC was started with its debug messages on (verbose Rip
+    // logging). VLC fixes this when it starts, so a change means a new
+    // player (RipView.PlayDiscAsync).
+    public bool DebugLogs { get; }
+
     public event Action<PickResult>? BackOnMenu;
     // VLC's title list has been read, with its count (the probe's "N titles", title 0 the menu)
     public event Action<int>? TitlesListed;
     public event Action<MessageLevel, string>? Message;
     // Pick tracking stopped on an error it can't recover from (BdLogReader); raised on the UI thread
     public event Action<Exception>? Failed;
+    // One line of VLC's own log, with DebugLogs on; raised on VLC's threads.
+    public event Action<string>? VlcLog;
 
-    public DiscPlayer(string? debugLogPath = null)
+    public DiscPlayer(bool debugLogs)
     {
         _ui = SynchronizationContext.Current
             ?? throw new InvalidOperationException("DiscPlayer must be created on the UI Thread.");
-        _debugLogPath = debugLogPath;
-        // libbluray's debug log goes in the app's data folder: the exe's own
-        // folder can't be written once the app is installed under Program
-        // Files. libbluray takes the path as ANSI text (BdLogReader), so a
-        // user folder name outside the system code page would not reach it.
-        Directory.CreateDirectory(App.DataFolder);
+        DebugLogs = debugLogs;
+        // libbluray's debug log goes in the app's folder, beside the exe (the
+        // app is portable, group M). libbluray takes the path as ANSI text
+        // (BdLogReader), so a folder name outside the system code page would
+        // not reach it.
         _bdLog = new BdLogReader(Path.Combine(App.DataFolder, "bd_debug.log"), SendMessage);
         _bdLog.Failed += ex => Failed?.Invoke(ex);
 
         Core.Initialize(FindLibVlcFolder());
-        _libVLC = new LibVLC(enableDebugLogs: debugLogPath != null, "--no-audio");
-        if (debugLogPath != null)
-        {
-            File.Delete(debugLogPath);
+        _libVLC = new LibVLC(enableDebugLogs: debugLogs, "--no-audio");
+        if (debugLogs)
             _libVLC.Log += LibVLC_Log;
-        }
         MediaPlayer = new MediaPlayer(_libVLC)
         {
             EnableMouseInput = false // every disc is driven by keys, so Enter is the one way to start a title
@@ -90,20 +91,23 @@ public sealed class DiscPlayer : IDisposable
     }
 
     // Ends the open disc: playback stops, the Blu-ray log reader stops and the disc's pick tracking is
-    // dropped, so the next Open starts clean. Safe to call with no disc open.
+    // dropped, so the next Open starts clean. Safe to call with no disc open. Returns what libbluray
+    // logged for the disc (empty for a DVD), for the disc's bd_debug.log.
     // VLC's Stop runs on a worker thread: stopping closes VLC's video window,
     // which the UI thread owns, so a Stop called on the UI thread can wait
     // forever for the UI thread to answer (the Rip view froze that way on
     // 2026-11-26, switching from BLUES_BROTHERS_DOM to Picard). The rest
     // runs back on the caller's (UI) thread once the stop is done. Open only
     // after the returned task has finished.
-    public async Task CloseAsync()
+    public async Task<string> CloseAsync()
     {
         await Task.Run(() => MediaPlayer.Stop());
         _bdLog.Stop();
+        var bluRay = _picks is BluRayPicks;
         _picks?.Dispose();
         _picks = null;
         _titleNames.Clear();
+        return bluRay ? _bdLog.ReadSession() : "";
     }
 
     // Skips the playing Blu-ray playlist to 1 s before its end. No key is mapped to it yet.
@@ -141,13 +145,8 @@ public sealed class DiscPlayer : IDisposable
         _libVLC.Dispose();
     }
 
-    private void LibVLC_Log(object? sender, LogEventArgs e)
-    {
-        lock (_logLock)
-        {
-            File.AppendAllText(_debugLogPath!, $"{DateTime.Now:HH:mm:ss.fff} {e.Level}: {e.Message}{Environment.NewLine}");
-        }
-    }
+    private void LibVLC_Log(object? sender, LogEventArgs e) =>
+        VlcLog?.Invoke($"{DateTime.Now:HH:mm:ss.fff} {e.Level}: {e.Message}");
 
     private void MediaPlayer_Playing(object? sender, EventArgs e)
     {

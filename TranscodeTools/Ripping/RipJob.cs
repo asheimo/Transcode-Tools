@@ -9,10 +9,14 @@
 // RipView.RebuildJobs). The row shows Ready or Active (in the player)
 // and one
 // button: Load Disc / Stop, or Cancel while the disc's job runs. A
-// failure turns the row red, its message in Status with View log beside
-// it when a log holds the details (ErrorLog; Andy, 2026-12-01: the red
-// row replaces the failure message boxes). Step is the disc's next step
-// (Info, Naming, then Complete).
+// failure turns the row red, its message in Status with a link beside it
+// (Andy, 2026-12-01: the red row replaces the failure message boxes):
+// View log, opening the disc's log folder, with Write Log Files on; Show
+// Output with it off (group M, the same as Remux's Run window). Step is
+// the disc's next step (Info, Naming, then Complete).
+//
+// Output holds what the disc's jobs printed, for Show Output (JobOutput,
+// RipLog.cs).
 //
 // The info job runs by itself after a backup, and on a Backup folder
 // load for a disc whose info never finished: for a DVD the title table
@@ -40,17 +44,23 @@ public sealed class RipJob : INotifyPropertyChanged
     // because the view's Backup folder can be changed while it runs.
     public string BackupFolder { get; }
 
-    // The log folder of the run the backup started, so the info job's log
-    // lands beside backup.log. Null for a row rebuilt from disk; its info
-    // job then starts a run folder of its own.
-    public string? RunLogFolder { get; set; }
-
-    public RipJob(string disc, string drive, string backupFolder)
+    // `output`: the disc's output so far, when a backup done again
+    // replaces its row.
+    public RipJob(string disc, string drive, string backupFolder, JobOutput? output = null)
     {
         Disc         = disc;
         Drive        = drive;
         BackupFolder = backupFolder;
+        Output       = output ?? new JobOutput(disc, backupFolder);
     }
+
+    // What the disc's backup, info run, player and rip printed this
+    // session (JobOutput). It rolls; a backup done again carries it on.
+    public JobOutput Output { get; private set; }
+
+    // Marked complete: the disc starts a new, empty output. The old one
+    // isn't wiped, so a window showing it keeps it until it is closed.
+    public void NewOutput() => Output = new JobOutput(Disc, BackupFolder);
 
     // While the job runs, Info. Otherwise the disc's next step.
     private JobStep _step = JobStep.Info;
@@ -80,21 +90,14 @@ public sealed class RipJob : INotifyPropertyChanged
             _isError = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(ShownStatus));
-            OnPropertyChanged(nameof(HasErrorLog));
         }
     }
 
-    // The log that holds the details of the failure on the row, opened by
-    // View log; null when no log does.
-    private string? _errorLog;
-    public string? ErrorLog
-    {
-        get => _errorLog;
-        private set { if (_errorLog == value) return; _errorLog = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasErrorLog)); }
-    }
-
-    // View log shows on a red row whose failure has a log.
-    public bool HasErrorLog => IsError && ErrorLog != null;
+    // The red row's link: View log when the failure was written to the
+    // disc's logs, Show Output when Write Log Files was off. Fixed when
+    // the job fails, so a later Preferences change doesn't relabel it.
+    private bool _failureLogged;
+    public string FailureLinkText => _failureLogged ? "View log" : "Show Output";
 
     // Whether this disc is the one in the player.
     private bool _isPlaying;
@@ -163,7 +166,6 @@ public sealed class RipJob : INotifyPropertyChanged
     {
         _cancel  = new CancellationTokenSource();
         IsError  = false;
-        ErrorLog = null;
         Result   = null;
         State    = JobState.Running;
     }
@@ -175,13 +177,15 @@ public sealed class RipJob : INotifyPropertyChanged
         _cancel?.Cancel();
     }
 
-    // A failure: the row turns red with `status`, and View log opens
-    // `logPath` (null when no log holds the details). Ends the job when it
-    // is running; a failure after it (marking the disc complete, the
-    // player) just marks the row.
-    public void Fail(string status, string? logPath)
+    // A failure: the row turns red with `status`. The reason is also put
+    // in the output, unless the job's log already said it last. Ends the
+    // job when it is running; a failure after it (marking the disc
+    // complete, the player) just marks the row.
+    public void Fail(string status)
     {
-        ErrorLog = logPath;
+        Output.AddUnlessLast($"Failed: {status}");
+        _failureLogged = RipLog.Enabled;
+        OnPropertyChanged(nameof(FailureLinkText));
         if (IsRunning)
         {
             Finish(status, true);

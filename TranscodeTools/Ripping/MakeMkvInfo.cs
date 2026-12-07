@@ -2,8 +2,8 @@
 // MakeMkvInfo.cs
 // ------------------------------------------------------------
 // The info stage: `makemkvcon -r --noscan --minlength=0 info <source>`
-// run against the backup, logged to
-// <Backup>\Logs\<timestamp>\<DISC>\info.log, and its TINFO
+// run against the backup, logged to the disc's info.log through the
+// caller's RipLog session (<Backup>\Logs\<DISC>\), and its TINFO
 // lines read into the disc's titles. The source is `iso:<file>` for
 // a DVD's image and `file:<folder>` for a Blu-ray's BDMV folder.
 //
@@ -74,7 +74,6 @@
 // ============================================================
 
 using System.IO;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace TranscodeTools;
@@ -84,8 +83,6 @@ public static class MakeMkvInfo
     // The rip must pass the same value: MakeMKV numbers its titles, and so
     // names its files, after this filter has run.
     public const int MinLength = 0;
-
-    public const string LogFileName = "info.log";
 
     private const string SkippedAsEqualMessage = "3027";
 
@@ -123,16 +120,11 @@ public static class MakeMkvInfo
         string makeMkvPath,
         string mkvMergePath,
         string backupPath,
-        string logPath,
+        TextWriter log,
         DiscRecord record,
         IProgress<string> progress,
         CancellationToken token)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-
-        await using var log = new StreamWriter(logPath, append: false, Encoding.UTF8) { AutoFlush = true };
-        log.WriteLine("TranscodeTools Info Log");
-        log.WriteLine($"Run:    {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         log.WriteLine($"Disc:   {record.Name}");
         log.WriteLine($"Backup: {backupPath}");
         log.WriteLine(new string('-', 60));
@@ -306,7 +298,7 @@ public static class MakeMkvInfo
     // count for the row's playlist. Each check is written to the log.
     private static async Task<List<string>> ApplyBluRayAsync(
         DiscRecord record, List<InfoTitle> titles, string mkvMergePath, string backupPath,
-        StreamWriter log, IProgress<string> progress, CancellationToken token)
+        TextWriter log, IProgress<string> progress, CancellationToken token)
     {
         var problems = new List<string>();
         record.Titles = titles.Select(info =>
@@ -352,7 +344,7 @@ public static class MakeMkvInfo
     // playlist is the one MakeMKV built it from, or for a clip title the
     // playlist of that clip alone (DiscPlaylist); a title with neither, or
     // whose playlist could not be read, has no contents and is in none.
-    private static void RecordContents(DiscRecord record, SortedDictionary<string, MplsPlaylist> playlists, StreamWriter log)
+    private static void RecordContents(DiscRecord record, SortedDictionary<string, MplsPlaylist> playlists, TextWriter log)
     {
         var clipsOf = new Dictionary<TitleRecord, HashSet<string>>();
         foreach (var title in record.Titles)
@@ -383,7 +375,7 @@ public static class MakeMkvInfo
         }
     }
 
-    private static void LogContents(DiscRecord record, StreamWriter log)
+    private static void LogContents(DiscRecord record, TextWriter log)
     {
         foreach (var title in record.Titles.Where(t => t.Contains.Count > 0).OrderBy(t => t.Number))
             log.WriteLine($"title {title.Number} contains titles {string.Join("+", title.Contains)}");
@@ -392,7 +384,7 @@ public static class MakeMkvInfo
     // Every playlist on the Blu-ray by file name, in name order. One that
     // can't be read is reported and left out.
     private static SortedDictionary<string, MplsPlaylist> ReadPlaylists(
-        string backupPath, StreamWriter log, List<string> problems)
+        string backupPath, TextWriter log, List<string> problems)
     {
         var playlists = new SortedDictionary<string, MplsPlaylist>(StringComparer.OrdinalIgnoreCase);
         var folder = Path.Combine(backupPath, "BDMV", "PLAYLIST");
@@ -416,7 +408,7 @@ public static class MakeMkvInfo
     // its clip alone. See the header.
     private static void CheckClip(
         TitleRecord title, InfoTitle info, SortedDictionary<string, MplsPlaylist> playlists,
-        StreamWriter log, List<string> problems)
+        TextWriter log, List<string> problems)
     {
         if (!info.Source.EndsWith(ClipExtension, StringComparison.OrdinalIgnoreCase))
         {

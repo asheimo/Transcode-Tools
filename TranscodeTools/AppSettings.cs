@@ -10,7 +10,8 @@
 //
 // We use a simple JSON file approach here which is more
 // modern and portable than the old .settings XML format.
-// The settings file is saved in the user's AppData folder.
+// The settings file is saved beside the exe (App.DataFolder), since
+// the app is portable.
 // ============================================================
 
 using System.IO;
@@ -42,13 +43,11 @@ public sealed class AppSettings
     //   Equivalent to: If _instance Is Nothing Then _instance = Load()
 
     // ── File path ────────────────────────────────────────────────────
-    // Where we store the settings JSON file on disk.
-    // Environment.GetFolderPath gets the user's AppData\Roaming folder.
-    // Path.Combine safely joins path segments with the right separator.
-    private static string SettingsPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "TranscodeTools",
-        "settings.json");
+    // Where we store the settings JSON file on disk: beside the exe
+    // (App.DataFolder; group M, the app is portable). A settings.json left
+    // in AppData\Roaming by an older version is not read; the update notes
+    // say to delete it.
+    private static string SettingsPath => Path.Combine(App.DataFolder, "settings.json");
 
     // ── Tool path settings ───────────────────────────────────────────
     // Each property maps directly to a My.Settings entry from the
@@ -173,10 +172,16 @@ public sealed class AppSettings
     //
     // FfmpegLogLevel: the -loglevel value used when
     // FfmpegVerboseLogging is on.
+    //
+    // RipVerboseLogging: only active when WriteLogFiles is on. Rip mode's
+    // logs (RipLog) then also keep MakeMKV's raw data lines, the player's
+    // Debug lines, and the disc's bd_debug.log and vlc.log. Rip mode writes
+    // its logs to <Backup>\Logs\<disc>\ when WriteLogFiles is on.
     public bool   WriteLogFiles        { get; set; } = false;
     public bool   MkvMergeVerbose      { get; set; } = false;
     public bool   FfmpegVerboseLogging { get; set; } = false;
     public string FfmpegLogLevel       { get; set; } = "verbose";
+    public bool   RipVerboseLogging    { get; set; } = false;
 
     // ── Auto-move completed folders ──────────────────────────────────
     // When false (default), each output folder whose files all completed

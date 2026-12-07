@@ -68,10 +68,13 @@ public partial class App : Application
     // An error on a background thread always ends the process (.NET does
     // that); it is logged and shown first.
 
-    // The app's own working files (crash.log, the Blu-ray debug log).
-    // settings.json stays in AppData\Roaming (AppSettings).
-    public static string DataFolder => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TranscodeTools");
+    // The app's own files: settings.json, crash.log, the Blu-ray debug log.
+    // They live beside the exe (group M, Andy 2026-12-04): the app ships as
+    // one exe with no install, so copying its folder takes everything with
+    // it. In a single-file publish AppContext.BaseDirectory is the exe's
+    // folder, not the temporary folder the native DLLs unpack to. A Debug
+    // build keeps its own files in its bin folder.
+    public static string DataFolder => AppContext.BaseDirectory;
 
     public static string CrashLogPath => Path.Combine(DataFolder, "crash.log");
 
@@ -164,6 +167,23 @@ public partial class App : Application
             return;
         }
 
+        // The app keeps its files beside the exe, so it must be able to
+        // write there. Put in a folder it can't write to (Program Files,
+        // a read-only share), every setting would quietly fail to save:
+        // say so plainly and close instead.
+        if (FolderProblem(DataFolder) is { } problem)
+        {
+            MessageBox.Show(
+                $"TranscodeTools can't write to its own folder:\n{DataFolder}\n\n{problem}\n\n" +
+                "It keeps its settings and logs beside the program. Move it to a folder you own " +
+                "(for example in your Documents) and start it from there.",
+                "Can't Write to the App's Folder",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            Shutdown();
+            return;
+        }
+
         HookUnexpectedErrors();
 
         // Always call the base class version first so WPF can do its own setup.
@@ -196,6 +216,11 @@ public partial class App : Application
     // the kernel hasn't reclaimed it before a quick relaunch.
     protected override void OnExit(ExitEventArgs e)
     {
+        // Rip logs are written by a background task (RipLog); let it write
+        // what is still queued. The wait is capped so a stuck disk can't
+        // hold the app open.
+        RipLogWriter.FlushAsync().Wait(TimeSpan.FromSeconds(5));
+
         if (_singleInstanceMutex != null)
         {
             try { _singleInstanceMutex.ReleaseMutex(); } catch { /* not owned — fine */ }
@@ -212,6 +237,23 @@ public partial class App : Application
     // processes (anti-focus-stealing protection). When that happens
     // SetForegroundWindow returns false and the taskbar icon flashes
     // instead — which is fine, the user still notices.
+    // Why `folder` can't be written to, or null when it can: a test file
+    // is created and deleted.
+    private static string? FolderProblem(string folder)
+    {
+        var probe = Path.Combine(folder, $".write-test-{Environment.ProcessId}");
+        try
+        {
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+    }
+
     private static void ActivateExistingInstance()
     {
         // Process.GetCurrentProcess().Id is OUR PID; we want the OTHER

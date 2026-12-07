@@ -57,13 +57,12 @@
 // main title and edition built from it (NeedsSave). Problem() is checked
 // on every row being saved and Duplicates() across all the names first;
 // any problem stops the whole Apply. Each name saved is added to the
-// disc's naming.log, beside the info.log of its last run.
+// disc's naming.log (RipView's naming session, RipLog).
 // ============================================================
 
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace TranscodeTools;
@@ -496,8 +495,6 @@ public enum RipState { NotRipped, Ripped, Failed }
 
 public static class TitleNaming
 {
-    public const string LogFileName = "naming.log";
-
     // " {edition-Extended}" at the end of a stored name.
     private static readonly Regex EditionTag =
         new(@" \{edition-(?<label>[^{}]+)\}$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -833,26 +830,4 @@ public static class TitleNaming
     // The named titles with no ripped file yet.
     public static List<TitleRecord> NamedNotRipped(DiscRecord disc) =>
         disc.Titles.Where(t => t.Name.Length > 0 && t.FileName == null).ToList();
-
-    // Adds a line to the disc's naming.log, in the log folder of its last
-    // run. A record from before that folder was recorded gets a new run
-    // folder, which is then kept on the record.
-    public static void Log(DiscRecord disc, string backupFolder, string line) =>
-        File.AppendAllText(Path.Combine(LogFolder(disc, backupFolder), LogFileName),
-                           $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {line}{Environment.NewLine}",
-                           Encoding.UTF8);
-
-    // The disc's log folder, where naming.log and rip.log go beside the
-    // info.log of its last run; created if missing. A record from before
-    // that folder was recorded gets a new run folder, kept on the record.
-    public static string LogFolder(DiscRecord disc, string backupFolder)
-    {
-        if (string.IsNullOrEmpty(disc.RunLogFolder))
-        {
-            disc.RunLogFolder = DiscStore.RunLogFolder(backupFolder, DateTime.Now, disc.Name);
-            DiscStore.Save(backupFolder, disc);
-        }
-        Directory.CreateDirectory(disc.RunLogFolder);
-        return disc.RunLogFolder;
-    }
 }

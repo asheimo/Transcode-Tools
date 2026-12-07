@@ -176,7 +176,7 @@
                         <TextBlock Style="{StaticResource HintText}"
                                    Margin="22,0,0,10"
                                    TextWrapping="Wrap"
-                                   Text="Used by Find to look up movies on TMDB. Use your own token: the API Read Access Token from your account's API settings on themoviedb.org, not the shorter API Key."/>
+                                   Text="Used by Find to look up movies on TMDB. Use your own token: the API Read Access Token from your account's API settings on themoviedb.org, not the shorter API Key. It is saved in settings.json beside the app, so it goes with the app's folder if you copy or share it."/>
 
                         <!-- How many discs Complete rips at once -->
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,4">
@@ -469,9 +469,7 @@
                         <CheckBox x:Name="ChkAutoMoveCompleted"
                                   Content="Disable automatic move of completed folders"
                                   HorizontalAlignment="Left"
-                                  Margin="0,0,0,4"
-                                  Checked="ChkAutoMoveCompleted_Changed"
-                                  Unchecked="ChkAutoMoveCompleted_Changed"/>
+                                  Margin="0,0,0,4"/>
                         <TextBlock Style="{StaticResource HintText}"
                                    Text="By default, output folders whose files all succeeded are moved to a Completed\ subfolder after each run, and in Rip mode a disc's backup ISO is moved there when the disc is marked complete. Check this to disable that behaviour."/>
 
@@ -497,7 +495,7 @@
                                   Unchecked="ChkWriteLogFiles_Changed"/>
                         <TextBlock Style="{StaticResource HintText}"
                                    Margin="0,0,0,12"
-                                   Text="Writes a log file per processed file to &lt;OutputDirectory&gt;\Logs\&lt;timestamp&gt;\. Failed files are named with a -FAILED suffix."/>
+                                   Text="Remux and Transcode write a log per file to &lt;Output&gt;\Logs\&lt;timestamp&gt;\&lt;folder&gt;\. Rip writes one folder per disc, &lt;Backup&gt;\Logs\&lt;disc&gt;\, one log per step (backup, info, naming, player, rip). With this off nothing is written; Show Output and the Run window still show the output."/>
 
                         <!-- ══════════ Remux sub-section ══════════ -->
                         <TextBlock Text="Remux"
@@ -548,6 +546,21 @@
                                 <sys:String>debug</sys:String>
                             </ComboBox>
                         </StackPanel>
+
+                        <!-- ══════════ Rip sub-section (group M) ══════════ -->
+                        <TextBlock Text="Rip"
+                                   Foreground="{DynamicResource SubtleForeground}"
+                                   FontSize="11" FontWeight="SemiBold"
+                                   Margin="0,0,0,6"/>
+
+                        <CheckBox x:Name="ChkRipVerboseLogging"
+                                  Content="Rip Verbose Logging"
+                                  HorizontalAlignment="Left"
+                                  IsEnabled="False"
+                                  Margin="22,0,0,4"/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Margin="44,0,0,16"
+                                   Text="Also keeps MakeMKV's raw data lines, the player's step-by-step lines, and the disc's bd_debug.log (libbluray) and vlc.log (VLC). Useful for diagnosing a disc that won't read or play. VLC's log follows this from the next disc loaded."/>
 
                         <Border Height="1" Background="{DynamicResource SeparatorColor}" Margin="0,0,0,16"/>
 

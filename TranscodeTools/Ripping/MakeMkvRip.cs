@@ -3,8 +3,8 @@
 // ------------------------------------------------------------
 // The rip behind Rip mode's Rip Disc: every named title not yet ripped,
 // one `makemkvcon -r --noscan --minlength=0 mkv <source> <title> <folder>`
-// run each. Logged to rip.log beside the disc's other logs (naming.log,
-// info.log), appended on every Rip Disc.
+// run each. Logged to the disc's rip.log (<Backup>\Logs\<DISC>\, RipLog),
+// one session per Rip Disc.
 //
 // The source is the backup, as the info run reads it: `iso:<file>` for
 // a DVD's image, `file:<folder>` for a Blu-ray's BDMV folder. The title
@@ -57,7 +57,6 @@
 // ============================================================
 
 using System.IO;
-using System.Text;
 
 namespace TranscodeTools;
 
@@ -70,7 +69,6 @@ public sealed record RipItem(TitleRecord Title, string Target);
 
 public static class MakeMkvRip
 {
-    public const string LogFileName       = "rip.log";
     public const string StagingFolderName = "Ripping";
 
     // MakeMKV's PRGT line for the saving job, the part of a run that is
@@ -87,24 +85,19 @@ public static class MakeMkvRip
     // Rips the items one at a time, in order. `titleDone` is called after
     // every title, ripped or rejected, to save the record. Throws
     // OperationCanceledException on cancel, and IOException /
-    // UnauthorizedAccessException if rip.log can't be written or
-    // `titleDone` can't save.
+    // UnauthorizedAccessException if `titleDone` can't save. The log is
+    // the caller's RipLog session (the disc's rip.log, group M).
     public static async Task RunAsync(
         string makeMkvPath,
         DiscRecord disc,
         string backupPath,
         string outputFolder,
-        string logPath,
+        TextWriter log,
         IReadOnlyList<RipItem> items,
         IProgress<RipProgress> progress,
         Action<TitleRecord> titleDone,
         CancellationToken token)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-        await using var log = new StreamWriter(logPath, append: true, Encoding.UTF8) { AutoFlush = true };
-        log.WriteLine(new string('=', 60));
-        log.WriteLine("TranscodeTools Rip Log");
-        log.WriteLine($"Run:     {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         log.WriteLine($"Disc:    {disc.Name}");
         log.WriteLine($"Backup:  {backupPath}");
         log.WriteLine($"Output:  {outputFolder}");

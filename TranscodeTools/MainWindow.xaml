@@ -138,7 +138,14 @@
                 <Separator Style="{StaticResource {x:Static MenuItem.SeparatorStyleKey}}"/>
                 <MenuItem Header="Exit"                  Click="Exit_Click"/>
             </MenuItem>
+            <!-- Rip mode only (ApplyModeLayout): Show Output for each disc with
+                 output, filled each time the menu opens. The placeholder lets
+                 the menu open when there is nothing yet. -->
+            <MenuItem x:Name="WindowMenu" Header="Window" SubmenuOpened="WindowMenu_SubmenuOpened">
+                <MenuItem Header="No output yet" IsEnabled="False"/>
+            </MenuItem>
             <MenuItem Header="Help">
+                <MenuItem Header="User Guide" Click="UserGuide_Click"/>
                 <MenuItem Header="About" Click="About_Click"/>
             </MenuItem>
         </Menu>

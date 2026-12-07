@@ -5,7 +5,7 @@
 // loading the disc records kept in it. The layout follows Remux and
 // Transcode: the source media in its own folder, the mode's
 // per-title files under a folder named for the mode, finished
-// sources moved to Completed\, and logs by run.
+// sources moved to Completed\, and logs by disc.
 //
 //   <Backup>\
 //       ISO\<DISC>.iso                    MakeMKV's backup: an image file
@@ -15,7 +15,8 @@
 //       Rip\<DISC>\<DISC>.reserve         space held while the disc's
 //                                         backup runs (DiskSpace), hidden
 //       Completed\<DISC>.iso              a complete disc's backup
-//       Logs\<timestamp>\<DISC>\          backup/info/naming/player logs
+//       Logs\<DISC>\                      the disc's logs, one file per
+//                                         kind (RipLog)
 //
 // The ISO and Rip folders are skipped by Remux's folder scan
 // (ExcludedFolders), so a Remux pointed at the same folder never
@@ -35,7 +36,6 @@ public static class DiscStore
     public const string IsoFolderName       = "ISO";
     public const string RipFolderName       = "Rip";
     public const string CompletedFolderName = "Completed";
-    public const string LogsFolderName      = "Logs";
     public const string RecordFileName      = "disc.json";
     public const string BackupExtension     = ".iso";
 
@@ -65,12 +65,6 @@ public static class DiscStore
     // backup runs.
     public static string DiscFolder(string backupFolder, string discName) =>
         Path.Combine(RipRoot(backupFolder), discName);
-
-    // One folder per run, one log per stage: Logs\<timestamp>\<DISC>\backup.log
-    // and so on, the same form the Remux/Transcode logs use. The timestamp
-    // is the run's start, so one run's stages share a folder.
-    public static string RunLogFolder(string backupFolder, DateTime runStarted, string discName) =>
-        Path.Combine(backupFolder, LogsFolderName, runStarted.ToString("yyyyMMdd_HHmmss"), discName);
 
     // ── The backup ───────────────────────────────────────────────────
     // MakeMKV writes a DVD backup as an image file and a Blu-ray backup
@@ -156,18 +150,17 @@ public static class DiscStore
         return discs;
     }
 
-    // Whether a backup of the disc has run before: a backup.log in any of
-    // its run log folders, Logs\<timestamp>\<DISC>\. This, not the record,
-    // is what Backup asks about (Andy, 2026-11-27): it survives the ISO
-    // moving to Completed\, and once the logs are purged the disc is not
-    // questioned.
-    public static bool HasBackupLog(string backupFolder, string discName)
-    {
-        var logs = Path.Combine(backupFolder, LogsFolderName);
-        return Directory.Exists(logs) &&
-               Directory.EnumerateDirectories(logs)
-                        .Any(run => File.Exists(Path.Combine(run, discName, BackupJob.LogFileName)));
-    }
+    // Whether the disc has been processed before, judged from what is on
+    // disk rather than from the logs, so it holds with Write Log Files off
+    // (Andy, 2026-12-04): its backup in Completed\, or its record in
+    // Rip\<DISC>\. The record stays after Complete, so a disc whose
+    // completed ISO was deleted is still asked about; once both are gone it
+    // isn't. A backup that failed part way leaves no record, so it doesn't
+    // count. A backup still in ISO\ is asked about separately ("already
+    // exists").
+    public static bool ProcessedBefore(string backupFolder, string discName) =>
+        BackupExists(CompletedPath(backupFolder, discName)) ||
+        File.Exists(Path.Combine(DiscFolder(backupFolder, discName), RecordFileName));
 
     private static DiscRecord? Read(string discFolder)
     {

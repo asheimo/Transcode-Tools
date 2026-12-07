@@ -3,8 +3,8 @@
 // ------------------------------------------------------------
 // The first pipeline stage: one decrypted backup of a disc, made
 // by makemkvcon in robot mode (-r), written as
-// <Backup>\ISO\<DISC>.iso, logged to backup.log in the disc's run log
-// folder, <Backup>\Logs\<timestamp>\<DISC>\.
+// <Backup>\ISO\<DISC>.iso, logged to the disc's backup.log through the
+// caller's RipLog session (<Backup>\Logs\<DISC>\, group M).
 //
 // Two makemkvcon runs (through MakeMkv.RunAsync):
 //   1. `-r --cache=1 info disc:9999` lists the drives. MakeMKV
@@ -31,14 +31,11 @@
 // ============================================================
 
 using System.IO;
-using System.Text;
 
 namespace TranscodeTools;
 
 public static class BackupJob
 {
-    public const string LogFileName = "backup.log";
-
     // Runs the whole backup for the disc in `driveLetter` ("D:").
     // Throws MakeMkvException on failure, OperationCanceledException on
     // cancel; in both cases the partial backup has been removed.
@@ -47,16 +44,12 @@ public static class BackupJob
         string driveLetter,
         string discName,
         string isoPath,
-        string logPath,
+        TextWriter log,
         IProgress<MakeMkvProgress> progress,
         CancellationToken token)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(isoPath)!);
-        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
 
-        await using var log = new StreamWriter(logPath, append: false, Encoding.UTF8) { AutoFlush = true };
-        log.WriteLine("TranscodeTools Backup Log");
-        log.WriteLine($"Run:   {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         log.WriteLine($"Disc:  {discName}");
         log.WriteLine($"Drive: {driveLetter}");
         log.WriteLine(new string('-', 60));
@@ -107,7 +100,7 @@ public static class BackupJob
     // falling back to an index.
 
     private static async Task<int> FindDiscIndexAsync(
-        string makeMkvPath, string driveLetter, StreamWriter log, CancellationToken token)
+        string makeMkvPath, string driveLetter, TextWriter log, CancellationToken token)
     {
         var args   = new[] { "-r", "--cache=1", "info", "disc:9999" };
         var result = await MakeMkv.RunAsync(makeMkvPath, args, log, progress: null, token);
@@ -135,7 +128,7 @@ public static class BackupJob
             : $"MakeMKV did not list drive {want}.");
     }
 
-    private static void DeletePartialBackup(string isoPath, StreamWriter log)
+    private static void DeletePartialBackup(string isoPath, TextWriter log)
     {
         if (!DiscStore.BackupExists(isoPath)) return;
         try
