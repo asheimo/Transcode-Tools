@@ -93,6 +93,49 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | J-T7 | Failed title: red row and View log | PASSED | 2026-12-01 |
 | J-T8 | List headers don't highlight | PASSED | 2026-12-01 |
 | J-T9 | Moving ISO shown before the disc leaves | PASSED | 2026-12-01 |
+| K-T1 | OK boxes in the app's look | PASSED | 2026-12-01 |
+| K-T2 | OK box over another dialog (Season) | PASSED | 2026-12-01 |
+| K-T3 | Question with a named button | PASSED | 2026-12-01 |
+| K-T4 | Apply asks Save | PASSED | 2026-12-01 |
+| K-T5 | Overwrite question, Cancel the default | PASSED | 2026-12-01 |
+| K-T6 | Icons and dark title bars | PASSED | 2026-12-01 |
+| L-T1 | Overwrite box first, Cancel rips nothing | PASSED | 2026-12-01 |
+| L-T2 | Continue, then the rip confirm | PASSED | 2026-12-01 |
+| L-T3 | Nothing to overwrite: Confirm | PASSED | 2026-12-01 |
+| L-T4 | Remux's overwrite box unchanged | PASSED | 2026-12-01 |
+| M-T8 | First start: settings beside the exe, at defaults | PASSED | 2026-12-04 |
+| M-T9 | A folder the app can't write to | PASSED | 2026-12-04 |
+| M-T1 | Info run: one log per disc, raw lines dropped, Show Output live | PASSED | 2026-12-04 |
+| M-T6 | Window menu, rolling output, the note | PASSED | 2026-12-04 |
+| M-T6b | Complete ends the disc's output | PASSED | 2026-12-04 |
+| M-T6c | The note and View Log check for logs | PASSED | 2026-12-04 |
+| M-T1b | Player and naming logs | PASSED | 2026-12-04 |
+| M-T3 | A failed rip with logging on: View log | PASSED | 2026-12-07 |
+| M-T3b | A failed rip with logging off: Show Output, nothing written | PASSED | 2026-12-07 |
+| M-T4 | Verbose: raw lines in info.log | PASSED | 2026-12-07 |
+| M-T5 | Verbose: player Debug lines, bd_debug.log and vlc.log | PASSED | 2026-12-07 |
+| M-T2 | Backup: backup.log and "processed before" | PASSED | 2026-12-07 |
+| M-T2b | "Processed before" with logging off | PASSED | 2026-12-07 |
+| M-T10 | Remux logs unchanged | PASSED | 2026-12-07 |
+| M-T11 | Help -> User Guide | PASSED | 2026-12-07 |
+| M-T12 | Preferences: Cancel undoes the move box too | PASSED | 2026-12-07 |
+| N-T1 | Old records keep their match | PASSED | 2026-12-08 |
+| N-T2 | A save writes the new shape | PASSED on rerun | 2026-12-08 |
+| N-T3 | A new match is saved with its source | PASSED | 2026-12-08 |
+| O-T1 | Starting through the first Java load | PASSED | 2026-12-08 |
+| O-T2 | Stop while Starting | PASSED | 2026-12-08 |
+| P-T1 | M and S on Drunken Master's start-up run | PASSED | 2026-12-08 |
+| P-T2 | Start-up asking after Enter: Drunken Master | PASSED | 2026-12-08 |
+| P-T3 | Picks unaffected: Blues Brothers | PASSED | 2026-12-08 |
+| P-T4 | Start-up skip: Blues Brothers' movie pick | PASSED on rerun | 2026-12-08 |
+| P-T5 | Start-up skip: Drunken Master | PASSED on rerun | 2026-12-08 |
+| P-T6 | Start-up skip: Picard unchanged | PASSED | 2026-12-08 |
+| P-T7 | After the pick: Blues Brothers' bumper 00012 | PASSED | 2026-12-08 |
+| P-T8 | After the pick: Picard's menu left alone | PASSED | 2026-12-08 |
+| P-T9 | After the pick: Drunken Master unchanged | PASSED | 2026-12-08 |
+| P-T10 | Before the first Enter: Picard's start-up | PASSED | 2026-12-08 |
+| P-T11 | Before the first Enter: Blues Brothers' menu seen to loop | PASSED on rerun | 2026-12-08 |
+| P-T12 | Before the first Enter: Drunken Master unchanged | PASSED | 2026-12-08 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -1290,6 +1333,213 @@ Setup (Claude, before the tests): THE_CENTENNIAL's and STAR TREK PICARD S1 D1's 
   "Disable automatic move of completed folders". Cancel. Close the app and start it again.
   Expect: Preferences shows the old history size and the box unticked.
 - **Result:** PASSED 2026-12-07 (settings.json still 6 and the box off)
+
+## Group N — Matches record their source (ripping item 7 part 1, Andy 2026-12-08)
+
+Part 1 of TheTVDB as a second source: nothing changes on screen. The match a disc (or a Multiple
+Titles main title) holds is now `Match` in disc.json, with its source (`"Source": "Tmdb"` or
+`"Tvdb"`), in place of `Tmdb`; the folder tag comes from the source ({tmdb-N} / {tvdb-N}). Records
+saved before (SchemaVersion 1) are converted as they are read: "Tmdb" becomes "Match", marked TMDB
+(Andy: converted, not dropped); the file changes at its next save, as SchemaVersion 2. naming.log's
+disc line names the source ("TMDB The Blues Brothers (1980) id 525") and reads "no match" with
+none (was "no TMDB match"). Plan: ripping item 7 in Player_Integration_Plan.md.
+
+Setup (Claude, done): BLUES_BROTHERS_DOM's, 1SCORPION_KING_2KULL_CONQUEROR's, STAR TREK PICARD S1
+D1's and LEGEND OF DRUNKEN MASTER's records copied to `disc.json.before-groupN`.
+
+### N-T1 — Old records keep their match
+- **Description:** schema 1 records load with their TMDB match, on the disc and on a Multiple
+  Titles disc's main titles; names and folders read as before.
+- **Steps:** Build and run. Rip mode, Backup Directory F:\rips. Load Disc on BLUES_BROTHERS_DOM.
+  Expect: "Matched: The Blues Brothers (1980) (movie)", the main title's name greyed as "The Blues
+  Brothers (1980) {tmdb-525}". Load Disc on STAR TREK PICARD S1 D1. Expect: "Matched: Star Trek:
+  Picard (2020) (TV show), Season 1", its seven names as before. Load Disc on
+  1SCORPION_KING_2KULL_CONQUEROR and click each main title row (6 and 12). Expect: each shows its own
+  "Matched: ..." line.
+- **Result:** PASSED 2026-12-08
+
+### N-T2 — A save writes the new shape
+- **Description:** a converted record is saved as schema 2, the match as "Match" with its source,
+  on the disc and on each main title.
+- **Steps:** (Follows N-T1.) On BLUES_BROTHERS_DOM click Edit; on 1SCORPION_KING_2KULL_CONQUEROR click
+  Edit. Claude checks both disc.json files. Expect: "SchemaVersion": 2; "Match" with "Source":
+  "Tmdb" (Blues Brothers on the disc, Scorpion King on titles 6 and 12); no "Tmdb" left. Claude then
+  puts both records back from `disc.json.before-groupN`.
+- **Result:** FAILED 2026-12-08: the new shape was right ("SchemaVersion": 2, "Match" with "Source":
+  "Tmdb" on Blues Brothers and on Scorpion King's titles 6 and 12, no "Tmdb" key), but each match
+  also saved "SourceLabel" and "Tag", which are worked out from the source and are not part of the
+  record.
+- **Remediation:** `[JsonIgnore]` on MediaMatch.SourceLabel and MediaMatch.Tag (DiscRecord.cs). Both
+  records put back from `disc.json.before-groupN`. Container build: 0 errors, 0 warnings.
+- **Changed steps:** the same, after rebuilding; Expect adds: no "SourceLabel" or "Tag" in either file.
+- **Rerun result:** PASSED 2026-12-08
+
+### N-T3 — A new match is saved with its source
+- **Description:** Find and Apply on a disc with no match save the match with "Source": "Tmdb",
+  and naming.log's disc line names the source.
+- **Steps:** Write Log Files on. Load Disc on LEGEND OF DRUNKEN MASTER, type "Legend of Drunken
+  Master" in the name box, Find, pick the movie, Apply (Save). Expect: the main title greyed as
+  "... {tmdb-N}". Claude checks disc.json ("Match" with "Source": "Tmdb", SchemaVersion 2) and
+  `Logs\LEGEND OF DRUNKEN MASTER\naming.log` (the disc line reads "TMDB ... id N"), then puts the
+  record back.
+- **Result:** PASSED 2026-12-08 (disc.json: SchemaVersion 2, "Match" TMDB 12207, no SourceLabel/Tag;
+  title 2 "The Legend of Drunken Master (1994) {tmdb-12207}"; naming.log "TMDB The Legend of Drunken
+  Master (1994) id 12207, movie". Record put back; the run's copy kept as disc.json.after-NT3)
+
+## Group O — Starting on the disc row (Andy, 2026-12-08)
+
+Load Disc's row reads Starting, drawn at the click, until VLC is playing the disc and has listed
+its titles, then Active; the first load of Java can hold the window for a while, and the row now
+says something is happening. The button reads Stop while Starting.
+
+### O-T1 — Starting through the first Java load
+- **Description:** the row shows Starting from the click until the disc plays, then Active.
+- **Steps:** Close the app if it is open, then start it (Java has not loaded yet). Rip mode, Backup
+  Directory F:\rips. Load Disc on LEGEND OF DRUNKEN MASTER. Expect: the row reads Starting at once
+  and its button Stop; Starting stays through the wait; Active once the disc's picture shows. Stop.
+  Load Disc on THE_CENTENNIAL (DVD). Expect: Starting briefly, then Active.
+- **Result:** PASSED 2026-12-08
+
+### O-T2 — Stop while Starting
+- **Description:** Stop during Starting stops the disc and leaves the row Ready.
+- **Steps:** Load Disc on LEGEND OF DRUNKEN MASTER and click Stop as soon as the row reads Starting
+  (if the window is held, click as soon as it answers). Expect: the row reads Ready, the title list
+  clears, the player panel shows "Click Load Disc on a disc to play it." and nothing goes on playing.
+- **Result:** PASSED 2026-12-08
+
+## Group P — The player's M and S keys (Andy, 2026-12-08)
+
+M (the disc's top menu, `DiscPlayer.TopMenu`) and S (skip the playing Blu-ray playlist to 1 s
+before its end, `SkipPlaylist`) are mapped again in the Rip view's player; they came across in
+Step 1 with no key. Not mentioned to users; at publish they go behind a command-line switch.
+
+### P-T1 — M and S on Drunken Master's start-up run
+- **Description:** S skips a start-up playlist the app leaves to play; M goes to the menu when the
+  disc allows it (11-13: blocked during 00005, accepted during 00011).
+- **Steps:** Rip mode, F:\rips. Load Disc on LEGEND OF DRUNKEN MASTER, choose English. When 00005
+  plays (the warning), press M. Expect: nothing changes (the disc blocks it). Press S. Expect: 00005
+  ends and the next playlist starts. During 00011 press M. Expect: the disc's main menu. Claude
+  checks player.log for "top menu", "menu call blocked by the disc" and "skip: playlist ...".
+- **Result:** PASSED 2026-12-08 (two runs. 1: M at the end of 00005 blocked; M during 00011 accepted,
+  menu 00000 ~14 s after Enter. 2: S skipped 00005; M as 00011 began blocked; S skipped 00011; M during
+  00013 accepted, menu ~12 s after Enter)
+
+### P-T2 — Start-up asking after Enter: Drunken Master
+- **Description:** the start-up asking carries on after an Enter while non-content plays, so Drunken
+  Master's language choice no longer stops it; the disc takes the call during 00011 (as the probe
+  measured 11-12) and 00013 never plays.
+- **Steps:** Load Disc on LEGEND OF DRUNKEN MASTER, choose English, press nothing else. Expect: the
+  main menu within about 15 s of the Enter; 00013 (the 6-minute trailers) doesn't play. Claude checks
+  player.log for "asking only while non-content plays" and "menu call accepted".
+- **Result:** PASSED 2026-12-08 (call blocked at 00005, accepted as 00011 started; menu 00000 16 s after
+  the Enter; 00013 never played)
+
+### P-T3 — Picks unaffected: Blues Brothers
+- **Description:** a pick still plays and is matched when the asking carries on after Enter; the
+  movie's four start-up playlists block the call, and asking ends at the movie (content).
+- **Steps:** Load Disc on BLUES_BROTHERS_DOM, let it reach the menu, pick the movie, press nothing.
+  Expect: the bumpers play, then the movie is picked and skipped, the Played box shows 00800, the menu
+  returns. Then pick extra 00300. Expect: Played box 00300. Claude checks player.log: calls at 00050,
+  00053, 00055, 00011 each "blocked", then "00800 after Enter is content ... no more asking".
+- **Result:** PASSED 2026-12-08 (four calls blocked, asking ended at 00800, movie and 00300 picked and
+  matched as before)
+
+### P-T4 — Start-up skip: Blues Brothers' movie pick
+- **Description:** after an Enter, a non-content playlist that blocks the menu call is skipped; a
+  push back by the disc is skipped again (at most 2 tries); the pick itself is never skipped by it.
+- **Steps:** Write Log Files and Rip Verbose Logging on. Load Disc on BLUES_BROTHERS_DOM, let it reach
+  the menu, pick the movie, press nothing. Expect: the bumpers before the movie go by in a few
+  seconds each instead of ~26 s in all; the movie is picked and skipped, Played box 00800, menu back.
+  Claude checks player.log for "start-up: skipping playlist 00050 ..." (and "went back" if the disc
+  pushes back) and bd_debug.log.
+- **Result:** FAILED 2026-12-08: the skips worked (Enter to movie 21 s, was 54 s at P-T3; 00011 3.5 s
+  instead of 23 s) but each next playlist's opening was read as a push back: libbluray resets PSR7
+  to 0 before logging the next "Title ... selected", so "went back to play item 0" was logged and a
+  second skip sent as 00053, 00055 and 00011 opened. bd_debug.log: 00050 was not pushed back this
+  time (End of title after the first skip); on 00055 the disc itself sought back to the start three
+  times (bdj SEEK,0), a real push back, and the app's skips on 00053/00055 never reached libbluray (no
+  SEEK logged for them). After the movie, the key press on 00012 was S (logged "skip: playlist
+  00012"), and it skipped.
+- **Remediation:** BdLogReader raises PlaylistEnded on libbluray's "End of title" / "close playlist";
+  BluRayPicks stops watching the skipped playlist there. Container build: 0 errors, 0 warnings.
+- **Changed steps:** the same, after rebuilding; Expect adds: no "went back to play item 0" at a
+  playlist change.
+- **Rerun result:** PASSED 2026-12-08
+
+### P-T5 — Start-up skip: Drunken Master
+- **Description:** the warning 00005 after the language Enter is skipped; the menu call during 00011
+  is accepted as before.
+- **Steps:** Load Disc on LEGEND OF DRUNKEN MASTER, choose English, press nothing. Expect: the warning
+  goes by in about a second, the main menu within a few seconds; 00013 doesn't play.
+- **Result:** FAILED 2026-12-08: menu 5.8 s after the Enter (was 16 s), 00013 didn't play; but 00011's
+  opening was read as 00005 pushing back and a second skip was sent (same cause as P-T4).
+- **Remediation:** BdLogReader raises PlaylistEnded on libbluray's "End of title" / "close playlist";
+  BluRayPicks stops watching the skipped playlist there. Container build: 0 errors, 0 warnings.
+- **Changed steps:** the same, after rebuilding; Expect adds: no "went back to play item 0" at a
+  playlist change.
+- **Rerun result:** PASSED 2026-12-08
+
+### P-T6 — Start-up skip: Picard unchanged
+- **Description:** on a disc with nothing non-content between Enter and the pick, nothing is skipped.
+- **Steps:** Load Disc on STAR TREK PICARD S1 D1, let it reach the menu (00006 still plays in full:
+  before any Enter), pick episode 1, press nothing. Expect: as in the 13:40 run; no "start-up:
+  skipping" line in player.log.
+- **Result:** PASSED 2026-12-08
+
+### P-T7 — After the pick: Blues Brothers' bumper 00012
+- **Description:** after a pick comes back, a non-content playlist that isn't the menu picked from
+  and has no menu graphics is skipped; the menu itself is left alone.
+- **Steps:** Load Disc on BLUES_BROTHERS_DOM, reach the menu, pick the movie, press nothing. Expect:
+  after the Played box, 00012 goes by in a second or two, then the menu. Pick extra 00300. Expect:
+  back to the menu as before. Claude checks player.log ("after the pick: skipping playlist 00012",
+  "00020 is the menu the pick was made from").
+- **Result:** PASSED 2026-12-08 (00012 3 s, was 15 s; 00020 left)
+
+### P-T8 — After the pick: Picard's menu left alone
+- **Description:** Picard comes back on 00010, not the 00009 it was picked from; its menu graphics
+  keep it from being skipped.
+- **Steps:** Load Disc on STAR TREK PICARD S1 D1, reach the menu, pick episode 1, press nothing.
+  Expect: back on the menu and it stays there. Claude checks for "00010 has menu graphics".
+- **Result:** PASSED 2026-12-08 ("00010 has menu graphics, left to play")
+
+### P-T9 — After the pick: Drunken Master unchanged
+- **Description:** Drunken Master comes back to the menu it was picked from; nothing skipped.
+- **Steps:** Load Disc on LEGEND OF DRUNKEN MASTER, choose English, pick the movie from the menu.
+  Expect: back on the menu, nothing skipped ("00000 is the menu the pick was made from").
+- **Result:** PASSED 2026-12-08 ("00000 is the menu the pick was made from")
+
+### P-T10 — Before the first Enter: Picard's start-up
+- **Description:** a non-content playlist with no menu graphics before any Enter is skipped (00006);
+  the menu, with menu graphics, is left alone.
+- **Steps:** Load Disc on STAR TREK PICARD S1 D1, press nothing. Expect: the 29 s of logos go by in a
+  second or two, then the main menu, which stays. Then pick episode 1. Expect: as before.
+- **Result:** PASSED 2026-12-08 (00006 skipped, ~1 s; 00009 and 00010 left, menu graphics). Re-run
+  with P-T11's fix, since it changes shared code: PASSED 2026-12-08
+
+### P-T11 — Before the first Enter: Blues Brothers' menu seen to loop
+- **Description:** BB's first playlist is its Java menu (no menu graphics): skipped once, seen to
+  loop when the disc selects it again, then left alone.
+- **Steps:** Load Disc on BLUES_BROTHERS_DOM, press nothing for 20 s. Expect: the menu's intro is cut
+  short, the menu shows and stays (no endless reloading). Pick the movie. Expect: as in P-T7, and
+  after it "00020 is the menu the pick was made from". Claude checks player.log for "playlist 00020
+  loops after its end".
+- **Result:** FAILED 2026-12-08: on screen as expected (00020 skipped once, "loops after its end
+  (selected again)", menu stayed; movie pick, 00012 skipped, 00020 left), but 00012 was also logged as
+  a loop the moment it was skipped. libbluray logs "close playlist" while opening a playlist (00012:
+  selected, close, selected again); the loop check started on that close and took the second
+  selection for a loop. Here harmless (00012 was already skipped), but 00012 would not have been
+  skipped after a later pick.
+- **Remediation:** BdLogReader tells "End of title" (played to its end) from "close playlist";
+  only End of title starts the loop check. Container build: 0 errors, 0 warnings.
+- **Changed steps:** the same, after rebuilding; Expect adds: no "00012 loops" line.
+- **Rerun result:** PASSED 2026-12-08 (00020 seen to loop; 00012 skipped, not taken as a loop)
+
+### P-T12 — Before the first Enter: Drunken Master unchanged
+- **Description:** the language screen (menu graphics) is left alone; the rest is as P-T5.
+- **Steps:** Load Disc on LEGEND OF DRUNKEN MASTER, wait 10 s on the language screen, then choose
+  English. Expect: the language screen waits for you; then as P-T5.
+- **Result:** PASSED 2026-12-08 (00002 "has menu graphics, left to play"; menu 6 s after the Enter).
+  Re-run with P-T11's fix: PASSED 2026-12-08
 
 ## Before this document
 

@@ -110,7 +110,7 @@ public sealed class DiscPlayer : IDisposable
         return bluRay ? _bdLog.ReadSession() : "";
     }
 
-    // Skips the playing Blu-ray playlist to 1 s before its end. No key is mapped to it yet.
+    // Skips the playing Blu-ray playlist to 1 s before its end. The Rip view's S key.
     public void SkipPlaylist()
     {
         if (_picks is null)
@@ -122,7 +122,7 @@ public sealed class DiscPlayer : IDisposable
     }
 
     // The disc's Top Menu (VLC title 0 calls libbluray's bd_menu_call). The Blu-ray start-up skip
-    // uses it; no key is mapped to it yet.
+    // uses it, and the Rip view's M key.
     public void TopMenu()
     {
         SendMessage(MessageLevel.Info, "top menu");

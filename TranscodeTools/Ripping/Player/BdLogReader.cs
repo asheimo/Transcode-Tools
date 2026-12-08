@@ -42,6 +42,7 @@ internal sealed class BdLogReader : IDisposable
         @"Title (?<playlist>\d{5})\.mpls selected"
         + @"|(?<masked>bd_menu_call\(\): UO menu call masked)"
         + @"|PSR7\s+\(PLAYITEM\) 0x[0-9a-fA-F]+ -> 0x(?<item>[0-9a-fA-F]+)"
+        + @"|(?<ended>End of title)|(?<closed>close playlist)"
         + @"|(?<position>Seek to \d+|PlayMark \d+ reached)",
         RegexOptions.Compiled);
 
@@ -54,6 +55,12 @@ internal sealed class BdLogReader : IDisposable
     public event Action<string>? PlaylistSelected;
     public event Action? MenuCallMasked;
     public event Action<int>? PlayItemChanged;
+    // The playing playlist ended (true: "End of title", played to its end)
+    // or was closed ("close playlist", which libbluray also logs while
+    // opening the next one: BLUES_BROTHERS_DOM's 00012 is selected, a close
+    // is logged, then 00012 is selected again). Either comes before the PSR7
+    // reset to 0 and the next "Title ... selected".
+    public event Action<bool>? PlaylistEnded;
     public event Action? PlayPosition;
     public event Action<Exception>? Failed;
 
@@ -186,6 +193,10 @@ internal sealed class BdLogReader : IDisposable
                 MenuCallMasked?.Invoke();
             else if (match.Groups["item"].Success)
                 PlayItemChanged?.Invoke(Convert.ToInt32(match.Groups["item"].Value, 16));
+            else if (match.Groups["ended"].Success)
+                PlaylistEnded?.Invoke(true);
+            else if (match.Groups["closed"].Success)
+                PlaylistEnded?.Invoke(false);
             else
                 PlayPosition?.Invoke();
         }

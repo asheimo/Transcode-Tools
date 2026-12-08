@@ -22,7 +22,7 @@ namespace TranscodeTools;
 
 // What Find picked: a TMDB match and its kind, or no match (Match null)
 // and the kind chosen for it.
-public sealed record FindPick(TmdbMatch? Match, MediaKind Kind);
+public sealed record FindPick(MediaMatch? Match, MediaKind Kind);
 
 internal static class TmdbPickDialog
 {

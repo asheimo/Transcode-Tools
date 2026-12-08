@@ -12,16 +12,21 @@
 // run alone, one per title it lists, keyed by the playlist it was
 // built from. Records saved before this layout carry extra fields
 // (menu screens, button targets, the old CompositeOf/Flags play-all
-// guess); they are ignored on load.
+// guess); they are ignored on load. Records of schema 1 held the match
+// as "Tmdb"; DiscStore converts them when they are read.
 // ============================================================
+
+using System.Text.Json.Serialization;
 
 namespace TranscodeTools;
 
 public sealed class DiscRecord
 {
     // Bumped when the record's shape changes in a way old records
-    // need converting for.
-    public int SchemaVersion { get; set; } = 1;
+    // need converting for (DiscStore.Convert). 2: the match is "Match",
+    // with its source (2026-12-08; was "Tmdb").
+    public const int CurrentSchema = 2;
+    public int SchemaVersion { get; set; } = CurrentSchema;
 
     // Volume label, e.g. "THE_CENTENNIAL". Also the folder name under
     // Rip\ and the backup's name.
@@ -40,7 +45,7 @@ public sealed class DiscRecord
     public bool Complete { get; set; }
 
     // The name shown above the title list: the movie's name, typed to fix
-    // a badly labelled disc. It is what TMDB is searched with and what the
+    // a badly labelled disc. It is what Find searches with and what the
     // main title is named from when there is no match. Null until typed;
     // the list shows the volume label (Name) until then. Changing it
     // renames nothing on disk: the volume label still names the backup,
@@ -49,21 +54,22 @@ public sealed class DiscRecord
 
     // The disc holds more than one movie (a double feature): each main
     // title is named and matched on its own (TitleRecord.MovieName and
-    // TitleRecord.Tmdb), and only Main title is offered as a type.
+    // TitleRecord.Match), and only Main title is offered as a type.
     public bool MultipleTitles { get; set; }
 
-    // The TMDB movie or show picked with Find for DisplayName. Null when no
-    // match was picked; the main title is then named from DisplayName alone.
-    public TmdbMatch? Tmdb { get; set; }
+    // The movie or show picked with Find for DisplayName, from TMDB or
+    // TheTVDB. Null when no match was picked; the main title is then named
+    // from DisplayName alone.
+    public MediaMatch? Match { get; set; }
 
     // Movie or TV show, settled by Find: the kind of the match picked, or
     // the kind chosen on Find's "No match" line. Null until then, and
     // naming waits for it (Andy, 2026-11-27: Find before any naming; F-T1).
-    // A record saved before this field with a TMDB match reads as a movie,
+    // A record saved before this field with a match reads as a movie,
     // since Find searched movies only then (DiscIdentity).
     public MediaKind? Kind { get; set; }
 
-    // A TV disc's show, every episode TMDB lists for it, Specials (season
+    // A TV disc's show, every episode its source lists for it, Specials (season
     // 0) included: read when the show is picked on Find and saved with it,
     // so naming works offline and doesn't change under the user; Find again
     // refreshes it (Andy, 2026-11-27; G-T1). Empty on a movie, and on a TV
@@ -79,14 +85,27 @@ public sealed class DiscRecord
     public List<TitleRecord> Titles { get; set; } = new();
 }
 
-// A movie or TV show picked from a TMDB search: a show's Title is its
-// name and its Year that of its first air date. Year is "" when TMDB has
-// no date for it. Whether it is a movie or a show is DiscRecord.Kind.
-public sealed record TmdbMatch(int Id, string Title, string Year);
+// A movie or TV show picked with Find: where it came from, its id there,
+// and for a show its name and the year of its first air date. Year is ""
+// when the source has no date for it. Whether it is a movie or a show is
+// DiscRecord.Kind.
+public sealed record MediaMatch(MatchSource Source, int Id, string Title, string Year)
+{
+    // The source's name as the app shows it. Worked out, not saved.
+    [JsonIgnore]
+    public string SourceLabel => Source == MatchSource.Tvdb ? "TheTVDB" : "TMDB";
+
+    // The Plex tag naming the match: {tmdb-N} or {tvdb-N}. Worked out, not saved.
+    [JsonIgnore]
+    public string Tag => Source == MatchSource.Tvdb ? $"{{tvdb-{Id}}}" : $"{{tmdb-{Id}}}";
+}
+
+// Where a match came from. Saved by name in disc.json.
+public enum MatchSource { Tmdb, Tvdb }
 
 public enum MediaKind { Movie, Tv }
 
-// One episode of a show as TMDB lists it. Season 0 is Specials.
+// One episode of a show as its source lists it. Season 0 is Specials.
 public sealed record TvEpisode(int Season, int Episode, string Title);
 
 // One title: from the DVD's title table, or one MakeMKV lists on a
@@ -156,9 +175,9 @@ public sealed class TitleRecord
     public string Name { get; set; } = "";
 
     // On a Multiple Titles disc only: this main title's own movie name and
-    // TMDB match, in place of the disc's DisplayName and Tmdb.
-    public string?    MovieName { get; set; }
-    public TmdbMatch? Tmdb      { get; set; }
+    // match, in place of the disc's DisplayName and Match.
+    public string?     MovieName { get; set; }
+    public MediaMatch? Match     { get; set; }
 
     // On a TV disc, an Episode or Special: its season (0 for a special),
     // number and title, as picked from the show's episodes or typed. The

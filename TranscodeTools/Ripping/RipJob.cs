@@ -6,7 +6,8 @@
 //
 // One row per disc in the Backup folder: added when a disc's backup
 // completes, and rebuilt from disk when a Backup folder loads (see
-// RipView.RebuildJobs). The row shows Ready or Active (in the player)
+// RipView.RebuildJobs). The row shows Ready, Starting (Load Disc clicked,
+// the player not yet playing) or Active (in the player)
 // and one
 // button: Load Disc / Stop, or Cancel while the disc's job runs. A
 // failure turns the row red, its message in Status with a link beside it
@@ -99,6 +100,23 @@ public sealed class RipJob : INotifyPropertyChanged
     private bool _failureLogged;
     public string FailureLinkText => _failureLogged ? "View log" : "Show Output";
 
+    // Load Disc has been clicked and the player is not playing the disc
+    // yet. The first load of Java can take a while, so the row says
+    // something is happening (Andy, 2026-12-08).
+    private bool _isStarting;
+    public bool IsStarting
+    {
+        get => _isStarting;
+        set
+        {
+            if (_isStarting == value) return;
+            _isStarting = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ShownStatus));
+            OnPropertyChanged(nameof(PlayText));
+        }
+    }
+
     // Whether this disc is the one in the player.
     private bool _isPlaying;
     public bool IsPlaying
@@ -129,10 +147,11 @@ public sealed class RipJob : INotifyPropertyChanged
     public void ClearResult() => Result = null;
 
     // The Status column: a running or failed job's own message, otherwise
-    // Active while the disc is in the player, then the last result, then
-    // Ready.
+    // Starting until the player is playing the disc, Active while it is,
+    // then the last result, then Ready.
     public string ShownStatus =>
         IsRunning || IsError ? Status
+        : IsStarting         ? "Starting"
         : IsPlaying          ? "Active"
         :                      Result ?? "Ready";
 
@@ -140,7 +159,7 @@ public sealed class RipJob : INotifyPropertyChanged
     // Backup button turns to Cancel during a backup.
     public string PlayText =>
         IsRunning ? "Cancel"
-        : IsPlaying ? "Stop"
+        : IsPlaying || IsStarting ? "Stop"
         : "Load Disc";
 
     private JobState _state = JobState.Ready;

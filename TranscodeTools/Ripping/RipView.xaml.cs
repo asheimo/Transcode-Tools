@@ -753,8 +753,11 @@ public partial class RipView : UserControl
             job.Cancel();
             return;
         }
-        if (job.IsPlaying)
+        if (job.IsPlaying || job.IsStarting)
         {
+            // A Load Disc still on its way to the player opens nothing.
+            ++_playTicket;
+            job.IsStarting = false;
             ClearTitles(SelectDiscText);   // also stops the player
             JobList.SelectedItem = null;
         }
@@ -762,8 +765,22 @@ public partial class RipView : UserControl
         {
             // Load Disc uses the disc again: its last result is cleared.
             // Its output rolls on; the player's session adds its own header.
+            // The row reads Starting until the player is playing the disc
+            // (OnPlayerStarted); it is drawn before anything else runs, since
+            // the player's start can hold the window (the first load of Java).
             job.ClearResult();
-            await OpenTitlesAsync(job);
+            job.IsStarting = true;
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            try
+            {
+                await OpenTitlesAsync(job);
+            }
+            finally
+            {
+                // A Load Disc that opened nothing (no backup, the player
+                // could not start, another Load Disc came after) isn't starting.
+                if (!ReferenceEquals(_playerJob, job)) job.IsStarting = false;
+            }
         }
     }
 
@@ -1612,7 +1629,7 @@ public partial class RipView : UserControl
 
     private static string KindLabel(MediaKind kind) => kind == MediaKind.Tv ? "TV show" : "movie";
 
-    private static string MatchLabel(TmdbMatch match) =>
+    private static string MatchLabel(MediaMatch match) =>
         match.Year.Length > 0 ? $"{match.Title} ({match.Year})" : match.Title;
 
     // The match beside the disc's name: the disc's, or on a Multiple Titles
@@ -1625,7 +1642,7 @@ public partial class RipView : UserControl
             return;
         }
 
-        TmdbMatch? match;
+        MediaMatch? match;
         if (identity.Multiple)
         {
             if (TitleList.SelectedItem is not NamingRow { Type: var type } row || type != TitleType.MainTitle)
@@ -1755,8 +1772,8 @@ public partial class RipView : UserControl
         // count as saved and naming.log get its lines; a failed save puts
         // the record back as it was and leaves every change showing.
         var before     = changed.Concat(misfits)
-                                .Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Tmdb, r.Title.Episode)).ToList();
-        var discBefore = (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles);
+                                .Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Match, r.Title.Episode)).ToList();
+        var discBefore = (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles);
         identity.SaveTo(disc);
         var lines = changed.Select(TitleNaming.SetName).ToList();
         foreach (var row in misfits)
@@ -1764,14 +1781,14 @@ public partial class RipView : UserControl
             lines.Add($"title {row.Number} name cleared (was \"{row.Title.Name}\")");
             row.Title.Name      = "";
             row.Title.MovieName = null;
-            row.Title.Tmdb      = null;
+            row.Title.Match     = null;
             row.Title.Episode   = null;
         }
         if (discChanged)
             lines.Insert(0, $"disc name \"{disc.DisplayName ?? disc.Name}\", " +
-                            (disc.Tmdb is { } m ? $"TMDB {MatchLabel(m)} id {m.Id}" : "no TMDB match") +
+                            (disc.Match is { } m ? $"{m.SourceLabel} {MatchLabel(m)} id {m.Id}" : "no match") +
                             (disc.Kind is { } k ? $", {KindLabel(k)}" : "") +
-                            (disc.Tmdb != null && disc.Kind == MediaKind.Tv ? $", {EpisodeSummary(disc.Episodes)}" : "") +
+                            (disc.Match != null && disc.Kind == MediaKind.Tv ? $", {EpisodeSummary(disc.Episodes)}" : "") +
                             (disc.Season is int season ? $", {TitleNaming.SeasonLabel(season)}" : "") +
                             (disc.MultipleTitles ? ", multiple titles" : ""));
         try
@@ -1780,14 +1797,14 @@ public partial class RipView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            foreach (var (title, name, movieName, tmdb, episode) in before)
+            foreach (var (title, name, movieName, match, episode) in before)
             {
                 title.Name      = name;
                 title.MovieName = movieName;
-                title.Tmdb      = tmdb;
+                title.Match     = match;
                 title.Episode   = episode;
             }
-            (disc.DisplayName, disc.Tmdb, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles) = discBefore;
+            (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles) = discBefore;
             ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", DialogIcon.Error);
             return;
         }
@@ -2132,12 +2149,12 @@ public partial class RipView : UserControl
     // each main title.
     private const string TypedEpisodesHeading = "Typed, not picked from the show's TMDB episodes:";
 
-    private static string BaseNameOf(DiscRecord disc) => TitleNaming.BaseName(disc.DisplayName ?? "", disc.Tmdb);
+    private static string BaseNameOf(DiscRecord disc) => TitleNaming.BaseName(disc.DisplayName ?? "", disc.Match);
 
     private static List<string> UnmatchedMovies(DiscRecord disc, IEnumerable<TitleRecord> toRip) =>
         disc.MultipleTitles
-            ? toRip.Where(t => t.Tmdb == null).Select(t => $"  title {t.Number}  {t.Name}").ToList()
-            : disc.Tmdb == null ? new List<string> { $"  {disc.DisplayName ?? disc.Name}" } : new List<string>();
+            ? toRip.Where(t => t.Match == null).Select(t => $"  title {t.Number}  {t.Name}").ToList()
+            : disc.Match == null ? new List<string> { $"  {disc.DisplayName ?? disc.Name}" } : new List<string>();
 
     // Marks the disc complete. Its backup moves from ISO\ to Completed\
     // first, the way Remux moves a finished folder, when `moveIso`; the move
@@ -2378,6 +2395,7 @@ public partial class RipView : UserControl
     private void OnPlayerStarted(int titles)
     {
         if (_playerJob == null) return;
+        _playerJob.IsStarting = false;
         if (_player != null) VideoWindow.FillParent(_player.MediaPlayer.Hwnd);
         PlayerCover.Visibility = Visibility.Collapsed;
     }
@@ -2395,7 +2413,11 @@ public partial class RipView : UserControl
         if (_player is { } player)
             _playerClosing = CloseAfter(_playerClosing, player, bdLogTo);
         _playerHasKeys = false;
-        if (_playerJob != null) _playerJob.IsPlaying = false;
+        if (_playerJob != null)
+        {
+            _playerJob.IsStarting = false;
+            _playerJob.IsPlaying  = false;
+        }
         _playerDisc = null;
         _playerJob  = null;
         _playerLog?.Dispose();
@@ -2473,10 +2495,22 @@ public partial class RipView : UserControl
     }
 
     // Arrows and Enter drive the disc's menus. Enter is the only way to
-    // start a title, so it is what marks a pick.
+    // start a title, so it is what marks a pick. M asks the disc for its
+    // top menu and S skips to 1 s before the end of the playlist playing
+    // (Blu-ray), for start-up runs the disc won't leave by itself. Neither
+    // is mentioned to users; at publish they go behind a command-line
+    // switch (Andy, 2026-12-08).
     private void Player_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_player == null || _playerDisc == null) return;
+
+        if (e.Key is Key.M or Key.S)
+        {
+            if (e.Key == Key.M) _player.TopMenu();
+            else                _player.SkipPlaylist();
+            e.Handled = true;
+            return;
+        }
 
         LibVLCSharp.Shared.NavigationMode? mode = e.Key switch
         {
@@ -2636,6 +2670,7 @@ public partial class RipView : UserControl
     {
         WritePlayerLog($"failed: {ex}");
         if (_playerJob is not { } job) return;
+        job.IsStarting = false;
         job.Fail($"Player: {ex.Message}");
     }
 }

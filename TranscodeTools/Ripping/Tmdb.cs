@@ -24,7 +24,7 @@ namespace TranscodeTools;
 
 // One search result: the match it becomes when picked, whether it is a
 // movie or a TV show, and its plot, to tell same-named results apart.
-public sealed record TmdbResult(TmdbMatch Match, MediaKind Kind, string Overview);
+public sealed record TmdbResult(MediaMatch Match, MediaKind Kind, string Overview);
 
 public sealed class TmdbException(string message) : Exception(message);
 
@@ -62,8 +62,8 @@ public static class Tmdb
     // A movie's title and release date, or a show's name and first air date.
     private static TmdbResult Result(SearchResult r, MediaKind kind) =>
         kind == MediaKind.Tv
-            ? new(new TmdbMatch(r.Id, r.Name ?? "", YearOf(r.FirstAirDate)), kind, r.Overview?.Trim() ?? "")
-            : new(new TmdbMatch(r.Id, r.Title ?? "", YearOf(r.ReleaseDate)), kind, r.Overview?.Trim() ?? "");
+            ? new(new MediaMatch(MatchSource.Tmdb, r.Id, r.Name ?? "", YearOf(r.FirstAirDate)), kind, r.Overview?.Trim() ?? "")
+            : new(new MediaMatch(MatchSource.Tmdb, r.Id, r.Title ?? "", YearOf(r.ReleaseDate)), kind, r.Overview?.Trim() ?? "");
 
     // Every episode of the show, season by season in TMDB's order: the show
     // lists its seasons (Specials as season 0, when it has any), then each

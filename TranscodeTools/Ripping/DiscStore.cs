@@ -27,6 +27,7 @@
 
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace TranscodeTools;
@@ -167,8 +168,39 @@ public static class DiscStore
         var path = Path.Combine(discFolder, RecordFileName);
         if (!File.Exists(path)) return null;
 
-        return JsonSerializer.Deserialize<DiscRecord>(File.ReadAllText(path), JsonOptions)
+        if (JsonNode.Parse(File.ReadAllText(path)) is not JsonObject record)
+            throw new JsonException($"{RecordFileName} is empty");
+        Convert(record);
+        return record.Deserialize<DiscRecord>(JsonOptions)
                ?? throw new JsonException($"{RecordFileName} is empty");
+    }
+
+    // Brings a record saved with an older schema to the current shape, in
+    // memory, before it is read; the file itself changes at the next Save.
+    // Schema 1 held the match as "Tmdb", on the disc and on a Multiple Titles
+    // disc's main titles, and only TMDB was searched then: it becomes
+    // "Match", marked as TMDB (Andy, 2026-12-08: converted, not dropped).
+    private static void Convert(JsonObject record)
+    {
+        var schema = record["SchemaVersion"]?.GetValue<int>() ?? 1;
+        if (schema >= DiscRecord.CurrentSchema) return;
+
+        MoveTmdbMatch(record);
+        if (record["Titles"] is JsonArray titles)
+            foreach (var title in titles.OfType<JsonObject>())
+                MoveTmdbMatch(title);
+        record["SchemaVersion"] = DiscRecord.CurrentSchema;
+    }
+
+    private static void MoveTmdbMatch(JsonObject owner)
+    {
+        if (!owner.TryGetPropertyValue("Tmdb", out var match)) return;
+        owner.Remove("Tmdb");
+        if (match is JsonObject found)
+        {
+            found["Source"] = nameof(MatchSource.Tmdb);
+            owner["Match"]  = found;
+        }
     }
 
     // Deletes a disc's record, for a disc being backed up again: a new

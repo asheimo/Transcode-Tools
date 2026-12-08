@@ -5,7 +5,14 @@
 // log (BdLogReader). After Enter, the first content playlist (time
 // search allowed) is the pick; once its start position is settled it
 // is matched and skipped to 1 s before its end. Start-up asks for the
-// top menu until the disc takes it.
+// top menu until the disc takes it; after an Enter only while non-content
+// plays (warnings, logos, trailers), since a pick lands on content, and a
+// non-content playlist that blocks that call is skipped (SkipNonContent).
+// After a pick comes back, until the next Enter, a non-content playlist
+// that is neither the menu the pick was made from nor carries menu
+// graphics is skipped too (SkipAfterPick). Before the first Enter, a
+// non-content playlist with no menu graphics that blocks the call is
+// skipped, unless it turns out to loop (SkipBeforeEnter).
 // ============================================================
 
 using System.IO;
@@ -30,8 +37,18 @@ internal sealed class BluRayPicks : IDiscPicks
     private bool _pickStartPending; // the pick is waiting for its start position (first seek or play mark)
     private PickStart? _pickStart;
     private bool _startMenuPending = true; // start-up: still asking for the top menu
+    private bool _startMenuAfterEnter;     // an Enter came during start-up: ask only while non-content plays
     private bool _startMenuSent;           // a start-up menu call has been sent
     private bool _startMenuMasked;         // the disc blocked the last menu call
+    private string? _enterPlaylist;        // the playlist playing at the last Enter: the menu a pick is made from
+    private bool _afterPick;               // a pick has come back and no Enter since
+    private string? _loopCheck;            // a skipped playlist that just ended: does the disc move on from it?
+    private readonly HashSet<string> _loops = new(); // playlists seen to loop: menus, never skipped
+    private const int SkipTries = 2;       // skips of one playlist before it is left to play
+    private string? _skipPlaylist;  // the playlist a skip is on, while it watches it
+    private string _skipWhy = "";   // "start-up" or "after the pick", for its lines
+    private int _skipTries;
+    private int _skipItem;          // the furthest play item reached since the last skip
 
     public event Action<PickResult>? BackOnMenu;
 
@@ -46,6 +63,7 @@ internal sealed class BluRayPicks : IDiscPicks
         _bdLog.PlaylistSelected += OnPlaylist;
         _bdLog.MenuCallMasked += OnMenuCallMasked;
         _bdLog.PlayItemChanged += OnPlayItem;
+        _bdLog.PlaylistEnded += OnPlaylistEnded;
         _bdLog.PlayPosition += OnPlayPosition;
     }
 
@@ -55,16 +73,22 @@ internal sealed class BluRayPicks : IDiscPicks
         _bdLog.PlaylistSelected -= OnPlaylist;
         _bdLog.MenuCallMasked -= OnMenuCallMasked;
         _bdLog.PlayItemChanged -= OnPlayItem;
+        _bdLog.PlaylistEnded -= OnPlaylistEnded;
         _bdLog.PlayPosition -= OnPlayPosition;
     }
 
     public void OnEnter()
     {
-        if (_startMenuPending)
+        _enterPlaylist = _currentPlaylist;
+        _afterPick = false;
+        if (_startMenuPending && !_startMenuAfterEnter)
         {
-            // A menu call after Enter could land on the title just picked, so the start-up asking ends here
-            _startMenuPending = false;
-            _send(MessageLevel.Info, "start-up: Enter pressed, no more asking");
+            // The Enter may be a start-up screen's (Drunken Master's language) or a pick. A menu call on
+            // the pick's playlist would land on the title just picked (BLUES_BROTHERS_DOM, 11-12), so
+            // from here the asking goes on only while non-content plays, and ends at the first content
+            // playlist (Andy, 2026-12-08)
+            _startMenuAfterEnter = true;
+            _send(MessageLevel.Info, "start-up: Enter pressed, asking only while non-content plays");
         }
         if (!_enterPressed)
         {
@@ -108,6 +132,7 @@ internal sealed class BluRayPicks : IDiscPicks
         _pickStart = null;
         _playlists.Clear();
         _send(MessageLevel.Info, $"back on the menu, picked: title {_pickTitle}, playlist {pick}");
+        _afterPick = true;
         var played = new[] { new PlayedTitle(_pickTitle, _playlistInfo[pick].Length, "") };
         BackOnMenu?.Invoke(new PickResult(DiscType.BluRay, played, pick, start, playlists));
     }
@@ -117,8 +142,8 @@ internal sealed class BluRayPicks : IDiscPicks
     {
     }
 
-    // Jump the playing playlist to 1 s before its end, length taken from its .mpls. No key is mapped
-    // to it yet.
+    // Jump the playing playlist to 1 s before its end, length taken from its .mpls. The Rip view's
+    // S key.
     public void SkipPlaylist()
     {
         if (_currentPlaylist is null)
@@ -157,18 +182,67 @@ internal sealed class BluRayPicks : IDiscPicks
         _send(MessageLevel.Info, $"decoded {_playlistInfo.Count} playlists, {content} content (time search allowed), {rejected} rejected");
     }
 
-    private void OnPlayItem(int item) => _playItem = item;
+    // A playlist that ended is no longer watched: libbluray resets PSR7 to 0 when the next opens, and
+    // that reset is not the disc pushing back (P-T4, 2026-12-08: read as one, the skip was sent again
+    // as the next playlist opened).
+    // A skipped playlist that played to its end is then checked for a loop (OnLoopCheck*). Only "End of
+    // title" counts: libbluray also logs a "close playlist" while opening the next one, and BB's 00012
+    // (selected, closed, selected again) was taken for a loop on it (P-T11, 2026-12-08).
+    private void OnPlaylistEnded(bool endOfTitle)
+    {
+        if (endOfTitle && _skipPlaylist is { } skipped && skipped == _currentPlaylist)
+            _loopCheck = skipped;
+        _skipPlaylist = null;
+    }
+
+    // After a skipped playlist ends, the disc either moves on (a different playlist is selected next:
+    // a bumper) or keeps it (the same playlist selected again, or play going on in it - a seek, a play
+    // mark or a play item past 0 - before any selection: a menu loop). Measured 2026-12-08 with S on each
+    // main menu: BLUES_BROTHERS_DOM 00020 and Picard 00009 are selected again, Drunken Master 00000 is
+    // sought back to its start. libbluray's PSR7 reset to 0 comes before the next selection either way,
+    // so it decides nothing. A playlist seen to loop is a menu and is never skipped again.
+    private void OnLoopCheckSelected(string playlist)
+    {
+        if (_loopCheck is not { } ended) return;
+        _loopCheck = null;
+        if (playlist == ended) MarkLoop(ended, "selected again");
+    }
+
+    private void OnLoopCheckPlaying(string how)
+    {
+        if (_loopCheck is not { } ended) return;
+        _loopCheck = null;
+        MarkLoop(ended, how);
+    }
+
+    private void MarkLoop(string playlist, string how)
+    {
+        if (!_loops.Add(playlist)) return;
+        _send(MessageLevel.Info, $"playlist {playlist} loops after its end ({how}): taken as a menu, not skipped again");
+    }
+
+    private void OnPlayItem(int item)
+    {
+        if (item > 0) OnLoopCheckPlaying($"play item {item}");
+        _playItem = item;
+        WatchSkip(item);
+    }
 
     private void OnPlaylist(string playlist)
     {
+        OnLoopCheckSelected(playlist);
         if (playlist == _currentPlaylist) return;
         _currentPlaylist = playlist;
         _playItem = 0; // libbluray resets PSR7 when it opens a playlist
+        _skipPlaylist = null;
+        _skipTries = 0;
         _playlists.Add(new PlaylistEvent(DateTime.Now, _currentTitle, playlist));
         _send(MessageLevel.Info, $"playlist {playlist} (title {_currentTitle})");
         if (_enterPressed)
             SkipAfterEnter(playlist);
-        SkipStartUpToMenu();
+        SkipStartUpToMenu(playlist);
+        if (_afterPick)
+            SkipAfterPick(playlist);
     }
 
     // After Enter: the first content playlist (time search allowed) is the title the pick calls. Only
@@ -221,6 +295,7 @@ internal sealed class BluRayPicks : IDiscPicks
     // has more than one clip (ambiguous).
     private void OnPlayPosition()
     {
+        OnLoopCheckPlaying("seek or play mark");
         if (!_pickStartPending || _pickPlaylist is null) return;
         _pickStartPending = false;
 
@@ -252,14 +327,25 @@ internal sealed class BluRayPicks : IDiscPicks
     // Start-up: ask for the top menu as each playlist starts until the disc takes it. A disc can block
     // the call (Drunken Master's language screen does); libbluray logs that as "UO menu call masked"
     // but logs nothing when a call is accepted, so a playlist starting after an unblocked call is what
-    // ends the asking.
-    private void SkipStartUpToMenu()
+    // ends the asking. After an Enter, a content playlist (or one not decoded, which can't be told
+    // apart) ends it too. Measured 2026-12-08 on BLUES_BROTHERS_DOM: the movie pick plays 00050, 00053,
+    // 00055 and 00011 (non-content) before 00800, and the disc blocked every menu call during them, so
+    // the pick isn't lost there. A disc that accepted a call there would bounce that pick to the menu
+    // once; the accepted call ends the asking, so picking again works.
+    private void SkipStartUpToMenu(string playlist)
     {
         if (!_startMenuPending) return;
         if (_startMenuSent && !_startMenuMasked)
         {
             _startMenuPending = false;
             _send(MessageLevel.Info, "start-up: menu call accepted, no more asking");
+            return;
+        }
+        if (_startMenuAfterEnter &&
+            (!_playlistInfo.TryGetValue(playlist, out var info) || !info.BlocksTimeSearch))
+        {
+            _startMenuPending = false;
+            _send(MessageLevel.Info, $"start-up: playlist {playlist} after Enter is content (or not decoded), no more asking");
             return;
         }
         _startMenuSent = true;
@@ -272,5 +358,104 @@ internal sealed class BluRayPicks : IDiscPicks
     {
         _startMenuMasked = true;
         _send(MessageLevel.Info, "menu call blocked by the disc");
+        if (!_startMenuPending || _currentPlaylist is not { } playlist ||
+            _skipPlaylist == playlist || _skipTries >= SkipTries) return;
+        if (_startMenuAfterEnter)
+            SkipNonContent(playlist, "start-up", "non-content, menu call blocked");
+        else
+            SkipBeforeEnter(playlist);
+    }
+
+    // Before the first Enter (Picard's 00006, 29 s of logos), a non-content playlist that blocks the
+    // menu call is skipped unless it has menu graphics (a screen waiting for input: Drunken Master's
+    // language screen 00002, Picard's menu 00009) or has been seen to loop. A Java menu has no menu
+    // graphics (BLUES_BROTHERS_DOM's 00020 is its first playlist): it is skipped once, which cuts its
+    // intro, then seen to loop and left alone (Andy, 2026-12-08).
+    private void SkipBeforeEnter(string playlist)
+    {
+        if (!_playlistInfo.TryGetValue(playlist, out var info) || !info.BlocksTimeSearch) return;
+        if (info.HasMenuGraphics)
+        {
+            _send(MessageLevel.Info, $"start-up: playlist {playlist} has menu graphics, left to play");
+            return;
+        }
+        if (_loops.Contains(playlist)) return;
+        SkipNonContent(playlist, "start-up", "before any Enter, no menu graphics");
+    }
+
+    // After an Enter, while the start-up asking runs, a non-content playlist that blocks the menu call
+    // is skipped to 1 s before its end, so less of it plays (Andy, 2026-12-08). The window ends at the
+    // first content playlist, where a pick lands, so a pick is never skipped by this. Measured on
+    // BLUES_BROTHERS_DOM (2026-12-08): the movie pick's 00050, 00053, 00055 and 00011 all block the
+    // call; S on 00050 sent the disc's own program back a play item once, and the second skip held.
+    // That skip is SkipNonContent, shared with SkipAfterPick below.
+
+    // After a pick comes back (BLUES_BROTHERS_DOM's movie: bumper 00012, 14 s, before its menu 00020),
+    // until the next Enter: a non-content playlist is skipped unless it is the playlist the last Enter
+    // was pressed on (the menu the pick was made from: BB 00020, Drunken Master 00000) or has menu
+    // graphics (Picard comes back on 00010, not the 00009 it was picked from; both have an IG stream).
+    // Not ruled out: a Java disc coming back to a different menu playlist with no IG stream would have
+    // that menu skipped (Andy, 2026-12-08: worth the risk; dealt with if it comes up).
+    private void SkipAfterPick(string playlist)
+    {
+        if (!_playlistInfo.TryGetValue(playlist, out var info) || !info.BlocksTimeSearch) return;
+        if (playlist == _enterPlaylist)
+        {
+            _send(MessageLevel.Info, $"after the pick: playlist {playlist} is the menu the pick was made from, left to play");
+            return;
+        }
+        if (info.HasMenuGraphics)
+        {
+            _send(MessageLevel.Info, $"after the pick: playlist {playlist} has menu graphics, left to play");
+            return;
+        }
+        if (_loops.Contains(playlist))
+        {
+            _send(MessageLevel.Info, $"after the pick: playlist {playlist} has been seen to loop (a menu), left to play");
+            return;
+        }
+        SkipNonContent(playlist, "after the pick", "non-content");
+    }
+
+    private void SkipNonContent(string playlist, string why, string reason)
+    {
+        if (!_playlistInfo.TryGetValue(playlist, out var info) || !info.BlocksTimeSearch) return;
+        var length = info.Length;
+        if (length < TimeSpan.FromSeconds(2))
+        {
+            _send(MessageLevel.Info, $"{why}: playlist {playlist} left to play (under 2 s)");
+            return;
+        }
+        _skipWhy = why;
+        _skipPlaylist = playlist;
+        _skipTries++;
+        _skipItem = _playItem;
+        var target = (long)length.TotalMilliseconds - 1000;
+        _send(MessageLevel.Info,
+            $"{why}: skipping playlist {playlist} ({reason}) to {TimeSpan.FromMilliseconds(target):hh\\:mm\\:ss}, try {_skipTries}");
+        _mediaPlayer.Time = target;
+    }
+
+    // The disc's own program can push playback back after a skip (BLUES_BROTHERS_DOM 00050: from play
+    // item 2 back to 1). A play item lower than the furthest reached since the skip, on the same
+    // playlist, is that push: skip again, up to SkipTries, then leave it to play.
+    private void WatchSkip(int item)
+    {
+        if (_skipPlaylist is null || _skipPlaylist != _currentPlaylist) return;
+        if (item >= _skipItem)
+        {
+            _skipItem = item;
+            return;
+        }
+        var playlist = _skipPlaylist;
+        if (_skipTries >= SkipTries)
+        {
+            _skipPlaylist = null;
+            _send(MessageLevel.Info,
+                $"{_skipWhy}: playlist {playlist} went back to play item {item} after {SkipTries} skips, left to play");
+            return;
+        }
+        _send(MessageLevel.Info, $"{_skipWhy}: playlist {playlist} went back to play item {item} after the skip");
+        SkipNonContent(playlist, _skipWhy, "pushed back");
     }
 }
