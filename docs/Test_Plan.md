@@ -1806,6 +1806,104 @@ Setup (Claude, before the tests): LOONEY_TUNES_GOLDEN_DISC_2's record (never nam
      order). Cancel. Set the sources back as you want them.
 - **Result:** PASSED 2026-12-09
 
+## Group S — TheTVDB's DVD order (ripping item 7 part 4, Andy 2026-12-09)
+
+On a disc that spans seasons, matched on TheTVDB, Find also reads the show's DVD order (TheTVDB keeps
+Looney Tunes' Golden Collection disc by disc). The first episode picked tells the app which disc it
+is: every other row's list narrows to that disc's cartoons, in disc order, ending with "Show every
+season". Clearing the row that set it brings the full list back. Apply saves the disc. Plan: ripping
+item 7 part 4 in Player_Integration_Plan.md; Reference doc: Rip Mode — Discs That Span Multiple
+Seasons.
+
+Setup (Claude): LOONEY_TUNES_GOLDEN_DISC_2's record (never named) copied to
+`disc.json.before-groupS`. Sources: TheTVDB first. Measured 2026-12-09: Volume 1 Disc 2 is TheTVDB's
+DVD disc 2 ("Daffy Duck"), 16 entries: 1-14 the disc's cartoons in disc order (Duck Amuck s1953e06
+first, Dough for the Do-Do s1949e23 second), 15 Rhapsody in Rivets s1941e39, 16 A Hitch in Time
+s00e39 (a special).
+
+Changed during the tests (Andy, 2026-12-09, after S-T2): the DVD order is read for every TheTVDB show
+that has one. On a disc that doesn't span seasons, the season box offers the DVD seasons ("DVD Season 1
+(aired seasons 1-2)"); Episode rows offer that DVD season's episodes in DVD order, each named and filed
+by its aired season; Apply's check becomes "one DVD season"; extras go in the folder numbered like
+the DVD season. Measured: Futurama's DVD seasons cross aired seasons; Picard's and Firefly's match
+them; SPY x FAMILY has none. Whole group rerun from S-T1 after the change.
+
+### S-T1 — Find reads the DVD order
+- **Steps:** Close, rebuild, run. Load Disc on LOONEY_TUNES_GOLDEN_DISC_2. Type "Looney Tunes", Find
+  (TheTVDB's list), tick the box on Looney Tunes (1929), Pick. Expect: no season box; the status line
+  "... more than one season, DVD order on 26 discs. Apply to save it."
+- **Result:** first run: the box wasn't ticked at Pick, so the season box opened as designed.
+  Rerun with it ticked: PASSED 2026-12-09. Andy: if there is a DVD order it should be offered (built:
+  DVD seasons on any TheTVDB show). Rerun after that change: PASSED 2026-12-09
+
+### S-T2 — The first pick narrows the other rows
+- **Steps:** Title 2: Type Episode, click its Name cell. Expect: the full list (every season), no
+  "Show every season" line. Type "Duck Amuck", pick "s1953e06 - Duck Amuck". Title 3: Type Episode,
+  click its Name cell. Expect: only disc 2's cartoons, in disc order, starting "s1949e23 - Dough for
+  the Do-Do" and ending "s1941e39 - Rhapsody in Rivets" (14 lines; Duck Amuck is on title 2), then
+  "Show every season". Pick Dough for the Do-Do. Title 4: Type Special, click its Name cell. Expect:
+  "s00e39 - A Hitch in Time" and "Show every season". Esc.
+- **Result:** PASSED 2026-12-09. Rerun after the DVD-season change: PASSED 2026-12-09
+
+### S-T3 — Show every season
+- **Steps:** Title 4: Type Episode, click its Name cell, click "Show every season". Expect: the list
+  opens to every season (starting at s1929...), the edit still open. Esc.
+- **Result:** PASSED 2026-12-09
+
+### S-T4 — Clearing the rows that set the disc
+- **Description:** a row is narrowed by the other rows' episodes, so the full list comes back once
+  no other row holds a cartoon on the disc.
+- **Steps:** Click title 2's Name cell. Expect: disc 2's cartoons (title 3 holds one), Duck Amuck
+  among them, then "Show every season". Esc. Clear title 2's and title 3's names (empty, Enter).
+  Title 4: Type Episode, click its Name cell. Expect: the full list, no "Show every season". Esc.
+- **Result:** PASSED 2026-12-09
+
+### S-T5 — Apply saves the disc
+- **Steps:** Title 2 "s1953e06 - Duck Amuck", title 3 "s1949e23 - Dough for the Do-Do" (picked again),
+  Apply (Save). Rip Disc. Expect: the confirm lists `Looney Tunes (1929) {tvdb-72514}\Season 1953`
+  and `...\Season 1949`. CANCEL. Claude checks disc.json ("DvdOrder" entries, "DvdDisc": 2) and
+  naming.log ("DVD order on 26 discs, DVD disc 2"), then puts the record back.
+- **Result:** FAILED 2026-12-09: disc.json right (DvdOrder 394 entries, DvdDisc 2; titles 2-4
+  named s1953e06, s1949e23, s1950e21), but naming.log had no "DVD disc 2": the disc's name had been
+  applied at 12:26 (after S-T1), so this Apply wrote no disc line, and the DVD disc change had no line
+  of its own. (Title 4 had to be named: a Type can't be cleared, a bug found here, on the list.)
+  Fixed the same day: a DVD disc change with the disc's name already saved gets its own line, "DVD
+  disc 2". Rerun steps: Claude puts the record back; Find, tick, Pick, Apply (the disc only); then
+  name titles 2 and 3 as above, Apply. Expect: naming.log "DVD disc 2" after the title lines' Apply.
+  Rip Disc confirm as above, CANCEL.
+  Rerun: PASSED 2026-12-09 (disc.json DvdDisc 2, 394 entries; confirm as expected). Both Applies
+  landed as one (12:37:51), so the new line was checked separately: title 2 changed to s1946e02
+  Baseball Bugs (DVD disc 1) and Applied: naming.log "DVD disc 1" with no disc line (12:40:26).
+  Andy also had to pick title 3 again (Rabbit Seasoning); why, to find out. Record put back
+
+### S-T6 — DVD seasons in the season box
+- **Description:** a TheTVDB show with a DVD order, on a disc that doesn't span seasons, is given its
+  DVD seasons; its Episode rows offer the DVD season's episodes; extras go in the folder numbered
+  like the DVD season.
+- **Setup:** Claude copied STAR TREK PICARD S1 D1's record to `disc.json.before-groupS`.
+- **Steps:** (TheTVDB first.) Load Disc on STAR TREK PICARD S1 D1. Find "Star Trek Picard": its record
+  is matched on TMDB, so TMDB's list opens first (R-T7); choose "Search TheTVDB". Leave the box
+  unticked; pick Star Trek: Picard (2020) (TV). Expect: the season box lists "DVD Season 1 (aired
+  season 1)", "DVD Season 2 (aired season 2)", "DVD Season 3 (aired season 3)" and "Specials (Season
+  00)". Pick DVD Season 1. Expect: the match line "... (TV show, TheTVDB), DVD Season 1, read
+  2026-12-09". If Apply offers to clear names that don't fit, Clear names. Title 4: Type Episode,
+  click its Name cell. Expect: "s01e01 - Remembrance" to "s01e10 - Et in Arcadia Ego (2)", no "Show
+  every season". Pick Remembrance. Title 3: Type Featurette, name "Test". Apply (Save). Rip Disc.
+  Expect: the confirm lists `Star Trek - Picard (2020) {tvdb-364093}\Season 01` for both. CANCEL.
+- **Result:** first run not valid (2026-12-09): the steps missed that Picard's record is matched on
+  TMDB, so Find opened TMDB's list and the TMDB show was picked (no DVD order, Season 1, TMDB id).
+  Steps corrected (Search TheTVDB); record put back for the rerun
+  Rerun: PASSED 2026-12-09 (disc.json: TheTVDB 364093, Season 1, SeasonIsDvd true, DvdOrder 30;
+  naming.log "DVD Season 1, DVD order on 3 discs")
+
+### S-T7 — One DVD season per disc
+- **Description:** an episode typed from outside the disc's DVD season is refused at Apply.
+- **Steps:** (After S-T6.) Title 5: Type Episode, type "s02e01 - The Star Gazer" without picking, Enter.
+  Apply. Expect: the "did you mean" box doesn't stop it; then "This disc is set to DVD Season 1, but
+  these episodes are not: title 5 s02e01 - The Star Gazer ..." and nothing saved. Esc/Cancel out.
+  Claude puts Picard's record back.
+- **Result:** PASSED 2026-12-09 (title 5 unchanged in disc.json; record put back)
+
 ## Before this document
 
 Earlier rounds were recorded only in the session handoffs (`vlc_menu_probe\docs\handoffs`):

@@ -1274,10 +1274,14 @@ public partial class RipView : UserControl
     // ready to pick. Text that is not picked stays as typed (it must be in
     // the s01e03 - Title form; Apply warns that it wasn't picked). Nothing
     // opens when there is nothing to offer, as on a show with no match.
+    // Narrowed to one disc of a DVD order (TitleNaming.EpisodeChoices), the
+    // list ends with "Show every season", which opens the whole list for
+    // this row, for an episode the DVD order left out (Andy, 2026-12-09).
     private void OpenEpisodePicker(TextBox box, NamingRow row)
     {
-        var all = TitleNaming.EpisodeChoices(row, TitleRows);
-        if (all.Count == 0) return;
+        var narrowed = TitleNaming.DvdDiscFor(row, TitleRows) != null;
+        var all      = TitleNaming.EpisodeChoices(row, TitleRows);
+        if (all.Count == 0 && !narrowed) return;
 
         var list = new ListBox { MaxHeight = 280, Focusable = false, BorderThickness = new Thickness(0) };
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
@@ -1300,20 +1304,31 @@ public partial class RipView : UserControl
             Child           = border,
         };
 
-        // Opens on the whole list; typing narrows it.
+        // Opens on the whole list; typing narrows it. "Show every season"
+        // stays at the end whatever is typed.
         void Show(bool narrow)
         {
-            var text = box.Text.Trim();
-            list.ItemsSource = narrow && text.Length > 0
+            var text  = box.Text.Trim();
+            var lines = narrow && text.Length > 0
                 ? all.Where(l => l.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList()
-                : all;
-            list.SelectedIndex = narrow && text.Length > 0 && list.Items.Count > 0 ? 0 : -1;
+                : all.ToList();
+            var found = lines.Count;
+            if (narrowed) lines.Add(ShowEverySeason);
+            list.ItemsSource   = lines;
+            list.SelectedIndex = narrow && text.Length > 0 && found > 0 ? 0 : -1;
             if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem);
             popup.IsOpen = list.Items.Count > 0;
         }
 
         void Pick(string line)
         {
+            if (line == ShowEverySeason)
+            {
+                narrowed = false;
+                all      = TitleNaming.EpisodeChoices(row, TitleRows, everySeason: true);
+                Show(narrow: true);
+                return;
+            }
             box.Text       = line;
             box.CaretIndex = line.Length;
             popup.IsOpen   = false;
@@ -1333,7 +1348,8 @@ public partial class RipView : UserControl
             }
             else if (a.Key == Key.Enter && list.SelectedItem is string line)
             {
-                Pick(line);   // not handled: the grid's Enter then keeps the edit
+                Pick(line);   // not handled: the grid's Enter then keeps the edit,
+                a.Handled = line == ShowEverySeason;   // except on "Show every season"
             }
         }
 
@@ -1343,8 +1359,10 @@ public partial class RipView : UserControl
         {
             if (ItemsControl.ContainerFromElement(list, (DependencyObject)a.OriginalSource) is not ListBoxItem item) return;
             a.Handled = true;
-            Pick((string)item.Content);
-            TitleList.CommitEdit(DataGridEditingUnit.Row, true);
+            var line = (string)item.Content;
+            Pick(line);
+            if (line != ShowEverySeason)
+                TitleList.CommitEdit(DataGridEditingUnit.Row, true);
         };
 
         // The list goes with the box's focus: away to another control or app
@@ -1370,6 +1388,8 @@ public partial class RipView : UserControl
     }
 
     private Action? _closeEpisodePicker;
+
+    private const string ShowEverySeason = "Show every season";
 
     // A main title on an ordinary disc is named from the disc's name, so its
     // Name cell doesn't edit.
@@ -1431,6 +1451,8 @@ public partial class RipView : UserControl
         _identity.Episodes = Array.Empty<TvEpisode>();
         _identity.Season   = null;
         _identity.SpansSeasons = false;
+        _identity.DvdOrder     = Array.Empty<DvdPlace>();
+        _identity.SeasonIsDvd  = false;
     }
 
     // The title list locks on a complete disc, while a job runs on it, and
@@ -1614,7 +1636,12 @@ public partial class RipView : UserControl
         // was picked from, and kept with the match. If they can't be read the
         // pick is not taken: a TV disc matched without its episode list could
         // not be named.
+        // A TheTVDB show also has its DVD order read, when it has one (part 4,
+        // Andy 2026-12-09): a collection kept disc by disc narrows by the
+        // first pick; any other show's season is then chosen from its DVD
+        // seasons.
         IReadOnlyList<TvEpisode> episodes = Array.Empty<TvEpisode>();
+        IReadOnlyList<DvdPlace>  dvdOrder = Array.Empty<DvdPlace>();
         if (pick is { Kind: MediaKind.Tv, Match: { } show } && pickedFrom != null)
         {
             FindButton.IsEnabled = false;
@@ -1622,6 +1649,7 @@ public partial class RipView : UserControl
             try
             {
                 episodes = await Lookup.EpisodesAsync(pickedFrom, show.Id);
+                dvdOrder = await Lookup.DvdOrderAsync(pickedFrom, show.Id);
             }
             catch (LookupException ex)
             {
@@ -1640,12 +1668,20 @@ public partial class RipView : UserControl
         // A TV disc's season is asked now, from the show's seasons, or typed
         // with No match. Cancel takes nothing from this Find. Not for a show
         // whose discs span seasons (the box in Find's list).
+        // A show with a DVD order offers its DVD seasons (Specials stay the
+        // aired Specials).
         int? season = null;
+        var seasonIsDvd = false;
         if (pick is { Kind: MediaKind.Tv, SpansSeasons: false })
         {
             var showLabel = pick.Match is { } shown ? MatchLabel(shown) : query;
-            season = FindPickDialog.ChooseSeason(Window.GetWindow(this), showLabel,
-                                                 episodes.Select(ep => ep.Season).Distinct().ToList());
+            seasonIsDvd = dvdOrder.Count > 0;
+            var seasons = seasonIsDvd
+                ? dvdOrder.Select(p => p.Disc).Distinct()
+                          .Concat(episodes.Any(ep => ep.Season == 0) ? new[] { 0 } : Array.Empty<int>()).ToList()
+                : episodes.Select(ep => ep.Season).Distinct().ToList();
+            season = FindPickDialog.ChooseSeason(Window.GetWindow(this), showLabel, seasons,
+                                                 seasonIsDvd ? s => TitleNaming.DvdSeasonLabel(s, dvdOrder) : null);
             if (season is null || !ReferenceEquals(_selectedDisc, disc)) return;
         }
 
@@ -1661,7 +1697,9 @@ public partial class RipView : UserControl
         identity.Episodes     = episodes;
         identity.Season       = season;
         identity.SpansSeasons = pick.SpansSeasons;
-        var seasonText = TitleNaming.SeasonText(season, pick.SpansSeasons);
+        identity.DvdOrder     = dvdOrder;
+        identity.SeasonIsDvd  = seasonIsDvd && season > 0;
+        var seasonText = TitleNaming.SeasonText(season, pick.SpansSeasons, identity.SeasonIsDvd) + DvdOrderText(dvdOrder);
         StatusText.Text = pick.Match is { } match
             ? $"Matched {MatchLabel(match)} ({KindLabel(pick.Kind)}) on {match.SourceLabel}" +
               (pick.Kind == MediaKind.Tv ? $", {EpisodeSummary(episodes)}" : "") + seasonText + ". Apply to save it."
@@ -1677,6 +1715,10 @@ public partial class RipView : UserControl
         return $"{Count(regular.Count, "episode")} in {Count(seasons, "season")}" +
                (specials > 0 ? $", {Count(specials, "special")}" : "");
     }
+
+    // ", DVD order on 26 discs" for the status line and naming.log; "" without one.
+    private static string DvdOrderText(IReadOnlyCollection<DvdPlace> dvdOrder) =>
+        dvdOrder.Count > 0 ? $", DVD order on {Count(dvdOrder.Select(p => p.Disc).Distinct().Count(), "disc")}" : "";
 
     private static string KindLabel(MediaKind kind) => kind == MediaKind.Tv ? "TV show" : "movie";
 
@@ -1705,7 +1747,8 @@ public partial class RipView : UserControl
         }
         else
         {
-            var seasonText = identity.Kind == MediaKind.Tv ? TitleNaming.SeasonText(identity.Season, identity.SpansSeasons) : "";
+            var seasonText = identity.Kind == MediaKind.Tv
+                ? TitleNaming.SeasonText(identity.Season, identity.SpansSeasons, identity.SeasonIsDvd) : "";
             MatchText.Text =
                 identity.Match is { } discMatch
                     ? $"Matched: {MatchLabel(discMatch)} ({KindLabel(identity.Kind ?? MediaKind.Movie)}, {discMatch.SourceLabel}){seasonText}, {discMatch.ReadLabel}"
@@ -1825,8 +1868,10 @@ public partial class RipView : UserControl
         // the record back as it was and leaves every change showing.
         var before     = changed.Concat(misfits)
                                 .Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Match, r.Title.Episode)).ToList();
-        var discBefore = (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.SpansSeasons, disc.MultipleTitles);
+        var discBefore = (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.SeasonIsDvd,
+                          disc.SpansSeasons, disc.DvdOrder, disc.DvdDisc, disc.MultipleTitles);
         identity.SaveTo(disc);
+        disc.DvdDisc = disc.SpansSeasons ? TitleNaming.DvdDiscOf(rows, disc.DvdOrder) : null;
         var lines = changed.Select(TitleNaming.SetName).ToList();
         foreach (var row in misfits)
         {
@@ -1841,8 +1886,13 @@ public partial class RipView : UserControl
                             (disc.Match is { } m ? $"{m.SourceLabel} {MatchLabel(m)} id {m.Id}" : "no match") +
                             (disc.Kind is { } k ? $", {KindLabel(k)}" : "") +
                             (disc.Match != null && disc.Kind == MediaKind.Tv ? $", {EpisodeSummary(disc.Episodes)}" : "") +
-                            TitleNaming.SeasonText(disc.Season, disc.SpansSeasons) +
+                            TitleNaming.SeasonText(disc.Season, disc.SpansSeasons, disc.SeasonIsDvd) + DvdOrderText(disc.DvdOrder) +
+                            (disc.DvdDisc is int dvdDisc ? $", DVD disc {dvdDisc}" : "") +
                             (disc.MultipleTitles ? ", multiple titles" : ""));
+        // The DVD disc follows the picks, so it can change with the disc's
+        // name already saved; then it gets a line of its own (S-T5).
+        else if (disc.DvdDisc != discBefore.DvdDisc)
+            lines.Insert(0, disc.DvdDisc is int dvdDiscNow ? $"DVD disc {dvdDiscNow}" : "DVD disc cleared");
         try
         {
             DiscStore.Save(_backupFolder, disc);
@@ -1856,7 +1906,8 @@ public partial class RipView : UserControl
                 title.Match     = match;
                 title.Episode   = episode;
             }
-            (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.SpansSeasons, disc.MultipleTitles) = discBefore;
+            (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.SeasonIsDvd,
+             disc.SpansSeasons, disc.DvdOrder, disc.DvdDisc, disc.MultipleTitles) = discBefore;
             ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", DialogIcon.Error);
             return;
         }

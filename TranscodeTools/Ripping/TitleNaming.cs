@@ -129,6 +129,8 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     private IReadOnlyList<TvEpisode> _savedEpisodes;
     private int?       _savedSeason;
     private bool       _savedSpans;
+    private bool       _savedSeasonIsDvd;
+    private IReadOnlyList<DvdPlace> _savedDvdOrder;
     private bool       _savedMultiple;
 
     public DiscIdentity(DiscRecord disc)
@@ -143,7 +145,9 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         // its named episodes; with none it waits for Find again. A disc that
         // spans seasons has none.
         _savedSpans    = _savedKind == MediaKind.Tv && disc.SpansSeasons;
+        _savedDvdOrder = disc.DvdOrder.ToList();
         _savedSeason   = _savedKind == MediaKind.Tv && !_savedSpans ? disc.Season ?? TitleNaming.SeasonOfNamedEpisodes(disc) : null;
+        _savedSeasonIsDvd = disc.Season != null && _savedSeason != null && disc.SeasonIsDvd;
         _savedMultiple = disc.MultipleTitles;
         _name     = _savedName;
         _match    = _savedMatch;
@@ -151,6 +155,8 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         _episodes = _savedEpisodes;
         _season   = _savedSeason;
         _spans    = _savedSpans;
+        _dvdOrder = _savedDvdOrder;
+        _seasonIsDvd = _savedSeasonIsDvd;
         _multiple = _savedMultiple;
     }
 
@@ -195,6 +201,14 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         set { _season = value; Changed(); }
     }
 
+    // Season is a DVD season (DiscRecord.SeasonIsDvd).
+    private bool _seasonIsDvd;
+    public bool SeasonIsDvd
+    {
+        get => _seasonIsDvd;
+        set { _seasonIsDvd = value; Changed(); }
+    }
+
     // A TV disc holding episodes from more than one season, from Find's
     // box (DiscRecord.SpansSeasons); its Season is then null.
     private bool _spans;
@@ -202,6 +216,15 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     {
         get => _spans;
         set { _spans = value; Changed(); }
+    }
+
+    // A disc spanning seasons, matched on TheTVDB: the show's DVD order,
+    // read on Find (DiscRecord.DvdOrder); empty otherwise.
+    private IReadOnlyList<DvdPlace> _dvdOrder;
+    public IReadOnlyList<DvdPlace> DvdOrder
+    {
+        get => _dvdOrder;
+        set { _dvdOrder = value; Changed(); }
     }
 
     private bool _multiple;
@@ -238,8 +261,8 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     // The name or match differs from the one saved: every main title and
     // edition built from it needs saving again.
     public bool NamingChanged => _name != _savedName || _match != _savedMatch || _kind != _savedKind ||
-                                 _season != _savedSeason || _spans != _savedSpans ||
-                                 !_episodes.SequenceEqual(_savedEpisodes);
+                                 _season != _savedSeason || _spans != _savedSpans || _seasonIsDvd != _savedSeasonIsDvd ||
+                                 !_episodes.SequenceEqual(_savedEpisodes) || !_dvdOrder.SequenceEqual(_savedDvdOrder);
 
     public bool MultipleChanged => _multiple != _savedMultiple;
 
@@ -253,6 +276,8 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         disc.Episodes       = _episodes.ToList();
         disc.SpansSeasons   = _kind == MediaKind.Tv && _spans;
         disc.Season         = _kind == MediaKind.Tv && !_spans ? _season : null;
+        disc.SeasonIsDvd    = disc.Season != null && _seasonIsDvd;
+        disc.DvdOrder       = _kind == MediaKind.Tv ? _dvdOrder.ToList() : new();
         disc.MultipleTitles = _multiple;
     }
 
@@ -265,6 +290,8 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         _savedEpisodes = _episodes;
         _savedSeason   = _season;
         _savedSpans    = _spans;
+        _savedDvdOrder = _dvdOrder;
+        _savedSeasonIsDvd = _seasonIsDvd;
         _savedMultiple = _multiple;
         Changed(nameof(HasChanges));
     }
@@ -552,7 +579,9 @@ public static class TitleNaming
     // (Season 00 for a special), an extra the disc's (DiscRecord.Season, or
     // on a disc saved before it, its named episodes' season). On a disc that
     // spans seasons an extra goes in the show's folder itself (Andy,
-    // 2026-12-08: "if they are truly extras, the show level"). "" when
+    // 2026-12-08: "if they are truly extras, the show level"). On a DVD
+    // season disc the extras' folder is numbered like the DVD season
+    // (Andy, 2026-12-09: "DVD Season 3" -> Season 03). "" when
     // there is no name to make it from, or no season for an extra.
     public static string TargetFolder(TitleRecord title, DiscRecord disc)
     {
@@ -571,10 +600,28 @@ public static class TitleNaming
     public static string SeasonLabel(int season) => season == 0 ? "Specials" : $"Season {season}";
 
     // What the match line, the status line and naming.log say about a TV
-    // disc's season: ", Season 1", ", Specials", ", more than one season",
-    // or "" when none is set.
-    public static string SeasonText(int? season, bool spans) =>
-        spans ? ", more than one season" : season is int s ? $", {SeasonLabel(s)}" : "";
+    // disc's season: ", Season 1", ", DVD Season 1", ", Specials", ", more
+    // than one season", or "" when none is set.
+    public static string SeasonText(int? season, bool spans, bool dvd) =>
+        spans ? ", more than one season"
+        : season is int s ? (dvd && s > 0 ? $", DVD Season {s}" : $", {SeasonLabel(s)}")
+        : "";
+
+    // The season box's line for a DVD season: "DVD Season 1 (aired seasons
+    // 1-2)", from the aired seasons of its episodes (specials aside).
+    public static string DvdSeasonLabel(int dvdSeason, IReadOnlyCollection<DvdPlace> dvdOrder)
+    {
+        var aired = dvdOrder.Where(p => p.Disc == dvdSeason && p.Season > 0)
+                            .Select(p => p.Season).Distinct().OrderBy(s => s).ToList();
+        var span  = aired.Count switch
+        {
+            0 => "",
+            1 => $" (aired season {aired[0]})",
+            _ when aired[^1] - aired[0] == aired.Count - 1 => $" (aired seasons {aired[0]}-{aired[^1]})",
+            _ => $" (aired seasons {string.Join(", ", aired)})",
+        };
+        return $"DVD Season {dvdSeason}{span}";
+    }
 
     // The season of a TV disc named before the season was chosen on Find:
     // that of its named episodes (the earliest, though Apply allowed only
@@ -633,8 +680,12 @@ public static class TitleNaming
     // Specials for a Special row, less any on another row (Andy,
     // 2026-11-27: clear that row to get it back). A disc holds one season,
     // chosen on Find (Andy, 2026-11-30); Specials aren't bound to it. A disc
-    // that spans seasons offers every season's episodes.
-    public static List<string> EpisodeChoices(NamingRow row, IReadOnlyCollection<NamingRow> rows)
+    // that spans seasons offers every season's episodes, unless it has a DVD
+    // order and another row already holds an episode on one of its discs:
+    // then only that disc's episodes (or specials), in disc order (Andy,
+    // 2026-12-09, part 4). `everySeason` lifts that, for the picker's "Show
+    // every season" line.
+    public static List<string> EpisodeChoices(NamingRow row, IReadOnlyCollection<NamingRow> rows, bool everySeason = false)
     {
         var taken = rows.Where(r => !ReferenceEquals(r, row))
                         .Select(RowEpisode)
@@ -643,12 +694,49 @@ public static class TitleNaming
                         .ToHashSet();
         var specials = row.Type == TitleType.Special;
         var season   = row.Disc.Season;
-        var anySeason = row.Disc.SpansSeasons;
-        return row.Disc.Episodes
-            .Where(e => specials ? e.Season == 0 : e.Season > 0 && (anySeason || e.Season == season))
+        var anySeason = row.Disc.SpansSeasons || row.Disc.SeasonIsDvd;
+        IEnumerable<TvEpisode> offered = row.Disc.Episodes
+            .Where(e => specials ? e.Season == 0 : e.Season > 0 && (anySeason || e.Season == season));
+        if (!specials && row.Disc.SeasonIsDvd && season is int dvdSeason)
+        {
+            // A DVD season's episodes, in DVD order, each by its aired number.
+            var byKey = offered.GroupBy(e => (e.Season, e.Episode)).ToDictionary(g => g.Key, g => g.First());
+            offered = row.Disc.DvdOrder
+                .Where(p => p.Disc == dvdSeason && byKey.ContainsKey((p.Season, p.Episode)))
+                .OrderBy(p => p.Position)
+                .Select(p => byKey[(p.Season, p.Episode)]);
+        }
+        else if (!everySeason && DvdDiscFor(row, rows) is int dvdDisc)
+        {
+            var byKey = offered.GroupBy(e => (e.Season, e.Episode)).ToDictionary(g => g.Key, g => g.First());
+            offered = row.Disc.DvdOrder
+                .Where(p => p.Disc == dvdDisc && byKey.ContainsKey((p.Season, p.Episode)))
+                .OrderBy(p => p.Position)
+                .Select(p => byKey[(p.Season, p.Episode)]);
+        }
+        return offered
             .Where(e => !taken.Contains((e.Season, e.Episode)))
             .Select(EpisodeLabel)
             .ToList();
+    }
+
+    // The DVD order's disc the other rows' episodes are on, which narrows
+    // `row`'s list: the first other row (in list order) whose episode is in
+    // the disc's DVD order. Null with no DVD order or no such row, so the
+    // row that set the disc sees the whole list again. Only a disc that
+    // spans seasons is narrowed this way; any other picks its DVD season.
+    public static int? DvdDiscFor(NamingRow row, IReadOnlyCollection<NamingRow> rows) =>
+        row.Disc.SpansSeasons ? DvdDiscOf(rows.Where(r => !ReferenceEquals(r, row)), row.Disc.DvdOrder) : null;
+
+    // The DVD order's disc of the first row whose episode is on one.
+    public static int? DvdDiscOf(IEnumerable<NamingRow> rows, IReadOnlyCollection<DvdPlace> dvdOrder)
+    {
+        if (dvdOrder.Count == 0) return null;
+        var discOf = dvdOrder.GroupBy(p => (p.Season, p.Episode)).ToDictionary(g => g.Key, g => g.First().Disc);
+        foreach (var row in rows)
+            if (RowEpisode(row) is { } episode && discOf.TryGetValue((episode.Season, episode.Episode), out var disc))
+                return disc;
+        return null;
     }
 
     // Across the rows: one episode on two rows, and episodes outside the
@@ -666,11 +754,19 @@ public static class TitleNaming
                          $"s{g.Key.Season:00}e{g.Key.Episode:00}.")
             .ToList();
         // One line per episode, then the rule (the layout of G-T9's message).
-        // A disc that spans seasons has no season to hold its episodes to.
-        var season  = rows.FirstOrDefault()?.Disc.Season;
-        var outside = named.Where(x => x.Episode!.Season > 0 && x.Episode.Season != season).ToList();
-        if (season is int discSeason && outside.Count > 0)
-            problems.Add($"This disc is set to {SeasonLabel(discSeason)}, but these episodes are not:\n\n" +
+        // A disc that spans seasons has no season to hold its episodes to; a
+        // DVD season holds the episodes TheTVDB's DVD order puts in it.
+        var disc    = rows.FirstOrDefault()?.Disc;
+        var season  = disc?.Season;
+        var onDvd   = disc is { SeasonIsDvd: true }
+            ? disc.DvdOrder.Where(p => p.Disc == season).Select(p => (p.Season, p.Episode)).ToHashSet()
+            : null;
+        var outside = named.Where(x => x.Episode!.Season > 0 &&
+                                       (onDvd != null ? !onDvd.Contains((x.Episode.Season, x.Episode.Episode))
+                                                      : x.Episode.Season != season)).ToList();
+        var seasonName = onDvd != null ? $"DVD Season {season}" : season is int s ? SeasonLabel(s) : "";
+        if (season is int && outside.Count > 0)
+            problems.Add($"This disc is set to {seasonName}, but these episodes are not:\n\n" +
                          string.Join("\n", outside.Select(x => $"title {x.Row.Number}  {EpisodeLabel(x.Episode!)}")) +
                          "\n\nAll the episodes on one disc must be from its season. Find the show again to change the season.");
         return problems;

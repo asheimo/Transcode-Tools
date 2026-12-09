@@ -83,6 +83,13 @@ public sealed class DiscRecord
     // seasons.
     public int? Season { get; set; }
 
+    // Season is a season of TheTVDB's DVD order, not of its aired order:
+    // chosen on Find for a show with a DVD order (Andy, 2026-12-09). Its
+    // Episode rows offer that DVD season's episodes, each still named and
+    // filed by its aired season; its extras rip into the folder numbered
+    // like the DVD season ("DVD Season 3" -> Season 03).
+    public bool SeasonIsDvd { get; set; }
+
     // A TV disc holding episodes from more than one season (a collection
     // grouped by character, like Looney Tunes): no season is chosen, its
     // episodes are offered from every season, each rips into its own
@@ -92,6 +99,19 @@ public sealed class DiscRecord
     // so a later change to that list doesn't change a disc already named
     // (Andy, 2026-12-08/09, ripping item 7 part 3).
     public bool SpansSeasons { get; set; }
+
+    // A TV disc matched on TheTVDB: the show's DVD order, read on Find with
+    // its episodes (Andy, 2026-12-09, ripping item 7 part 4). On a disc that
+    // spans seasons (a collection TheTVDB keeps disc by disc, Looney Tunes'
+    // Golden Collection) naming narrows each Episode row to the disc its
+    // other rows' episodes are on; on any other disc the season is chosen
+    // from the DVD seasons (SeasonIsDvd). Empty for a show TheTVDB has no
+    // DVD order for, and on a TMDB match (TitleNaming.EpisodeChoices).
+    public List<DvdPlace> DvdOrder { get; set; } = new();
+
+    // The DVD order's disc the named episodes are on, saved by Apply; null
+    // with no DVD order or no episode on it.
+    public int? DvdDisc { get; set; }
 
     public List<TitleRecord> Titles { get; set; } = new();
 }
@@ -136,6 +156,10 @@ public enum MediaKind { Movie, Tv }
 
 // One episode of a show as its source lists it. Season 0 is Specials.
 public sealed record TvEpisode(int Season, int Episode, string Title);
+
+// An episode's place in TheTVDB's DVD order: the disc (TheTVDB's DVD
+// season) and its position on it, and the episode it is in aired order.
+public sealed record DvdPlace(int Disc, int Position, int Season, int Episode);
 
 // One title: from the DVD's title table, or one MakeMKV lists on a
 // Blu-ray, plus what MakeMKV's info run and naming add.

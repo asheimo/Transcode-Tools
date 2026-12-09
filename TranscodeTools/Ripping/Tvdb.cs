@@ -14,7 +14,11 @@
 //             type=movie. A movie's TMDB id comes from the result's own
 //             remote ids ("TheMovieDB.com"), for its folder's {tmdb-N}.
 //   Episodes  /series/{id}/episodes/default/eng, aired order, 500 a page,
-//             followed page by page. DVD order is part 4.
+//             followed page by page.
+//   DVD order /series/{id}/episodes/dvd/eng the same way, joined to the
+//             aired order by episode id (measured 2026-12-09: all 413 of
+//             Looney Tunes' DVD entries are aired-order episodes). Its
+//             season 0 is no disc and is left out (part 4).
 //
 // Names and plots are taken in English: the search's "eng" translation,
 // and the episode list's /eng form. Without it a show's own language
@@ -70,18 +74,41 @@ public static class Tvdb
     }
 
     // Every episode of the show in aired order, Specials (season 0) included.
-    public static async Task<List<TvEpisode>> EpisodesAsync(string key, int seriesId)
+    public static async Task<List<TvEpisode>> EpisodesAsync(string key, int seriesId) =>
+        (await ReadOrderAsync(key, seriesId, "default"))
+            .Select(e => new TvEpisode(e.SeasonNumber, e.Number, e.Name?.Trim() ?? ""))
+            .OrderBy(e => e.Season).ThenBy(e => e.Episode)
+            .ToList();
+
+    // The show's DVD order, each entry's disc and position with the episode
+    // it is in aired order; empty when TheTVDB has no DVD order for it.
+    public static async Task<List<DvdPlace>> DvdOrderAsync(string key, int seriesId)
     {
-        var episodes = new List<TvEpisode>();
-        string? url = $"{BaseUrl}/series/{seriesId}/episodes/default/{Language}?page=0";
+        var dvd = await ReadOrderAsync(key, seriesId, "dvd");
+        if (dvd.Count == 0) return new();
+        var aired = (await ReadOrderAsync(key, seriesId, "default"))
+            .GroupBy(e => e.Id)
+            .ToDictionary(g => g.Key, g => g.First());
+        return dvd
+            .Where(e => e.SeasonNumber > 0 && aired.ContainsKey(e.Id))
+            .Select(e => new DvdPlace(e.SeasonNumber, e.Number, aired[e.Id].SeasonNumber, aired[e.Id].Number))
+            .OrderBy(p => p.Disc).ThenBy(p => p.Position)
+            .ToList();
+    }
+
+    // Every entry of one of the show's orders ("default" is aired order),
+    // followed page by page.
+    private static async Task<List<EpisodeDetails>> ReadOrderAsync(string key, int seriesId, string order)
+    {
+        var episodes = new List<EpisodeDetails>();
+        string? url = $"{BaseUrl}/series/{seriesId}/episodes/{order}/{Language}?page=0";
         while (url != null)
         {
             var page = await GetAsync<EpisodePage>(key, url);
-            episodes.AddRange((page?.Data?.Episodes ?? new())
-                .Select(e => new TvEpisode(e.SeasonNumber, e.Number, e.Name?.Trim() ?? "")));
+            episodes.AddRange(page?.Data?.Episodes ?? new());
             url = page?.Links?.Next;
         }
-        return episodes.OrderBy(e => e.Season).ThenBy(e => e.Episode).ToList();
+        return episodes;
     }
 
     private static string? Translation(Dictionary<string, string>? texts) =>
@@ -216,6 +243,7 @@ public static class Tvdb
 
     private sealed class EpisodeDetails
     {
+        [JsonPropertyName("id")]           public int     Id           { get; set; }
         [JsonPropertyName("seasonNumber")] public int     SeasonNumber { get; set; }
         [JsonPropertyName("number")]       public int     Number       { get; set; }
         [JsonPropertyName("name")]         public string? Name         { get; set; }

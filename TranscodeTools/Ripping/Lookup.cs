@@ -55,4 +55,11 @@ public static class Lookup
         source.Source == MatchSource.Tvdb
             ? Tvdb.EpisodesAsync(source.Key.Trim(), showId)
             : Tmdb.EpisodesAsync(source.Key.Trim(), showId);
+
+    // The show's DVD order, disc by disc: TheTVDB only (TMDB has none);
+    // empty when the show has none. Throws LookupException.
+    public static Task<List<DvdPlace>> DvdOrderAsync(LookupSourceSetting source, int showId) =>
+        source.Source == MatchSource.Tvdb
+            ? Tvdb.DvdOrderAsync(source.Key.Trim(), showId)
+            : Task.FromResult(new List<DvdPlace>());
 }

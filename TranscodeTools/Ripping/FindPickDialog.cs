@@ -257,7 +257,9 @@ internal static class FindPickDialog
     // typed as a number, 0 for Specials, up to four digits; anything else
     // is refused with a message and the box stays open (Andy, 2026-11-30,
     // from I-T4). Null for Cancel, Esc or closing.
-    public static int? ChooseSeason(Window owner, string show, IReadOnlyList<int> seasons)
+    // `label`, when given, names each season in the list in place of
+    // "Season 01" (the DVD seasons, "DVD Season 1 (aired seasons 1-2)").
+    public static int? ChooseSeason(Window owner, string show, IReadOnlyList<int> seasons, Func<int, string>? label = null)
     {
         var win = new Window
         {
@@ -293,7 +295,7 @@ internal static class FindPickDialog
             foreach (var season in seasons.Where(n => n > 0).OrderBy(n => n).Concat(seasons.Where(n => n == 0)))
                 list.Items.Add(new ListBoxItem
                 {
-                    Content = season == 0 ? "Specials (Season 00)" : TitleNaming.SeasonFolder(season),
+                    Content = season == 0 ? "Specials (Season 00)" : label?.Invoke(season) ?? TitleNaming.SeasonFolder(season),
                     Tag     = season,
                     Padding = new Thickness(4, 3, 4, 3),
                 });
