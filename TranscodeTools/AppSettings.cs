@@ -229,6 +229,30 @@ public sealed class AppSettings
     // always listed once (EnsureSources). Saved by name ("Tmdb").
     public List<LookupSourceSetting> LookupSources { get; set; } = new();
 
+    // TV shows whose discs hold episodes from more than one season (Looney
+    // Tunes' year-seasons, grouped by character): Preferences' "Discs that
+    // span multiple seasons" (Andy, 2026-12-08). Added and taken off by
+    // the box in Find's list, which comes up ticked for a show listed here;
+    // removed in Preferences. Keyed by source and id; the title and year
+    // are kept to show the entry without asking the source.
+    public List<MultiSeasonShow> MultiSeasonShows { get; set; } = new();
+
+    // Whether the show matched as `match` is on the list.
+    public bool SpansSeasons(MediaMatch match) =>
+        MultiSeasonShows.Any(s => s.Source == match.Source && s.Id == match.Id);
+
+    // Puts the show on the list or takes it off. True when that changed
+    // the list.
+    public bool SetSpansSeasons(MediaMatch match, bool spans)
+    {
+        if (spans == SpansSeasons(match)) return false;
+        if (spans)
+            MultiSeasonShows.Add(new MultiSeasonShow { Source = match.Source, Id = match.Id, Title = match.Title, Year = match.Year });
+        else
+            MultiSeasonShows.RemoveAll(s => s.Source == match.Source && s.Id == match.Id);
+        return true;
+    }
+
     // The sources Find may search, in order: ticked and with a key.
     public List<LookupSourceSetting> ActiveSources() =>
         LookupSources.Where(s => s.Active && s.Key.Trim().Length > 0).ToList();
@@ -464,6 +488,23 @@ public sealed class LookupSourceSetting
     public string Key    { get; set; } = "";
 
     public LookupSourceSetting Copy() => new() { Source = Source, Active = Active, Key = Key };
+}
+
+// One show on Preferences' "Discs that span multiple seasons": its source
+// and id there, and its title and year as Find showed them.
+public sealed class MultiSeasonShow
+{
+    [JsonConverter(typeof(JsonStringEnumConverter<MatchSource>))]
+    public MatchSource Source { get; set; }
+    public int    Id    { get; set; }
+    public string Title { get; set; } = "";
+    public string Year  { get; set; } = "";
+
+    // "Looney Tunes (1929), TheTVDB"
+    [JsonIgnore]
+    public string Label => (Year.Length > 0 ? $"{Title} ({Year})" : Title) + $", {Lookup.Label(Source)}";
+
+    public MultiSeasonShow Copy() => new() { Source = Source, Id = Id, Title = Title, Year = Year };
 }
 
 // What AppSettings.Load could not read. Defaulted: the settings put back to

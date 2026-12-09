@@ -18,7 +18,7 @@
 // typed to fix a badly labelled disc, plus the movie or show picked
 // for it with Find, or Find's "No match" line with Movie or TV chosen,
 // and on a TV disc the season it holds, chosen on Find (Specials for a
-// bonus disc).
+// bonus disc), or that it spans seasons (DiscRecord.SpansSeasons).
 // Naming waits for Find (Andy, 2026-11-27): until then the list is
 // locked (NamingWaits), unless the disc is Multiple Titles, whose main
 // titles are matched in their own rows. Every row has a Type, and the
@@ -128,6 +128,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     private MediaKind? _savedKind;
     private IReadOnlyList<TvEpisode> _savedEpisodes;
     private int?       _savedSeason;
+    private bool       _savedSpans;
     private bool       _savedMultiple;
 
     public DiscIdentity(DiscRecord disc)
@@ -139,14 +140,17 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         _savedKind     = disc.Kind ?? (disc.Match != null ? MediaKind.Movie : null);
         _savedEpisodes = disc.Episodes.ToList();
         // A TV disc named before the season was chosen on Find takes it from
-        // its named episodes; with none it waits for Find again.
-        _savedSeason   = _savedKind == MediaKind.Tv ? disc.Season ?? TitleNaming.SeasonOfNamedEpisodes(disc) : null;
+        // its named episodes; with none it waits for Find again. A disc that
+        // spans seasons has none.
+        _savedSpans    = _savedKind == MediaKind.Tv && disc.SpansSeasons;
+        _savedSeason   = _savedKind == MediaKind.Tv && !_savedSpans ? disc.Season ?? TitleNaming.SeasonOfNamedEpisodes(disc) : null;
         _savedMultiple = disc.MultipleTitles;
         _name     = _savedName;
         _match    = _savedMatch;
         _kind     = _savedKind;
         _episodes = _savedEpisodes;
         _season   = _savedSeason;
+        _spans    = _savedSpans;
         _multiple = _savedMultiple;
     }
 
@@ -191,6 +195,15 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         set { _season = value; Changed(); }
     }
 
+    // A TV disc holding episodes from more than one season, from Find's
+    // box (DiscRecord.SpansSeasons); its Season is then null.
+    private bool _spans;
+    public bool SpansSeasons
+    {
+        get => _spans;
+        set { _spans = value; Changed(); }
+    }
+
     private bool _multiple;
     public bool Multiple
     {
@@ -206,7 +219,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         : _kind is null      ? "Find the disc first. Naming opens once a match is picked, or Find's No match line."
         : _kind == MediaKind.Tv && _match != null && _episodes.Count == 0
             ? "Find the show again: its episode list has not been read."
-        : _kind == MediaKind.Tv && _season is null
+        : _kind == MediaKind.Tv && _season is null && !_spans
             ? "Find the show again to choose the season this disc holds."
         : null;
 
@@ -225,7 +238,8 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     // The name or match differs from the one saved: every main title and
     // edition built from it needs saving again.
     public bool NamingChanged => _name != _savedName || _match != _savedMatch || _kind != _savedKind ||
-                                 _season != _savedSeason || !_episodes.SequenceEqual(_savedEpisodes);
+                                 _season != _savedSeason || _spans != _savedSpans ||
+                                 !_episodes.SequenceEqual(_savedEpisodes);
 
     public bool MultipleChanged => _multiple != _savedMultiple;
 
@@ -237,7 +251,8 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         disc.Match           = _match;
         disc.Kind           = _kind;
         disc.Episodes       = _episodes.ToList();
-        disc.Season         = _kind == MediaKind.Tv ? _season : null;
+        disc.SpansSeasons   = _kind == MediaKind.Tv && _spans;
+        disc.Season         = _kind == MediaKind.Tv && !_spans ? _season : null;
         disc.MultipleTitles = _multiple;
     }
 
@@ -249,6 +264,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         _savedKind     = _kind;
         _savedEpisodes = _episodes;
         _savedSeason   = _season;
+        _savedSpans    = _spans;
         _savedMultiple = _multiple;
         Changed(nameof(HasChanges));
     }
@@ -534,14 +550,18 @@ public static class TitleNaming
     // editions, extras) shares the disc's. On a TV disc the show's folder,
     // named the same way, and in it the season's: an episode's own season
     // (Season 00 for a special), an extra the disc's (DiscRecord.Season, or
-    // on a disc saved before it, its named episodes' season). ""
-    // when there is no name to make it from, or no season for an extra.
+    // on a disc saved before it, its named episodes' season). On a disc that
+    // spans seasons an extra goes in the show's folder itself (Andy,
+    // 2026-12-08: "if they are truly extras, the show level"). "" when
+    // there is no name to make it from, or no season for an extra.
     public static string TargetFolder(TitleRecord title, DiscRecord disc)
     {
         if (disc.MultipleTitles) return title.Name;
         var folder = BaseName(disc.DisplayName ?? "", disc.Match, disc.Kind);
         if (disc.Kind != MediaKind.Tv || folder.Length == 0) return folder;
-        return (title.Episode?.Season ?? disc.Season ?? SeasonOfNamedEpisodes(disc)) is int season
+        if (title.Episode is { } episode) return Path.Combine(folder, SeasonFolder(episode.Season));
+        if (disc.SpansSeasons) return folder;
+        return (disc.Season ?? SeasonOfNamedEpisodes(disc)) is int season
             ? Path.Combine(folder, SeasonFolder(season))
             : "";
     }
@@ -549,6 +569,12 @@ public static class TitleNaming
     public static string SeasonFolder(int season) => $"Season {season:00}";
 
     public static string SeasonLabel(int season) => season == 0 ? "Specials" : $"Season {season}";
+
+    // What the match line, the status line and naming.log say about a TV
+    // disc's season: ", Season 1", ", Specials", ", more than one season",
+    // or "" when none is set.
+    public static string SeasonText(int? season, bool spans) =>
+        spans ? ", more than one season" : season is int s ? $", {SeasonLabel(s)}" : "";
 
     // The season of a TV disc named before the season was chosen on Find:
     // that of its named episodes (the earliest, though Apply allowed only
@@ -606,7 +632,8 @@ public static class TitleNaming
     // episodes for an Episode row (none on a Specials disc), the show's
     // Specials for a Special row, less any on another row (Andy,
     // 2026-11-27: clear that row to get it back). A disc holds one season,
-    // chosen on Find (Andy, 2026-11-30); Specials aren't bound to it.
+    // chosen on Find (Andy, 2026-11-30); Specials aren't bound to it. A disc
+    // that spans seasons offers every season's episodes.
     public static List<string> EpisodeChoices(NamingRow row, IReadOnlyCollection<NamingRow> rows)
     {
         var taken = rows.Where(r => !ReferenceEquals(r, row))
@@ -616,8 +643,9 @@ public static class TitleNaming
                         .ToHashSet();
         var specials = row.Type == TitleType.Special;
         var season   = row.Disc.Season;
+        var anySeason = row.Disc.SpansSeasons;
         return row.Disc.Episodes
-            .Where(e => specials ? e.Season == 0 : e.Season > 0 && e.Season == season)
+            .Where(e => specials ? e.Season == 0 : e.Season > 0 && (anySeason || e.Season == season))
             .Where(e => !taken.Contains((e.Season, e.Episode)))
             .Select(EpisodeLabel)
             .ToList();
@@ -638,6 +666,7 @@ public static class TitleNaming
                          $"s{g.Key.Season:00}e{g.Key.Episode:00}.")
             .ToList();
         // One line per episode, then the rule (the layout of G-T9's message).
+        // A disc that spans seasons has no season to hold its episodes to.
         var season  = rows.FirstOrDefault()?.Disc.Season;
         var outside = named.Where(x => x.Episode!.Season > 0 && x.Episode.Season != season).ToList();
         if (season is int discSeason && outside.Count > 0)

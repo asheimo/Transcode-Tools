@@ -9,9 +9,13 @@
 // that source's list (Andy, 2026-12-08). For a disc's name the list ends
 // with "No match: name it as a Movie / TV show", which then asks which
 // (Andy, 2026-11-27). Under the list, the source's credit its terms ask
-// for (Attribution).
+// for (Attribution). Above the buttons, for the disc's list, a box saying
+// the series has episodes from more than one season on a disc: enabled
+// only while a TV show is selected, ticked for a show on Preferences'
+// "Discs that span multiple seasons", and taken as the answer on Pick
+// (Andy, 2026-12-09, ripping item 7 part 3).
 // For a TV disc, ChooseSeason then asks which season the disc holds
-// (Andy, 2026-11-30).
+// (Andy, 2026-11-30), unless the box was ticked.
 //
 // Built in code, like ConfirmDialog. Controls made in code miss
 // implicit styles, so colours and button styles are set as resource
@@ -25,8 +29,9 @@ using System.Windows.Input;
 namespace TranscodeTools;
 
 // What Find picked: a match and its kind, or no match (Match null) and
-// the kind chosen for it.
-public sealed record FindPick(MediaMatch? Match, MediaKind Kind);
+// the kind chosen for it. SpansSeasons: the box saying the show's discs
+// hold more than one season was ticked; false for anything but a show.
+public sealed record FindPick(MediaMatch? Match, MediaKind Kind, bool SpansSeasons = false);
 
 internal static class FindPickDialog
 {
@@ -37,9 +42,12 @@ internal static class FindPickDialog
     // The pick; null for Cancel, Esc, closing, or the "Search <next>" line,
     // which sets `searchNext`. `offerNoMatch` ends the list with the "No
     // match" line; `nextSource`, when there is one, adds "Search <it>"
-    // before that.
+    // before that. `spansSeasons`, given for the disc's list (null for a
+    // Multiple Titles row, which finds movies), says whether a show is on
+    // the list of shows spanning seasons, and adds the box for it.
     public static FindPick? Show(Window owner, string query, MatchSource source, IReadOnlyList<LookupResult> results,
-                                 bool offerNoMatch, MatchSource? nextSource, out bool searchNext)
+                                 bool offerNoMatch, MatchSource? nextSource, Func<MediaMatch, bool>? spansSeasons,
+                                 out bool searchNext)
     {
         searchNext = false;
         var win = new Window
@@ -115,7 +123,13 @@ internal static class FindPickDialog
             list.Items.Add(new ListBoxItem { Content = ActionLine($"Search {Lookup.Label(next)}"), Tag = SearchNext });
         if (offerNoMatch)
             list.Items.Add(new ListBoxItem { Content = ActionLine("No match: name it as a Movie / TV show"), Tag = NoMatch });
-        list.SelectedIndex = list.Items.Count > 0 ? 0 : -1;
+        var spans = new CheckBox
+        {
+            Content    = "This series has episodes from more than one season on a single disc",
+            Margin     = new Thickness(0, 0, 0, 12),
+            Visibility = spansSeasons != null ? Visibility.Visible : Visibility.Collapsed,
+        };
+        spans.SetResourceReference(Control.ForegroundProperty, "ForegroundColor");
 
         var cancel = new Button { Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
         cancel.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
@@ -123,7 +137,15 @@ internal static class FindPickDialog
         var pick = new Button { Content = "Pick", Width = 80, IsDefault = true };
         pick.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
         pick.Click += (_, _) => { if (list.SelectedItem != null) win.DialogResult = true; };
-        list.SelectionChanged += (_, _) => pick.IsEnabled = list.SelectedItem != null;
+        list.SelectionChanged += (_, _) =>
+        {
+            pick.IsEnabled = list.SelectedItem != null;
+            // Follows the selected line: a show's answer as the list has it.
+            var show = (list.SelectedItem as ListBoxItem)?.Tag is LookupResult { Kind: MediaKind.Tv } tv ? tv : null;
+            spans.IsEnabled = show != null;
+            spans.IsChecked = show != null && spansSeasons?.Invoke(show.Match) == true;
+        };
+        list.SelectedIndex = list.Items.Count > 0 ? 0 : -1;
         list.MouseDoubleClick += (_, e) =>
         {
             if (ItemsControl.ContainerFromElement(list, (DependencyObject)e.OriginalSource) is ListBoxItem)
@@ -139,8 +161,10 @@ internal static class FindPickDialog
 
         var panel = new DockPanel { Margin = new Thickness(16) };
         DockPanel.SetDock(buttons, Dock.Bottom);
+        DockPanel.SetDock(spans, Dock.Bottom);
         DockPanel.SetDock(credit, Dock.Bottom);
         panel.Children.Add(buttons);
+        panel.Children.Add(spans);
         panel.Children.Add(credit);
         panel.Children.Add(list);
         win.Content = panel;
@@ -156,7 +180,8 @@ internal static class FindPickDialog
         }
         return tag switch
         {
-            LookupResult result => new FindPick(result.Match, result.Kind),
+            LookupResult result => new FindPick(result.Match, result.Kind,
+                                                result.Kind == MediaKind.Tv && spans.IsChecked == true),
             _ when tag == NoMatch => ChooseKind(owner, query) is { } kind ? new FindPick(null, kind) : null,
             _ => null,
         };

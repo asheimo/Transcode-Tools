@@ -42,6 +42,7 @@ public partial class UserPreferences : Window
         string MakeMKV_Path,
         List<string> RipHiddenExtraTypes,
         List<LookupSourceSetting> LookupSources,
+        List<MultiSeasonShow> MultiSeasonShows,
         int    RipDiscsAtOnce,
         string MKVMerge_Defaults,
         string MKVMerge_Options,
@@ -86,6 +87,7 @@ public partial class UserPreferences : Window
             s.MakeMKV_Path,
             s.RipHiddenExtraTypes.ToList(),
             s.LookupSources.Select(x => x.Copy()).ToList(),
+            s.MultiSeasonShows.Select(x => x.Copy()).ToList(),
             s.RipDiscsAtOnce,
             s.MKVMerge_Defaults,
             s.MKVMerge_Options,
@@ -156,6 +158,11 @@ public partial class UserPreferences : Window
             _sources.Add(new SourceRow(source.Copy()));
         SourceList.ItemsSource   = _sources;
         SourceList.SelectedIndex = _sources.Count > 0 ? 0 : -1;
+        _multiSeason.Clear();
+        foreach (var show in s.MultiSeasonShows)
+            _multiSeason.Add(show.Copy());
+        MultiSeasonList.ItemsSource = _multiSeason;
+        UpdateMultiSeasonEmpty();
         TbxRipDiscsAtOnce.Text = s.RipDiscsAtOnce.ToString();
 
         // Encode tab — vendor selector (triggers panel swap via SelectionChanged)
@@ -232,6 +239,7 @@ public partial class UserPreferences : Window
             .Select(c => (string)c.Tag)
             .ToList();
         s.LookupSources = _sources.Select(r => r.Setting.Copy()).ToList();
+        s.MultiSeasonShows = _multiSeason.Select(x => x.Copy()).ToList();
         if (int.TryParse(TbxRipDiscsAtOnce.Text, out var discsAtOnce) && discsAtOnce > 0)
             s.RipDiscsAtOnce = discsAtOnce;
 
@@ -314,6 +322,7 @@ public partial class UserPreferences : Window
         s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
         s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
         s.LookupSources           = _snapshot.LookupSources.Select(x => x.Copy()).ToList();
+        s.MultiSeasonShows        = _snapshot.MultiSeasonShows.Select(x => x.Copy()).ToList();
         s.RipDiscsAtOnce          = _snapshot.RipDiscsAtOnce;
         s.MKVMerge_Defaults       = _snapshot.MKVMerge_Defaults;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;
@@ -486,6 +495,27 @@ public partial class UserPreferences : Window
 
         public event PropertyChangedEventHandler? PropertyChanged;
         private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+
+    // ── Rip tab — discs that span multiple seasons ───────────────────
+    // A working copy, saved by OK and dropped by Cancel, like the sources.
+    // Shows are added from Find's list; here they are only removed.
+
+    private readonly ObservableCollection<MultiSeasonShow> _multiSeason = new();
+
+    private void MultiSeasonRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not MultiSeasonShow show) return;
+        _multiSeason.Remove(show);
+        UpdateMultiSeasonEmpty();
+    }
+
+    // The list hides when empty, with a line saying so in its place.
+    private void UpdateMultiSeasonEmpty()
+    {
+        var empty = _multiSeason.Count == 0;
+        MultiSeasonList.Visibility  = empty ? Visibility.Collapsed : Visibility.Visible;
+        MultiSeasonEmpty.Visibility = empty ? Visibility.Visible   : Visibility.Collapsed;
     }
 
     // ── Encode tab — GPU Vendor panel swap ───────────────────────────

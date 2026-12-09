@@ -1420,8 +1420,8 @@ public partial class RipView : UserControl
     }
 
     // Typing in the disc's name drops its match, its movie-or-TV choice, a
-    // show's episode list and its season, which locks naming until Find
-    // again: all were settled for the name as it was.
+    // show's episode list and its season (or spanning seasons), which locks
+    // naming until Find again: all were settled for the name as it was.
     private void DiscNameBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressDiscHeader || _identity == null) return;
@@ -1430,6 +1430,7 @@ public partial class RipView : UserControl
         _identity.Kind     = null;
         _identity.Episodes = Array.Empty<TvEpisode>();
         _identity.Season   = null;
+        _identity.SpansSeasons = false;
     }
 
     // The title list locks on a complete disc, while a job runs on it, and
@@ -1485,6 +1486,9 @@ public partial class RipView : UserControl
     // match line at the end; or on a Multiple Titles disc, movies for the
     // selected main title's name. While another source is active the list
     // offers "Search <it>", which searches that one next (Andy, 2026-12-08).
+    // A disc (or Multiple Titles row) already matched searches its match's
+    // source first; when that source is turned off, a box says so and Find
+    // searches in Preferences' order (Andy, 2026-12-09).
     // A badly labelled disc just finds nothing useful; nothing is matched
     // until something is picked from a list (Andy, 2026-11-26). A show's
     // episodes come from the source it was picked from.
@@ -1527,6 +1531,26 @@ public partial class RipView : UserControl
             {
                 ShowMessage("Type the movie's name first.", "Find", DialogIcon.Information);
                 return;
+            }
+        }
+
+        // A match already made says which source to ask first.
+        var matched = row != null ? row.Match : identity.Match;
+        if (matched != null)
+        {
+            var own = sources.FindIndex(s => s.Source == matched.Source);
+            if (own > 0)
+            {
+                var first = sources[own];
+                sources.RemoveAt(own);
+                sources.Insert(0, first);
+            }
+            else if (own < 0)
+            {
+                var name = row != null ? query : identity.ShownName;
+                ShowMessage($"{name} was matched on {matched.SourceLabel}, which is turned off in Preferences → Rip. " +
+                            $"Find will search {Lookup.Label(sources[0].Source)} instead.",
+                            "Find", DialogIcon.Information);
             }
         }
 
@@ -1573,7 +1597,8 @@ public partial class RipView : UserControl
 
             StatusText.Text = $"{label} found {Count(results.Count, "match")} for \"{query}\".";
             pick = FindPickDialog.Show(Window.GetWindow(this), query, source.Source, results,
-                                       offerNoMatch: row == null, next, out var searchNext);
+                                       offerNoMatch: row == null, next,
+                                       row == null ? AppSettings.Instance.SpansSeasons : null, out var searchNext);
             if (pick == null && !searchNext) return;
             pickedFrom = source;
         }
@@ -1613,9 +1638,10 @@ public partial class RipView : UserControl
         }
 
         // A TV disc's season is asked now, from the show's seasons, or typed
-        // with No match. Cancel takes nothing from this Find.
+        // with No match. Cancel takes nothing from this Find. Not for a show
+        // whose discs span seasons (the box in Find's list).
         int? season = null;
-        if (pick.Kind == MediaKind.Tv)
+        if (pick is { Kind: MediaKind.Tv, SpansSeasons: false })
         {
             var showLabel = pick.Match is { } shown ? MatchLabel(shown) : query;
             season = FindPickDialog.ChooseSeason(Window.GetWindow(this), showLabel,
@@ -1623,11 +1649,19 @@ public partial class RipView : UserControl
             if (season is null || !ReferenceEquals(_selectedDisc, disc)) return;
         }
 
-        identity.Match    = pick.Match;
-        identity.Kind     = pick.Kind;
-        identity.Episodes = episodes;
-        identity.Season   = season;
-        var seasonText = season is int s ? $", {TitleNaming.SeasonLabel(s)}" : "";
+        // The box's answer goes on the list of shows spanning seasons now,
+        // once the Find has gone through (Andy, 2026-12-09: it takes effect
+        // on Pick, and nothing changes on Cancel).
+        if (pick is { Kind: MediaKind.Tv, Match: { } picked } &&
+            AppSettings.Instance.SetSpansSeasons(picked, pick.SpansSeasons))
+            AppSettings.Instance.Save();
+
+        identity.Match        = pick.Match;
+        identity.Kind         = pick.Kind;
+        identity.Episodes     = episodes;
+        identity.Season       = season;
+        identity.SpansSeasons = pick.SpansSeasons;
+        var seasonText = TitleNaming.SeasonText(season, pick.SpansSeasons);
         StatusText.Text = pick.Match is { } match
             ? $"Matched {MatchLabel(match)} ({KindLabel(pick.Kind)}) on {match.SourceLabel}" +
               (pick.Kind == MediaKind.Tv ? $", {EpisodeSummary(episodes)}" : "") + seasonText + ". Apply to save it."
@@ -1671,7 +1705,7 @@ public partial class RipView : UserControl
         }
         else
         {
-            var seasonText = identity is { Kind: MediaKind.Tv, Season: int season } ? $", {TitleNaming.SeasonLabel(season)}" : "";
+            var seasonText = identity.Kind == MediaKind.Tv ? TitleNaming.SeasonText(identity.Season, identity.SpansSeasons) : "";
             MatchText.Text =
                 identity.Match is { } discMatch
                     ? $"Matched: {MatchLabel(discMatch)} ({KindLabel(identity.Kind ?? MediaKind.Movie)}, {discMatch.SourceLabel}){seasonText}, {discMatch.ReadLabel}"
@@ -1791,7 +1825,7 @@ public partial class RipView : UserControl
         // the record back as it was and leaves every change showing.
         var before     = changed.Concat(misfits)
                                 .Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Match, r.Title.Episode)).ToList();
-        var discBefore = (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles);
+        var discBefore = (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.SpansSeasons, disc.MultipleTitles);
         identity.SaveTo(disc);
         var lines = changed.Select(TitleNaming.SetName).ToList();
         foreach (var row in misfits)
@@ -1807,7 +1841,7 @@ public partial class RipView : UserControl
                             (disc.Match is { } m ? $"{m.SourceLabel} {MatchLabel(m)} id {m.Id}" : "no match") +
                             (disc.Kind is { } k ? $", {KindLabel(k)}" : "") +
                             (disc.Match != null && disc.Kind == MediaKind.Tv ? $", {EpisodeSummary(disc.Episodes)}" : "") +
-                            (disc.Season is int season ? $", {TitleNaming.SeasonLabel(season)}" : "") +
+                            TitleNaming.SeasonText(disc.Season, disc.SpansSeasons) +
                             (disc.MultipleTitles ? ", multiple titles" : ""));
         try
         {
@@ -1822,7 +1856,7 @@ public partial class RipView : UserControl
                 title.Match     = match;
                 title.Episode   = episode;
             }
-            (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.MultipleTitles) = discBefore;
+            (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.SpansSeasons, disc.MultipleTitles) = discBefore;
             ShowMessage($"Nothing was saved: {ex.Message}", "Apply Failed", DialogIcon.Error);
             return;
         }

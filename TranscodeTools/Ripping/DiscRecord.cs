@@ -78,9 +78,20 @@ public sealed class DiscRecord
 
     // A TV disc's season, chosen on Find right after the show (or after No
     // match): its episodes are offered from it and its extras rip into its
-    // folder. 0 is Specials, for a bonus disc. Null on a movie, and on a TV
-    // disc until chosen (Andy, 2026-11-30; I-T2).
+    // folder. 0 is Specials, for a bonus disc. Null on a movie, on a TV
+    // disc until chosen (Andy, 2026-11-30; I-T2), and on a disc that spans
+    // seasons.
     public int? Season { get; set; }
+
+    // A TV disc holding episodes from more than one season (a collection
+    // grouped by character, like Looney Tunes): no season is chosen, its
+    // episodes are offered from every season, each rips into its own
+    // season's folder, and its extras into the show's folder. Set on Find
+    // from the box in its list, whose answer the show's entry in
+    // Preferences' "Discs that span multiple seasons" remembers; kept here
+    // so a later change to that list doesn't change a disc already named
+    // (Andy, 2026-12-08/09, ripping item 7 part 3).
+    public bool SpansSeasons { get; set; }
 
     public List<TitleRecord> Titles { get; set; } = new();
 }

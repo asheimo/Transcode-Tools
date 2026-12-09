@@ -1711,6 +1711,101 @@ TheTVDB key is in `F:\rips\tvdb_key.txt`.
   Main title: this disc had none, so row 2 was set to Main title during the test (the step assumed
   one; test-writing slip, not an app fault)
 
+## Group R — Discs that span multiple seasons (ripping item 7 part 3, Andy 2026-12-09)
+
+A box in Find's list, "This series has episodes from more than one season on a single disc", puts a
+show on Preferences → Rip → "Discs that span multiple seasons" (or takes it off) when you Pick. A
+disc that spans seasons asks no season, offers every season's episodes, rips each episode into its
+own season's folder and extras into the show's folder. Plan: ripping item 7 part 3 in
+Player_Integration_Plan.md; Reference doc: Rip Mode — Discs That Span Multiple Seasons.
+
+Setup (Claude, before the tests): LOONEY_TUNES_GOLDEN_DISC_2's record (never named) copied to
+`disc.json.before-groupR`. Sources as you left them after Q-T11: TMDB first, TheTVDB second.
+
+### R-T1 — The box in Find's list
+- **Description:** the box follows the selected line: enabled only on a TV show, ticked only for a
+  listed show; ticked on Pick, the show goes on the list and no season is asked.
+- **Steps:** Build and run. Rip mode, Load Disc on LOONEY_TUNES_GOLDEN_DISC_2. Type "Looney Tunes",
+  Find. Expect: TMDB's list; the box above Cancel/Pick, greyed (TMDB's lines are movies). Select
+  "Search TheTVDB", expect the box greyed; Pick it. Expect: TheTVDB's list, Looney Tunes (1929)
+  marked TV selected, the box enabled and unticked. Select a movie line: greyed and unticked. Select
+  "No match": greyed. Select Looney Tunes (1929), tick the box, Pick. Expect: no season box; the
+  match line "Matched: Looney Tunes (1929) (TV show, TheTVDB), more than one season, read
+  2026-12-09". Preferences → Rip. Expect: under "Discs that span multiple seasons", "Looney Tunes
+  (1929), TheTVDB" with Remove. Cancel. Claude checks settings.json ("MultiSeasonShows" with
+  Tvdb 72514).
+- **Result:** PASSED 2026-12-09 (settings.json: MultiSeasonShows Tvdb 72514 "Looney Tunes" 1929)
+
+### R-T2 — Naming across seasons
+- **Description:** every season's episodes are offered; Apply takes episodes from two seasons; each
+  rips into its own season's folder and an extra into the show's folder.
+- **Steps:** (After R-T1.) Title 2: Type Episode, click its Name cell. Expect: the list starts at
+  s1929e.. and runs through the later years; no specials. Pick any 1938 episode. Title 3: Episode,
+  pick any 1950 episode. Title 17: Type Featurette, name it "Test". Apply (Save). Expect: saved, no
+  message about seasons. Rip Disc. Expect: the confirm lists `Looney Tunes (1929) {tvdb-72514}\Season
+  1938`, `...\Season 1950` and `Looney Tunes (1929) {tvdb-72514}` for the extra. Cancel. Claude checks
+  disc.json ("SpansSeasons": true, no Season) and naming.log ("more than one season").
+- **Result:** PASSED 2026-12-09 (disc.json: SpansSeasons true, Season null; naming.log disc line ends
+  "more than one season"). Andy pressed OK on the confirm rather than Cancel, so the three titles
+  ripped into F:\remux_test
+
+### R-T3 — A listed show comes up ticked; Cancel keeps everything
+- **Description:** Find on a listed show shows the box ticked; unticking leads to the season box,
+  and cancelling it changes nothing.
+- **Steps:** (After R-T2.) Find, Search TheTVDB. Expect: Looney Tunes (1929) selected with the box
+  ticked. Untick it, Pick. Expect: the season box. Cancel. Expect: the match line still "... more
+  than one season ..."; Preferences → Rip still lists Looney Tunes (1929); Cancel.
+- **Result:** PASSED 2026-12-09 (run after the disc was put back from the R-T2 rip: ISO moved back
+  from Completed\, record's Complete and file names cleared). Andy: Find on a disc already matched
+  should search the match's source, not make him choose "Search TheTVDB"
+
+### R-T4 — Remove in Preferences; a named disc keeps its answer
+- **Description:** Remove takes a show off the list on OK only; a disc already named keeps spanning
+  seasons.
+- **Steps:** Preferences → Rip, Remove on Looney Tunes (1929). Expect: "No shows listed.". Cancel,
+  reopen Preferences → Rip. Expect: still listed. Remove, OK. Reopen: "No shows listed."; Cancel.
+  Load Disc on another disc, then Load Disc on LOONEY_TUNES_GOLDEN_DISC_2 again. Expect: the match
+  line still "... more than one season ...", the named titles as saved.
+- **Result:** first run: on screen as expected, but settings.json still listed Looney Tunes and was
+  last written before R-T4; at 11:42 the app also still listed it, so the removal hadn't taken in
+  memory either (Preferences' OK did save at 11:42:38). Cause not found; steps 3-4 rerun.
+  Rerun: PASSED 2026-12-09 (settings.json written 11:43:39, MultiSeasonShows empty)
+
+### R-T5 — Unticking takes a show off the list
+- **Description:** a show ticked again goes back on the list; unticked on Pick it comes off and the
+  season is asked as for any show.
+- **Steps:** Find, Search TheTVDB, tick the box on Looney Tunes (1929), Pick. Expect: listed again
+  in Preferences (Cancel). Find, Search TheTVDB: box ticked; untick, Pick. Expect: the season box;
+  pick Season 1938. Expect: the match line "... Season 1938 ...". Preferences → Rip: "No shows
+  listed."; Cancel. Claude puts the disc's record back.
+- **Result:** PASSED 2026-12-09 (settings.json written 11:50:46, MultiSeasonShows empty; nothing Applied)
+
+### R-T6 — No box on a Multiple Titles row
+- **Description:** a main title's list finds movies, so it has no box.
+- **Steps:** Load Disc on 1SCORPION_KING_2KULL_CONQUEROR, select The Scorpion King's main title,
+  Find. Expect: no box above Cancel/Pick. Cancel.
+- **Result:** PASSED 2026-12-09 (the disc's record was marked Complete, so Find was locked: Edit used
+  first, record put back afterwards; a setup slip, not an app fault)
+
+### R-T7 — Find asks the match's source first
+- **Description:** (Andy, 2026-12-09, raised at R-T3.) A disc already matched searches its match's
+  source first, whatever Preferences' order; when that source is turned off, a box says so and Find
+  searches in Preferences' order. A disc with no match follows Preferences' order.
+- **Steps:** (Sources: TMDB first, TheTVDB second, both ticked.) Close and rebuild, run.
+  1. Load Disc on LOONEY_TUNES_GOLDEN_DISC_2, Find. Expect: TheTVDB's list straight away, ending
+     with "Search TMDB". Cancel.
+  2. Preferences → Rip: untick TheTVDB, OK. Find. Expect: "LOONEY TUNES was matched on TheTVDB, which
+     is turned off in Preferences → Rip. Find will search TMDB instead." OK. Expect: TMDB's list with
+     no "Search TheTVDB" line. Cancel.
+  3. Preferences → Rip: tick TheTVDB, move it Up, untick TMDB, OK. Load Disc on STAR TREK PICARD S1
+     D1, Find. Expect: "Picard was matched on TMDB, which is turned off in Preferences → Rip. Find
+     will search TheTVDB instead." OK, then TheTVDB's list. Cancel.
+  4. Preferences → Rip: tick TMDB, OK (TheTVDB stays first). Find on Picard. Expect: TMDB's list
+     straight away, ending with "Search TheTVDB". Cancel.
+  5. Load Disc on LEGEND OF DRUNKEN MASTER (no match), Find. Expect: TheTVDB's list (Preferences'
+     order). Cancel. Set the sources back as you want them.
+- **Result:** PASSED 2026-12-09
+
 ## Before this document
 
 Earlier rounds were recorded only in the session handoffs (`vlc_menu_probe\docs\handoffs`):
