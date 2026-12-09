@@ -88,16 +88,34 @@ public sealed class DiscRecord
 // A movie or TV show picked with Find: where it came from, its id there,
 // and for a show its name and the year of its first air date. Year is ""
 // when the source has no date for it. Whether it is a movie or a show is
-// DiscRecord.Kind.
-public sealed record MediaMatch(MatchSource Source, int Id, string Title, string Year)
+// DiscRecord.Kind. TmdbId: a movie found on TheTVDB carries the TMDB id
+// its TheTVDB record lists, for its folder's tag; null when it has none,
+// and on any TMDB match (Id is already TMDB's). Read: when the source was
+// asked, so the user can see how old the saved data is (TMDB's terms
+// allow keeping it 6 months; the user deletes or refreshes it, Andy,
+// 2026-12-08); null on a match saved before it was recorded.
+public sealed record MediaMatch(MatchSource Source, int Id, string Title, string Year,
+                                int? TmdbId = null, DateTime? Read = null)
 {
     // The source's name as the app shows it. Worked out, not saved.
     [JsonIgnore]
-    public string SourceLabel => Source == MatchSource.Tvdb ? "TheTVDB" : "TMDB";
+    public string SourceLabel => Lookup.Label(Source);
 
-    // The Plex tag naming the match: {tmdb-N} or {tvdb-N}. Worked out, not saved.
+    // The Plex tag naming the match, by kind: a show's folder takes its
+    // source's id ({tmdb-N} or {tvdb-N}); a movie's takes a TMDB id only
+    // ({tvdb-N} is never put on a movie), so a TheTVDB movie with no TMDB
+    // id gets no tag (Andy, 2026-12-08).
+    public string TagFor(MediaKind kind) =>
+        kind == MediaKind.Tv
+            ? (Source == MatchSource.Tvdb ? $"{{tvdb-{Id}}}" : $"{{tmdb-{Id}}}")
+            : Source == MatchSource.Tmdb ? $"{{tmdb-{Id}}}"
+            : TmdbId is int tmdb ? $"{{tmdb-{tmdb}}}"
+            : "";
+
+    // "read 2026-12-08", or "read: unknown" for a match saved before the
+    // date was recorded.
     [JsonIgnore]
-    public string Tag => Source == MatchSource.Tvdb ? $"{{tvdb-{Id}}}" : $"{{tmdb-{Id}}}";
+    public string ReadLabel => Read is { } read ? $"read {read:yyyy-MM-dd}" : "read: unknown";
 }
 
 // Where a match came from. Saved by name in disc.json.

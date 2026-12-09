@@ -136,6 +136,17 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | P-T10 | Before the first Enter: Picard's start-up | PASSED | 2026-12-08 |
 | P-T11 | Before the first Enter: Blues Brothers' menu seen to loop | PASSED on rerun | 2026-12-08 |
 | P-T12 | Before the first Enter: Drunken Master unchanged | PASSED | 2026-12-08 |
+| Q-T1 | Old settings keep the TMDB token | PASSED | 2026-12-08 |
+| Q-T2 | Sources box: keys in the rows, Set checks, Remove, order, Cancel | PASSED on rerun | 2026-12-08 |
+| Q-T3 | Find a show on TheTVDB | PASSED | 2026-12-08 |
+| Q-T4 | Search the next source | PASSED | 2026-12-08 |
+| Q-T5 | A TheTVDB movie takes its TMDB tag | PASSED | 2026-12-08 |
+| Q-T6 | Multiple Titles row: movies, next source | PASSED on rerun | 2026-12-08 |
+| Q-T7 | An old match reads "read: unknown" | PENDING | |
+| Q-T8 | About box credits | PENDING | |
+| Q-T9 | No active source | PENDING | |
+| Q-T10 | TheTVDB refuses the key | PENDING | |
+| Q-T11 | TMDB first, as before | PENDING | |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -1540,6 +1551,165 @@ Step 1 with no key. Not mentioned to users; at publish they go behind a command-
   English. Expect: the language screen waits for you; then as P-T5.
 - **Result:** PASSED 2026-12-08 (00002 "has menu graphics, left to play"; menu 6 s after the Enter).
   Re-run with P-T11's fix: PASSED 2026-12-08
+
+## Group Q — TheTVDB as a source (ripping item 7 part 2, Andy 2026-12-08)
+
+Find's sources are TMDB and TheTVDB, set in Preferences → Rip → Lookup sources (each with an Active
+box, its key, Up/Down for the order). Find searches the first active one; its list offers "Search
+<next source>". A show's episodes come from the source it was picked from; a movie's folder tag is
+always {tmdb-N} (a TheTVDB movie's from its record), a show's its source's. The match line names the
+source and when it was read. The About box and Find's list carry the sources' credits (TMDB logo and
+notice, TheTVDB link). Plan: ripping item 7 in Player_Integration_Plan.md; Reference doc: Rip Mode —
+Lookup Sources.
+
+Setup (Claude, before the tests): `settings.json` beside the Debug exe copied to
+`settings.json.before-groupQ`; the records of LOONEY_TUNES_GOLDEN_DISC_1, BLUES_BROTHERS_DOM,
+1SCORPION_KING_2KULL_CONQUEROR and LEGEND OF DRUNKEN MASTER copied to `disc.json.before-groupQ`. Your
+TheTVDB key is in `F:\rips\tvdb_key.txt`.
+
+### Q-T1 — Old settings keep the TMDB token
+- **Description:** a settings.json saved before part 2 (TmdbReadAccessToken) is converted as it is
+  read: the token becomes the TMDB row, ticked; TheTVDB is listed with no key.
+- **Steps:** Build and run. Preferences → Rip. Expect: Lookup sources lists TMDB (ticked, "Key set")
+  then TheTVDB (unticked and greyed, "No key"); with TMDB selected the key box holds your token and
+  the hint names the TMDB API Read Access Token. OK. Claude checks settings.json. Expect:
+  "LookupSources" with "Source": "Tmdb" first, no "TmdbReadAccessToken".
+- **Result:** PASSED 2026-12-08 (TMDB first and Active with the old token, no TmdbReadAccessToken).
+  Andy: the key should take effect with a button rather than as it is typed. Built the same day:
+  Set, which checks the key with the site first (Andy's choice); Q-T2 rewritten for it
+
+### Q-T2 — Sources box: keys in the rows, Set checks, Remove, order, Cancel
+- **Description:** each row holds its key. With none, the row has a box to paste into and Set, which
+  asks the site and says in a popup whether it accepted the key; only an accepted key is kept, shown
+  masked (four groups, last four characters clear) with Remove in place of Set. Remove clears the key
+  and unticks the source. Up/Down, left of the list, move the highlighted row and grey out at the
+  ends. The highlighted row's hint is under the list. Text left in a row's box without Set isn't
+  saved. Cancel undoes it all, OK keeps it.
+- **Setup:** Claude puts settings.json back from `settings.json.before-groupQ` (app closed): TMDB
+  with your token, TheTVDB with no key.
+- **Steps:**
+  1. Preferences → Rip. Expect: Up/Down left of the list. TMDB first, ticked, "•••• •••• •••• " and
+     the last four characters of your token, with Remove. TheTVDB with an empty box and Set, its tick
+     box greyed. TMDB highlighted: Up greyed, Down not; TMDB's hint under the list.
+  2. Click in TheTVDB's box. Expect: TheTVDB highlighted, its hint under the list, Up not greyed,
+     Down greyed.
+  3. Type "wrong", Enter. Expect: a popup "TheTVDB refused the key, so it was not set."; "wrong"
+     still in the box.
+  4. Replace it with the key from `F:\rips\tvdb_key.txt`, click Set. Expect: a popup "TheTVDB
+     accepted the key. Tick TheTVDB to use it."; the row masked with Remove. Tick it.
+  5. Click Up. Expect: TheTVDB first, Up greyed.
+  6. TheTVDB's Remove. Expect: empty box and Set, unticked and greyed. Cancel, reopen Preferences →
+     Rip. Expect: as at step 1.
+  7. TheTVDB: paste the key, Set, tick it, Up. TMDB's Remove, paste the TheTVDB key into TMDB's box,
+     Set. Expect: "TMDB refused the key, so it was not set." Leave it in the box and click OK.
+     Reopen Preferences → Rip. Expect: TheTVDB first, ticked, masked; TMDB with an empty box and
+     Set, unticked.
+  Claude checks settings.json after step 7. Expect: TheTVDB first, Active, with the key; TMDB with
+  no key and not Active. Claude then puts the TMDB token back (app closed).
+- **Result:** FAILED 2026-12-08: settings.json had TheTVDB first and Active with its key, but the TMDB
+  row held the TheTVDB key (36 characters) in place of the TMDB token. A key left in the box is kept
+  unchecked on OK or a selection change, including one Set had just refused
+  Fixed the same day: only Set changes a key; what is left in a box without it is dropped. Then the
+  box redesigned (Andy): keys in the rows, masked, Set/Remove per row, popup result, Up/Down on the
+  left. Steps above rewritten for it. During the rerun (Andy): Up/Down centred beside the list;
+  they didn't update after a move (the list keeps the moved row selected, so SelectionChanged
+  doesn't fire), fixed; the selected row greyed when the list lost focus (Aero2's ListBoxItem),
+  now one colour as the app's other tables (ListBoxItem style in ThemeResources.xaml).
+  Rerun: PASSED 2026-12-08 (every step covered, not in the written order; settings.json left with
+  TMDB first and its token, TheTVDB with no key)
+
+### Q-T3 — Find a show on TheTVDB
+- **Description:** with TheTVDB first, Find searches it; a show's episodes and seasons come from
+  TheTVDB; the folder is tagged {tvdb-N}; the match line names the source and the read date.
+- **Steps:** Rip mode, Backup Directory F:\rips. Load Disc on LOONEY_TUNES_GOLDEN_DISC_1. Type
+  "Looney Tunes" in the name box, Find. Expect: the list titled "Find: Looney Tunes (TheTVDB)",
+  Looney Tunes (1929) marked TV, ending with "Search TMDB" and the No match line; under the list
+  "Metadata provided by TheTVDB: TheTVDB.com", and the link opens thetvdb.com. Pick Looney Tunes
+  (1929). Expect: the season box lists year seasons and Specials last; pick Season 1938. Expect: the
+  match line "Matched: Looney Tunes (1929) (TV show, TheTVDB), Season 1938, read <today>". Apply,
+  then set one title's Type to Episode and click its Name cell. Expect: the list shows Season 1938's
+  episodes ("s1938e01 - ..."), English titles. Pick one, Apply (Save). Click Rip Disc. Expect: the
+  confirm names the folder `Looney Tunes (1929) {tvdb-72514}\Season 1938`; Cancel. Claude checks
+  disc.json ("Match" with "Source": "Tvdb", "Id": 72514, a "Read" date) and puts it back.
+- **Result:** PASSED 2026-12-08 (disc.json: Source Tvdb, Id 72514, Read 2026-12-08, Season 1938,
+  1,195 episodes). Andy ripped the disc rather than cancelling, so the record was kept. Andy: an
+  opening took a very long time (which one: to find out); TheTVDB's three episode pages took under
+  1 s together (measured 2026-12-08)
+
+### Q-T4 — Search the next source
+- **Description:** "Search <next source>" opens the next active source's list; TMDB's list shows
+  TMDB's logo and notice.
+- **Steps:** (TheTVDB first.) Load Disc on LEGEND OF DRUNKEN MASTER, Find, choose "Search TMDB".
+  Expect: a new list titled "Find: ... (TMDB)" with TMDB's results, no "Search ..." line (no source
+  after it), the No match line; under the list the TMDB logo and "This program uses TMDB and the TMDB
+  APIs but is not endorsed, certified, or otherwise approved by TMDB."; clicking the logo opens
+  themoviedb.org. Cancel. Expect: the disc as it was.
+- **Result:** PASSED 2026-12-08 (disc.json unchanged)
+
+### Q-T5 — A TheTVDB movie takes its TMDB tag
+- **Description:** a movie picked on TheTVDB is tagged with the TMDB id from its TheTVDB record.
+- **Steps:** (TheTVDB first.) Load Disc on BLUES_BROTHERS_DOM, Find "The Blues Brothers", pick the
+  1980 movie. Expect: the main title greyed as "The Blues Brothers (1980) {tmdb-525}" and the match
+  line "... (movie, TheTVDB) ...". Apply (Save). Claude checks disc.json ("Source": "Tvdb", "TmdbId":
+  525) and puts it back.
+- **Result:** PASSED 2026-12-08 (disc.json: Source Tvdb, Id 1868, TmdbId 525, Read 2026-12-08; titles named "The Blues Brothers (1980) {tmdb-525}"). Record put back
+
+### Q-T6 — Multiple Titles row: movies, next source
+- **Description:** a main title's Find searches movies only, offers the next source, and has no No
+  match line.
+- **Steps:** (TheTVDB first.) Load Disc on 1SCORPION_KING_2KULL_CONQUEROR, select The Scorpion King's main
+  title, Find.
+  Expect: TheTVDB's movies only, "Search TMDB" at the end, no No match line. Pick The Scorpion King
+  (2002). Expect: the match line "Matched: The Scorpion King (2002) (TheTVDB), read <today>". Claude
+  puts the record back.
+- **Result:** first run saved a TMDB match (Id 9334, read 21:44:38), not TheTVDB's; Andy re-ran it.
+  Rerun: PASSED 2026-12-08 (title 6: Source Tvdb, Id 621, TmdbId 9334, read 21:47:02). Record put back
+
+### Q-T7 — An old match reads "read: unknown"
+- **Description:** a match saved before the date was recorded says so.
+- **Steps:** Load Disc on STAR TREK PICARD S1 D1. Expect: "Matched: Star Trek: Picard (2020) (TV show,
+  TMDB), Season 1, read: unknown". Nothing is saved.
+- **Result:** PASSED 2026-12-09 (disc.json unchanged)
+
+### Q-T8 — About box credits
+- **Description:** Help → About in the app's box style: the app's name largest, then TMDB's logo
+  (smaller than the name) with the required notice, then TheTVDB's credit and link.
+- **Steps:** Help → About. Expect: "Transcode Tools" at the top, the TMDB logo below it, smaller; the
+  notice word for word as in Q-T4; "Metadata provided by TheTVDB: TheTVDB.com". Click the logo, then
+  the link. Expect: themoviedb.org and thetvdb.com open. OK closes it.
+- **Result:** PASSED 2026-12-09
+
+### Q-T9 — No active source
+- **Description:** Find with no active source says where to set one up.
+- **Steps:** Preferences → Rip: untick both, OK. Find on any disc. Expect: "No Lookup Source": "No
+  lookup source is set up. In Preferences → Rip, add a key for TMDB or TheTVDB and tick it." Tick
+  both again, OK.
+- **Result:** PASSED 2026-12-09. Andy: name the sites in the message, and a More information link to
+  a wiki page on getting keys. Andy chose to change the message now and park the wiki page and link
+  with Step 6. Message changed the same day to "... add a key for TMDB (themoviedb.org) or TheTVDB
+  (thetvdb.com) and tick it."
+  Rerun: PASSED 2026-12-09
+
+### Q-T10 — TheTVDB refuses the key
+- **Description:** a key TheTVDB no longer accepts (one that worked when it was Set, then stopped) is
+  reported by name, and nothing is matched.
+- **Setup:** Claude, with the app closed: settings.json copied to `settings.json.before-QT10`,
+  TheTVDB first and Active with its key changed to "wrong" (Set checks a key with the site, so a
+  wrong key can no longer be saved from Preferences; changed 2026-12-09).
+- **Steps:** Run. Find on any disc. Expect: "TheTVDB refused the key. Check the TheTVDB key in
+  Preferences → Rip." Nothing matched. Close the app; Claude puts settings.json back.
+- **Result:** PASSED 2026-12-09 (Picard's disc.json unchanged)
+
+### Q-T11 — TMDB first, as before
+- **Description:** with TMDB first, Find works as before part 2, plus the source and read date.
+- **Steps:** Preferences → Rip: select TMDB, Up, OK. Load Disc on LEGEND OF DRUNKEN MASTER, Find
+  "Legend of Drunken Master". Expect: "Find: ... (TMDB)" with TMDB's logo and notice and "Search
+  TheTVDB"; pick the 1994 movie. Expect: "The Legend of Drunken Master (1994) {tmdb-12207}" and
+  "Matched: ... (movie, TMDB), read <today>". Claude puts the record back. settings.json keeps
+  the sources as you leave them; `settings.json.before-groupQ` is deleted once the group passes.
+- **Result:** PASSED 2026-12-09 (disc.json unchanged; not applied). The greyed name needs a row typed
+  Main title: this disc had none, so row 2 was set to Main title during the test (the step assumed
+  one; test-writing slip, not an app fault)
 
 ## Before this document
 

@@ -15,6 +15,8 @@
 //   save whichever vendor is currently selected.
 // ============================================================
 
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -39,7 +41,7 @@ public partial class UserPreferences : Window
         string MKVMerge_Path,
         string MakeMKV_Path,
         List<string> RipHiddenExtraTypes,
-        string TmdbReadAccessToken,
+        List<LookupSourceSetting> LookupSources,
         int    RipDiscsAtOnce,
         string MKVMerge_Defaults,
         string MKVMerge_Options,
@@ -83,7 +85,7 @@ public partial class UserPreferences : Window
             s.MKVMerge_Path,
             s.MakeMKV_Path,
             s.RipHiddenExtraTypes.ToList(),
-            s.TmdbReadAccessToken,
+            s.LookupSources.Select(x => x.Copy()).ToList(),
             s.RipDiscsAtOnce,
             s.MKVMerge_Defaults,
             s.MKVMerge_Options,
@@ -149,7 +151,11 @@ public partial class UserPreferences : Window
                 Margin              = new Thickness(0, 0, 0, 4),
             });
         }
-        TbxTmdbToken.Text = s.TmdbReadAccessToken;
+        _sources.Clear();
+        foreach (var source in s.LookupSources)
+            _sources.Add(new SourceRow(source.Copy()));
+        SourceList.ItemsSource   = _sources;
+        SourceList.SelectedIndex = _sources.Count > 0 ? 0 : -1;
         TbxRipDiscsAtOnce.Text = s.RipDiscsAtOnce.ToString();
 
         // Encode tab — vendor selector (triggers panel swap via SelectionChanged)
@@ -225,7 +231,7 @@ public partial class UserPreferences : Window
             .Where(c => c.IsChecked != true)
             .Select(c => (string)c.Tag)
             .ToList();
-        s.TmdbReadAccessToken = TbxTmdbToken.Text.Trim();
+        s.LookupSources = _sources.Select(r => r.Setting.Copy()).ToList();
         if (int.TryParse(TbxRipDiscsAtOnce.Text, out var discsAtOnce) && discsAtOnce > 0)
             s.RipDiscsAtOnce = discsAtOnce;
 
@@ -307,7 +313,7 @@ public partial class UserPreferences : Window
         s.MKVMerge_Path           = _snapshot.MKVMerge_Path;
         s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
         s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
-        s.TmdbReadAccessToken     = _snapshot.TmdbReadAccessToken;
+        s.LookupSources           = _snapshot.LookupSources.Select(x => x.Copy()).ToList();
         s.RipDiscsAtOnce          = _snapshot.RipDiscsAtOnce;
         s.MKVMerge_Defaults       = _snapshot.MKVMerge_Defaults;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;
@@ -334,6 +340,152 @@ public partial class UserPreferences : Window
 
         DialogResult = false;
         Close();
+    }
+
+    // ── Rip tab — lookup sources ─────────────────────────────────────
+    // The list is a working copy, saved by OK and dropped by Cancel (Andy,
+    // 2026-12-08). Each row holds its own key: with none, the row's box
+    // takes a pasted key and its button is Set, which asks the site whether
+    // it accepts the key and keeps it only if it does, saying so in a popup.
+    // With a key, the row shows it masked and its button is Remove, which
+    // clears it and unticks the source. Only Set changes a key: text left in
+    // a row's box without it is not saved (Q-T2). A source with no key can't
+    // be ticked. The highlighted row's hint, where to get its key, is under
+    // the list.
+
+    private readonly ObservableCollection<SourceRow> _sources = new();
+
+    private void SourceList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var row = SourceList.SelectedItem as SourceRow;
+        SourceKeyHint.Text = row?.Setting.Source switch
+        {
+            MatchSource.Tmdb => "TMDB key: your own TMDB API Read Access Token, from your account's API settings on themoviedb.org (not the shorter API Key).",
+            MatchSource.Tvdb => "TheTVDB key: your own TheTVDB API key, from the API Keys page of your account on thetvdb.com.",
+            _                => "",
+        };
+        UpdateMoveButtons();
+    }
+
+    // Up greyed on the top row, Down on the bottom one.
+    private void UpdateMoveButtons()
+    {
+        BtnSourceUp.IsEnabled   = SourceList.SelectedIndex > 0;
+        BtnSourceDown.IsEnabled = SourceList.SelectedIndex >= 0 && SourceList.SelectedIndex < _sources.Count - 1;
+    }
+
+    // Typing in a row's key box highlights that row, so the hint under the
+    // list is always the row's being typed in.
+    private void SourceKey_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is SourceRow row)
+            SourceList.SelectedItem = row;
+    }
+
+    // Enter in a row's key box is Set, not the window's OK.
+    private void SourceKey_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || ((FrameworkElement)sender).DataContext is not SourceRow row) return;
+        e.Handled = true;
+        SetKey(row);
+    }
+
+    private void SourceKeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not SourceRow row) return;
+        SourceList.SelectedItem = row;
+        if (row.HasKey)
+            row.SetKey("");
+        else
+            SetKey(row);
+    }
+
+    // The window waits while the site is asked. If it is closed meanwhile,
+    // the answer is dropped with it.
+    private async void SetKey(SourceRow row)
+    {
+        var key = row.Entry.Trim();
+        if (key.Length == 0)
+        {
+            MessageDialog.Show(this, $"Paste your {row.Label} key into its row first, then Set.", "Set Key", DialogIcon.Information);
+            return;
+        }
+
+        IsEnabled = false;
+        string message;
+        DialogIcon icon;
+        try
+        {
+            await Lookup.VerifyAsync(row.Setting.Source, key);
+            row.SetKey(key);
+            (message, icon) = ($"{row.Label} accepted the key. Tick {row.Label} to use it.", DialogIcon.Information);
+        }
+        catch (LookupException ex)
+        {
+            (message, icon) = ex.KeyRefused
+                ? ($"{row.Label} refused the key, so it was not set.", DialogIcon.Error)
+                : ($"The key could not be checked, so it was not set.\n\n{ex.Message}", DialogIcon.Warning);
+        }
+        finally
+        {
+            IsEnabled = true;
+        }
+        if (IsVisible)
+            MessageDialog.Show(this, message, "Set Key", icon);
+    }
+
+    private void SourceUp_Click(object sender, RoutedEventArgs e)   => MoveSource(-1);
+    private void SourceDown_Click(object sender, RoutedEventArgs e) => MoveSource(+1);
+
+    private void MoveSource(int by)
+    {
+        var at = SourceList.SelectedIndex;
+        if (at < 0 || at + by < 0 || at + by >= _sources.Count) return;
+        _sources.Move(at, at + by);
+        SourceList.SelectedIndex = at + by;
+        // The list keeps the moved row selected, so SelectionChanged
+        // doesn't fire for it: the buttons are set here.
+        UpdateMoveButtons();
+    }
+
+    // One row of the sources box: a copy of the setting it edits, and the
+    // text in its key box while it has no key.
+    private sealed class SourceRow(LookupSourceSetting setting) : INotifyPropertyChanged
+    {
+        public LookupSourceSetting Setting { get; } = setting;
+
+        public string Label  => Lookup.Label(Setting.Source);
+        public bool   HasKey => Setting.Key.Length > 0;
+        public string Entry  { get; set; } = "";
+
+        // A card number's look: four groups, only the last four characters
+        // clear, the same length whatever the key's.
+        public string Masked =>
+            "•••• •••• •••• " + (Setting.Key.Length > 4 ? Setting.Key[^4..] : Setting.Key);
+
+        public Visibility EntryVisibility  => HasKey ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility MaskedVisibility => HasKey ? Visibility.Visible   : Visibility.Collapsed;
+        public string     ButtonText       => HasKey ? "Remove" : "Set";
+
+        public bool Active
+        {
+            get => Setting.Active && HasKey;
+            set { Setting.Active = value; Changed(nameof(Active)); }
+        }
+
+        // A key removed unticks the source and empties the row's box.
+        public void SetKey(string key)
+        {
+            Setting.Key = key;
+            if (!HasKey) Setting.Active = false;
+            Entry = "";
+            foreach (var name in new[] { nameof(HasKey), nameof(Entry), nameof(Masked), nameof(EntryVisibility),
+                                         nameof(MaskedVisibility), nameof(ButtonText), nameof(Active) })
+                Changed(name);
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
     // ── Encode tab — GPU Vendor panel swap ───────────────────────────

@@ -3,7 +3,7 @@
      ============================================================
      Tabbed preferences window. Six tabs:
        1. Tool Paths   — external executable paths
-       2. Rip          — extras types, TMDB token, discs ripped at once
+       2. Rip          — extras types, lookup sources, discs ripped at once
        3. Remux        — MKVMerge and RoboCopy defaults
        4. Encode       — GPU vendor, presets, quality flags, HEVC default
        5. File Management — title case, resolution append, auto-move
@@ -149,7 +149,7 @@
             <!-- ════════════════════════════════════════════════════
                  TAB 2 — RIP
                  Which Plex extras types the naming list offers, and the
-                 user's TMDB token for Find.
+                 lookup sources Find searches (TMDB, TheTVDB).
                  ════════════════════════════════════════════════════ -->
             <TabItem Header="Rip">
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -165,18 +165,85 @@
                                    Margin="22,0,0,10"
                                    Text="Main title is always offered. A file that already has a type keeps it in its list."/>
 
-                        <!-- The user's own TMDB token, used by Find in Rip mode -->
-                        <TextBlock Text="TMDB Read Access Token"
+                        <!-- The lookup sources Find searches, in order (Andy,
+                             2026-12-08). Up/Down on the left move the highlighted
+                             row. Each row: the source's Active box (greyed until it
+                             has a key), its name, its key, and a button. With no
+                             key the key cell is a box to paste into and the button
+                             is Set, which asks the site whether it accepts the key
+                             and says so in a popup; with a key the cell shows it
+                             masked, last four characters clear, and the button is
+                             Remove. The highlighted row's hint (where to get its
+                             key) is under the list. -->
+                        <TextBlock Text="Lookup sources"
                                    Style="{StaticResource PrefLabel}"
                                    Margin="0,12,0,8"/>
-                        <TextBox x:Name="TbxTmdbToken"
-                                 VerticalContentAlignment="Center"
-                                 Padding="6,4"
-                                 Margin="22,0,0,4"/>
+                        <Grid Margin="22,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,8,0" VerticalAlignment="Center">
+                                <Button x:Name="BtnSourceUp"   Content="Up"   Style="{StaticResource SmallButton}" Margin="0,0,0,6" Click="SourceUp_Click"/>
+                                <Button x:Name="BtnSourceDown" Content="Down" Style="{StaticResource SmallButton}" Margin="0"       Click="SourceDown_Click"/>
+                            </StackPanel>
+                            <ListBox x:Name="SourceList"
+                                     Grid.Column="1"
+                                     Background="{DynamicResource PanelBg}"
+                                     Foreground="{DynamicResource ForegroundColor}"
+                                     BorderBrush="{DynamicResource BorderColor}"
+                                     HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     SelectionChanged="SourceList_SelectionChanged">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="2,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="90"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox Grid.Column="0"
+                                                      IsChecked="{Binding Active, Mode=TwoWay}"
+                                                      IsEnabled="{Binding HasKey}"
+                                                      VerticalAlignment="Center"
+                                                      ToolTip="Searched by Find. Needs a key."/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding Label}"
+                                                       Margin="8,0,0,0"
+                                                       Foreground="{DynamicResource ForegroundColor}"
+                                                       VerticalAlignment="Center"/>
+                                            <TextBox Grid.Column="2"
+                                                     Text="{Binding Entry, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     Visibility="{Binding EntryVisibility}"
+                                                     VerticalContentAlignment="Center"
+                                                     Padding="4,2"
+                                                     ToolTip="Paste the key, then Set."
+                                                     GotKeyboardFocus="SourceKey_GotKeyboardFocus"
+                                                     PreviewKeyDown="SourceKey_PreviewKeyDown"/>
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding Masked}"
+                                                       Visibility="{Binding MaskedVisibility}"
+                                                       FontFamily="Consolas"
+                                                       Foreground="{DynamicResource ForegroundColor}"
+                                                       VerticalAlignment="Center"/>
+                                            <Button Grid.Column="3"
+                                                    Content="{Binding ButtonText}"
+                                                    Style="{StaticResource SmallButton}"
+                                                    Margin="6,0,0,0"
+                                                    Click="SourceKeyButton_Click"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                        <TextBlock x:Name="SourceKeyHint"
+                                   Style="{StaticResource HintText}"
+                                   Margin="22,0,0,4"/>
                         <TextBlock Style="{StaticResource HintText}"
                                    Margin="22,0,0,10"
-                                   TextWrapping="Wrap"
-                                   Text="Used by Find to look up movies on TMDB. Use your own token: the API Read Access Token from your account's API settings on themoviedb.org, not the shorter API Key. It is saved in settings.json beside the app, so it goes with the app's folder if you copy or share it."/>
+                                   Text="Find searches the first ticked source; its list offers the next. Keys are saved in settings.json beside the app, so they go with the app's folder if you copy or share it. Data from these sources is saved in each disc's record (Rip\&lt;disc&gt;\disc.json), and the match line shows when it was read. Their terms limit how long it may be kept: delete it, or refresh it with Find, within 6 months."/>
 
                         <!-- How many discs Complete rips at once -->
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,4">

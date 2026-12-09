@@ -813,6 +813,40 @@
         </Setter>
     </Style>
 
+    <!-- ListBox rows (Preferences' lookup sources): the ListView rows' look.
+         Aero2's ListBoxItem greys its selection when the list loses focus;
+         here the selected colour is one colour, focused or not (Andy,
+         2026-12-08). -->
+    <Style TargetType="ListBoxItem">
+        <Setter Property="Background"                 Value="Transparent"/>
+        <Setter Property="Foreground"                 Value="{DynamicResource ForegroundColor}"/>
+        <Setter Property="Padding"                    Value="4,3"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="FocusVisualStyle"           Value="{x:Null}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderThickness="0,0,0,1"
+                            BorderBrush="{DynamicResource RowDivider}"
+                            Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource RowHoverBg}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource RowSelectedBg}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ── DataGrid ──────────────────────────────────────────────────────
          Styled to look like the ListView tables above. Aero2's DataGrid and
          DataGridRow templates draw everything from their own properties

@@ -50,6 +50,22 @@ internal static class ThemedDialog
     // opens centred on the app and stays above it.
     public static Window Build(Window? owner, string title, string message, DialogIcon icon, params Button[] buttons)
     {
+        var text = new TextBlock
+        {
+            Text              = message,
+            FontSize          = 13,
+            TextWrapping      = TextWrapping.Wrap,
+            MaxWidth          = 460,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
+        return Build(owner, title, text, icon, buttons);
+    }
+
+    // The same layout with any content in the message's place: the About
+    // box's name, credits and links.
+    public static Window Build(Window? owner, string title, UIElement content, DialogIcon icon, params Button[] buttons)
+    {
         var win = new Window
         {
             Title                 = title,
@@ -61,16 +77,6 @@ internal static class ThemedDialog
             MinWidth              = 340,
         };
         win.SetResourceReference(Control.BackgroundProperty, "WindowBg");
-
-        var text = new TextBlock
-        {
-            Text              = message,
-            FontSize          = 13,
-            TextWrapping      = TextWrapping.Wrap,
-            MaxWidth          = 460,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        text.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
 
         var body = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
         if (IconImage(icon) is { } image)
@@ -84,7 +90,7 @@ internal static class ThemedDialog
                 VerticalAlignment = VerticalAlignment.Top,
             });
         }
-        body.Children.Add(text);
+        body.Children.Add(content);
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         for (int i = 0; i < buttons.Length; i++)

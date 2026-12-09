@@ -18,7 +18,7 @@ The application is portable — no installer required.
 3. Run `TranscodeTools.exe`
 4. On first launch, open User Preferences → Tool Paths and set the paths to the dependencies below
 
-The app keeps everything beside `TranscodeTools.exe`: its settings (`settings.json`, including your TMDB token), `crash.log` and libbluray's `bd_debug.log`. Put it in a folder you can write to (not Program Files); copying the folder takes your settings with it.
+The app keeps everything beside `TranscodeTools.exe`: its settings (`settings.json`, including your lookup source keys), `crash.log` and libbluray's `bd_debug.log`. Put it in a folder you can write to (not Program Files); copying the folder takes your settings with it.
 
 ### Upgrading to this version
 
@@ -28,6 +28,14 @@ Settings and logs moved, and nothing is carried over from the old places. On fir
 - `%LocalAppData%\TranscodeTools\` (the old `crash.log` and `bd_debug.log`)
 - `%LocalAppData%\Transcode_Tools\` (left by the original VB.NET version)
 - In each Rip Backup folder, the old log folders `Logs\<date_time>\` and `Logs\Backup\`. Rip now writes one folder per disc, `Logs\<disc>\`.
+
+### Rip mode lookup sources
+
+Rip mode's Find looks titles up on TMDB and TheTVDB, with your own keys: a TMDB API Read Access Token (themoviedb.org, your account's API settings) and a TheTVDB API key (thetvdb.com, your account's API Keys page). Add them in User Preferences → Rip → Lookup sources, tick the ones to use and set their order; Find searches the first ticked one and offers the next.
+
+What Find reads is saved in each disc's record (`<Backup>\Rip\<disc>\disc.json`), and the match line above the title list shows when it was read. TMDB's terms do not allow its data to be kept longer than 6 months: delete a disc's record, or refresh it with Find, within 6 months of the date shown.
+
+This program uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. Metadata provided by [TheTVDB](https://thetvdb.com).
 
 ### System Requirements
 

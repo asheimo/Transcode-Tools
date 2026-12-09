@@ -2857,13 +2857,8 @@ public partial class MainWindow : Window
 
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
 
-    private void About_Click(object sender, RoutedEventArgs e)
-    {
-        // The TMDB notice is required by TMDB's API terms (Rip mode's Find).
-        MessageBox.Show("Transcode Tools\nModern WPF Edition\n\n" +
-                        "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-            "About", MessageBoxButton.OK, MessageBoxImage.Information);
-    }
+    // The lookup sources' credits are required by their terms (AboutDialog).
+    private void About_Click(object sender, RoutedEventArgs e) => AboutDialog.Show(this);
 
     private void Preferences_Click(object sender, RoutedEventArgs e) => OpenPreferences();
 

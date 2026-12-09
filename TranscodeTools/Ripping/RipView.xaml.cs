@@ -29,7 +29,7 @@
 // looking into an odd run).
 //
 // Above the list sit the disc's name (the movie's name, typed to fix a
-// badly labelled disc), Find, the Multiple Titles box and the TMDB match.
+// badly labelled disc), Find, the Multiple Titles box and the match.
 // Find searches TMDB (Tmdb.cs) for movies and TV shows matching the
 // disc's name and lists them, marked Movie or TV, to pick from
 // (TmdbPickDialog); the list ends with "No match: name it as a Movie /
@@ -1479,22 +1479,25 @@ public partial class RipView : UserControl
         UpdateDiscHeader();
     }
 
-    // Searches TMDB and lets the user pick: movies and TV shows for
-    // whatever the name box holds (the volume label until a name is typed),
-    // with the No match line at the end; or on a Multiple Titles disc,
-    // movies for the selected main title's name. A badly labelled disc just
-    // finds nothing useful; nothing is matched until something is picked
-    // from the list (Andy, 2026-11-26).
+    // Searches the first active lookup source (Preferences -> Rip; TMDB or
+    // TheTVDB) and lets the user pick: movies and TV shows for whatever the
+    // name box holds (the volume label until a name is typed), with the No
+    // match line at the end; or on a Multiple Titles disc, movies for the
+    // selected main title's name. While another source is active the list
+    // offers "Search <it>", which searches that one next (Andy, 2026-12-08).
+    // A badly labelled disc just finds nothing useful; nothing is matched
+    // until something is picked from a list (Andy, 2026-11-26). A show's
+    // episodes come from the source it was picked from.
     private async void Find_Click(object sender, RoutedEventArgs e)
     {
         if (_identity is not { } identity || _selectedDisc is not { } disc) return;
 
-        var token = AppSettings.Instance.TmdbReadAccessToken;
-        if (string.IsNullOrWhiteSpace(token))
+        var sources = AppSettings.Instance.ActiveSources();
+        if (sources.Count == 0)
         {
             ShowMessage(
-                "Please set your TMDB Read Access Token in Preferences.",
-                "TMDB Token Not Set", DialogIcon.Warning);
+                "No lookup source is set up. In Preferences → Rip, add a key for TMDB (themoviedb.org) or TheTVDB (thetvdb.com) and tick it.",
+                "No Lookup Source", DialogIcon.Warning);
             return;
         }
 
@@ -1527,61 +1530,75 @@ public partial class RipView : UserControl
             }
         }
 
-        List<TmdbResult> results;
-        FindButton.IsEnabled = false;
-        StatusText.Text = $"Searching TMDB for \"{query}\".";
-        try
+        // Each source in turn, for as long as the user asks for the next.
+        FindPick? pick = null;
+        LookupSourceSetting? pickedFrom = null;
+        for (int i = 0; i < sources.Count && pick == null; i++)
         {
-            results = row != null
-                ? await Tmdb.SearchMovieAsync(token.Trim(), query)
-                : await Tmdb.SearchAsync(token.Trim(), query);
-        }
-        catch (TmdbException ex)
-        {
-            StatusText.Text = $"Find failed: {ex.Message}";
-            ShowMessage(ex.Message, "Find", DialogIcon.Warning);
-            return;
-        }
-        finally
-        {
-            UpdateDiscHeader();
-        }
+            var source = sources[i];
+            var label  = Lookup.Label(source.Source);
+            var next   = i + 1 < sources.Count ? sources[i + 1].Source : (MatchSource?)null;
 
-        // Another disc may have been opened while the search ran.
-        if (!ReferenceEquals(_selectedDisc, disc)) return;
+            List<LookupResult> results;
+            FindButton.IsEnabled = false;
+            StatusText.Text = $"Searching {label} for \"{query}\".";
+            try
+            {
+                results = await Lookup.SearchAsync(source, query, moviesOnly: row != null);
+            }
+            catch (LookupException ex)
+            {
+                StatusText.Text = $"Find failed: {ex.Message}";
+                ShowMessage(ex.Message, "Find", DialogIcon.Warning);
+                return;
+            }
+            finally
+            {
+                UpdateDiscHeader();
+            }
 
-        // A row's search has no No match line: a main title with no match is
-        // named from its typed name already. The disc's list always opens,
-        // even empty, for its No match line.
-        if (row != null && results.Count == 0)
-        {
-            StatusText.Text = $"TMDB has no movie matching \"{query}\".";
-            ShowMessage($"TMDB has no movie matching \"{query}\".", "Find", DialogIcon.Information);
-            return;
+            // Another disc may have been opened while the search ran.
+            if (!ReferenceEquals(_selectedDisc, disc)) return;
+
+            // A row's search has no No match line: a main title with no match
+            // is named from its typed name already. Its list opens empty only
+            // to offer the next source. The disc's list always opens, even
+            // empty, for its No match line.
+            if (row != null && results.Count == 0 && next == null)
+            {
+                StatusText.Text = $"{label} has no movie matching \"{query}\".";
+                ShowMessage($"{label} has no movie matching \"{query}\".", "Find", DialogIcon.Information);
+                return;
+            }
+
+            StatusText.Text = $"{label} found {Count(results.Count, "match")} for \"{query}\".";
+            pick = FindPickDialog.Show(Window.GetWindow(this), query, source.Source, results,
+                                       offerNoMatch: row == null, next, out var searchNext);
+            if (pick == null && !searchNext) return;
+            pickedFrom = source;
         }
-
-        StatusText.Text = $"TMDB found {Count(results.Count, "match")} for \"{query}\".";
-        if (TmdbPickDialog.Show(Window.GetWindow(this), query, results, offerNoMatch: row == null) is not { } pick) return;
+        if (pick == null) return;
 
         if (row != null)
         {
             row.Match = pick.Match;
-            StatusText.Text = $"Matched {MatchLabel(pick.Match!)}. Apply to save it.";
+            StatusText.Text = $"Matched {MatchLabel(pick.Match!)} on {pick.Match!.SourceLabel}. Apply to save it.";
             return;
         }
-        // A show's episodes are read now, every season's, and kept with the
-        // match. If they can't be read the pick is not taken: a TV disc
-        // matched without its episode list could not be named.
+        // A show's episodes are read now, every season's, from the source it
+        // was picked from, and kept with the match. If they can't be read the
+        // pick is not taken: a TV disc matched without its episode list could
+        // not be named.
         IReadOnlyList<TvEpisode> episodes = Array.Empty<TvEpisode>();
-        if (pick is { Kind: MediaKind.Tv, Match: { } show })
+        if (pick is { Kind: MediaKind.Tv, Match: { } show } && pickedFrom != null)
         {
             FindButton.IsEnabled = false;
-            StatusText.Text = $"Reading the episodes of {MatchLabel(show)} from TMDB.";
+            StatusText.Text = $"Reading the episodes of {MatchLabel(show)} from {show.SourceLabel}.";
             try
             {
-                episodes = await Tmdb.EpisodesAsync(token.Trim(), show.Id);
+                episodes = await Lookup.EpisodesAsync(pickedFrom, show.Id);
             }
-            catch (TmdbException ex)
+            catch (LookupException ex)
             {
                 StatusText.Text = $"Find failed: {ex.Message}";
                 ShowMessage($"The episodes of {MatchLabel(show)} could not be read, so it was not matched.\n\n{ex.Message}",
@@ -1601,7 +1618,7 @@ public partial class RipView : UserControl
         if (pick.Kind == MediaKind.Tv)
         {
             var showLabel = pick.Match is { } shown ? MatchLabel(shown) : query;
-            season = TmdbPickDialog.ChooseSeason(Window.GetWindow(this), showLabel,
+            season = FindPickDialog.ChooseSeason(Window.GetWindow(this), showLabel,
                                                  episodes.Select(ep => ep.Season).Distinct().ToList());
             if (season is null || !ReferenceEquals(_selectedDisc, disc)) return;
         }
@@ -1612,7 +1629,7 @@ public partial class RipView : UserControl
         identity.Season   = season;
         var seasonText = season is int s ? $", {TitleNaming.SeasonLabel(s)}" : "";
         StatusText.Text = pick.Match is { } match
-            ? $"Matched {MatchLabel(match)} ({KindLabel(pick.Kind)})" +
+            ? $"Matched {MatchLabel(match)} ({KindLabel(pick.Kind)}) on {match.SourceLabel}" +
               (pick.Kind == MediaKind.Tv ? $", {EpisodeSummary(episodes)}" : "") + seasonText + ". Apply to save it."
             : $"No match, named as a {KindLabel(pick.Kind)}{seasonText}. Apply to save it.";
     }
@@ -1656,12 +1673,13 @@ public partial class RipView : UserControl
         {
             var seasonText = identity is { Kind: MediaKind.Tv, Season: int season } ? $", {TitleNaming.SeasonLabel(season)}" : "";
             MatchText.Text =
-                identity.Match is { } discMatch ? $"Matched: {MatchLabel(discMatch)} ({KindLabel(identity.Kind ?? MediaKind.Movie)}){seasonText}"
-                : identity.Kind is { } kind     ? $"No match, named as a {KindLabel(kind)}{seasonText}"
+                identity.Match is { } discMatch
+                    ? $"Matched: {MatchLabel(discMatch)} ({KindLabel(identity.Kind ?? MediaKind.Movie)}, {discMatch.SourceLabel}){seasonText}, {discMatch.ReadLabel}"
+                : identity.Kind is { } kind ? $"No match, named as a {KindLabel(kind)}{seasonText}"
                 : "Not matched";
             return;
         }
-        MatchText.Text = match is null ? "Not matched" : $"Matched: {MatchLabel(match)}";
+        MatchText.Text = match is null ? "Not matched" : $"Matched: {MatchLabel(match)} ({match.SourceLabel}), {match.ReadLabel}";
     }
 
     // What the header above the list allows: nothing on a complete disc.
@@ -1906,7 +1924,7 @@ public partial class RipView : UserControl
     // line; a failure also turns the row red with View log
     // (ShowCompleteMessages). With nothing left to rip,
     // Rip Disc only marks the disc complete. A disc with no names saved is
-    // refused, and so is one whose naming waits for Find. The confirm lists what has no TMDB match (warn, don't block:
+    // refused, and so is one whose naming waits for Find. The confirm lists what has no match (warn, don't block:
     // Andy, 2026-11-23). Up to Preferences' Discs ripped at once rip
     // together, each its titles one at a time; past that the row reads
     // Queued and the rip starts by itself when a disc ahead finishes
@@ -2017,7 +2035,7 @@ public partial class RipView : UserControl
                        $"and mark {disc.Name} complete?" +
                        (moveIso ? " Its ISO will be moved to Completed." : "") +
                        (unmatched.Count > 0
-                           ? "\n\nNot matched on TMDB, so named from the typed name with no year or id:\n" +
+                           ? "\n\nNo match picked, so named from the typed name with no year or id:\n" +
                              string.Join("\n", unmatched)
                            : "") +
                        (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
@@ -2144,12 +2162,12 @@ public partial class RipView : UserControl
             ShowMessage(text, "Rip Disc", DialogIcon.Information);
     }
 
-    // The movies Rip Disc is about to rip with no TMDB match, one line each:
+    // The movies Rip Disc is about to rip with no match, one line each:
     // on an ordinary disc the disc's own name, on a Multiple Titles disc
     // each main title.
-    private const string TypedEpisodesHeading = "Typed, not picked from the show's TMDB episodes:";
+    private const string TypedEpisodesHeading = "Typed, not picked from the show's episode list:";
 
-    private static string BaseNameOf(DiscRecord disc) => TitleNaming.BaseName(disc.DisplayName ?? "", disc.Match);
+    private static string BaseNameOf(DiscRecord disc) => TitleNaming.BaseName(disc.DisplayName ?? "", disc.Match, disc.Kind);
 
     private static List<string> UnmatchedMovies(DiscRecord disc, IEnumerable<TitleRecord> toRip) =>
         disc.MultipleTitles
@@ -2611,7 +2629,7 @@ public partial class RipView : UserControl
         // On a TV disc a played title not yet named opens its Name cell with
         // the episode list, its Type set to Episode if it has none, so the
         // episode is picked straight away (Andy, 2026-11-27). Nothing in the
-        // list is chosen for it: disc order and TMDB order differ on some
+        // list is chosen for it: disc order and the source's order differ on some
         // shows. The edit takes focus, so the player gives up the keys until
         // it is clicked again.
         if (matches.Count == 1 && ReferenceEquals(_selectedDisc, disc) && !TitleList.IsReadOnly &&

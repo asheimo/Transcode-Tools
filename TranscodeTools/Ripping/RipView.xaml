@@ -407,7 +407,7 @@
                          FontWeight="SemiBold"
                          VerticalContentAlignment="Center"
                          Padding="6,2"
-                         ToolTip="The movie's name. Find searches TMDB with it."
+                         ToolTip="The movie's name. Find searches with it."
                          TextChanged="DiscNameBox_TextChanged"/>
                 <!-- Takes the name box's place on a Multiple Titles disc, to
                      say where each movie's name and match are made. -->
@@ -419,7 +419,7 @@
                            TextWrapping="Wrap"
                            VerticalAlignment="Center"
                            Visibility="Collapsed"/>
-                <!-- Searches TMDB for the disc's name, or on a Multiple Titles
+                <!-- Searches the lookup sources for the disc's name, or on a Multiple Titles
                      disc for the selected main title's name. -->
                 <Button Grid.Column="1"
                         x:Name="FindButton"
@@ -436,7 +436,7 @@
                           ToolTip="The disc holds more than one movie: each main title gets its own name and match."
                           Checked="MultipleTitles_Changed"
                           Unchecked="MultipleTitles_Changed"/>
-                <!-- The TMDB match: the disc's, or the selected main title's on
+                <!-- The match: the disc's, or the selected main title's on
                      a Multiple Titles disc. -->
                 <TextBlock Grid.Column="3"
                            x:Name="MatchText"

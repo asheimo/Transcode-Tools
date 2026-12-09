@@ -1,7 +1,7 @@
 // ============================================================
 // Tmdb.cs
 // ------------------------------------------------------------
-// The searches behind Rip mode's Find button, on TMDB's API
+// TMDB's side of Rip mode's Find (Lookup.cs), on its API
 // (https://developer.themoviedb.org): movies and TV shows together for a
 // disc's name (SearchAsync), movies alone for a main title's own name on
 // a Multiple Titles disc (SearchMovieAsync); and a picked show's
@@ -11,7 +11,8 @@
 // rather than in the address, so it never appears in a URL or a log.
 // The token lives in settings.json beside the exe, never in the repo.
 //
-// TMDB's terms ask for their notice in the app; it is in the About box.
+// TMDB's terms ask for their logo and notice in the app: the About box
+// (AboutDialog), and Find's pick list names TMDB with its logo.
 // ============================================================
 
 using System.Net;
@@ -22,24 +23,19 @@ using System.Text.Json.Serialization;
 
 namespace TranscodeTools;
 
-// One search result: the match it becomes when picked, whether it is a
-// movie or a TV show, and its plot, to tell same-named results apart.
-public sealed record TmdbResult(MediaMatch Match, MediaKind Kind, string Overview);
-
-public sealed class TmdbException(string message) : Exception(message);
-
 public static class Tmdb
 {
     private const string SearchMovieUrl = "https://api.themoviedb.org/3/search/movie";
     private const string SearchMultiUrl = "https://api.themoviedb.org/3/search/multi";
     private const string TvUrl          = "https://api.themoviedb.org/3/tv";
+    private const string AuthUrl        = "https://api.themoviedb.org/3/authentication";
 
     // One client for the app's life, as HttpClient is meant to be used.
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
-    // Movies matching `query`, in TMDB's order. Throws TmdbException with a
+    // Movies matching `query`, in TMDB's order. Throws LookupException with a
     // message for the user when the search can't be made.
-    public static async Task<List<TmdbResult>> SearchMovieAsync(string token, string query, CancellationToken cancel = default)
+    public static async Task<List<LookupResult>> SearchMovieAsync(string token, string query, CancellationToken cancel = default)
     {
         var page = await SearchPageAsync(SearchMovieUrl, token, query, cancel);
         return (page?.Results ?? new())
@@ -49,8 +45,8 @@ public static class Tmdb
 
     // Movies and TV shows matching `query`, in TMDB's order (its multi
     // search, which also returns people; they are dropped). Throws
-    // TmdbException like SearchMovieAsync.
-    public static async Task<List<TmdbResult>> SearchAsync(string token, string query, CancellationToken cancel = default)
+    // LookupException like SearchMovieAsync.
+    public static async Task<List<LookupResult>> SearchAsync(string token, string query, CancellationToken cancel = default)
     {
         var page = await SearchPageAsync(SearchMultiUrl, token, query, cancel);
         return (page?.Results ?? new())
@@ -60,14 +56,14 @@ public static class Tmdb
     }
 
     // A movie's title and release date, or a show's name and first air date.
-    private static TmdbResult Result(SearchResult r, MediaKind kind) =>
+    private static LookupResult Result(SearchResult r, MediaKind kind) =>
         kind == MediaKind.Tv
-            ? new(new MediaMatch(MatchSource.Tmdb, r.Id, r.Name ?? "", YearOf(r.FirstAirDate)), kind, r.Overview?.Trim() ?? "")
-            : new(new MediaMatch(MatchSource.Tmdb, r.Id, r.Title ?? "", YearOf(r.ReleaseDate)), kind, r.Overview?.Trim() ?? "");
+            ? new(new MediaMatch(MatchSource.Tmdb, r.Id, r.Name ?? "", YearOf(r.FirstAirDate), Read: DateTime.Now), kind, r.Overview?.Trim() ?? "")
+            : new(new MediaMatch(MatchSource.Tmdb, r.Id, r.Title ?? "", YearOf(r.ReleaseDate), Read: DateTime.Now), kind, r.Overview?.Trim() ?? "");
 
     // Every episode of the show, season by season in TMDB's order: the show
     // lists its seasons (Specials as season 0, when it has any), then each
-    // season is read for its episodes. Throws TmdbException like the
+    // season is read for its episodes. Throws LookupException like the
     // searches.
     public static async Task<List<TvEpisode>> EpisodesAsync(string token, int showId, CancellationToken cancel = default)
     {
@@ -82,6 +78,11 @@ public static class Tmdb
         }
         return episodes;
     }
+
+    // Whether TMDB accepts the token: its authentication check answers 200
+    // for a good one, 401 otherwise (measured 2026-12-08).
+    public static Task VerifyAsync(string token) =>
+        GetAsync<JsonElement>(AuthUrl, token, CancellationToken.None);
 
     private static Task<SearchPage?> SearchPageAsync(string searchUrl, string token, string query, CancellationToken cancel) =>
         GetAsync<SearchPage>($"{searchUrl}?query={Uri.EscapeDataString(query)}&include_adult=false&page=1", token, cancel);
@@ -99,19 +100,19 @@ public static class Tmdb
         }
         catch (HttpRequestException ex)
         {
-            throw new TmdbException($"TMDB could not be reached: {ex.Message}");
+            throw new LookupException($"TMDB could not be reached: {ex.Message}");
         }
         catch (TaskCanceledException) when (!cancel.IsCancellationRequested)
         {
-            throw new TmdbException("TMDB did not answer in time.");
+            throw new LookupException("TMDB did not answer in time.");
         }
 
         using (response)
         {
             if (response.StatusCode == HttpStatusCode.Unauthorized)
-                throw new TmdbException("TMDB refused the token. Check the TMDB Read Access Token in Preferences.");
+                throw new LookupException("TMDB refused the token. Check the TMDB key in Preferences → Rip.", keyRefused: true);
             if (!response.IsSuccessStatusCode)
-                throw new TmdbException($"TMDB answered {(int)response.StatusCode} {response.ReasonPhrase}.");
+                throw new LookupException($"TMDB answered {(int)response.StatusCode} {response.ReasonPhrase}.");
 
             var json = await response.Content.ReadAsStringAsync(cancel);
             try
@@ -120,7 +121,7 @@ public static class Tmdb
             }
             catch (JsonException ex)
             {
-                throw new TmdbException($"TMDB's answer could not be read: {ex.Message}");
+                throw new LookupException($"TMDB's answer could not be read: {ex.Message}");
             }
         }
     }

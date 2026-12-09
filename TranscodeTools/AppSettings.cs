@@ -221,10 +221,32 @@ public sealed class AppSettings
     // (Andy, 2026-12-01). Set on the Rip tab of Preferences.
     public int RipDiscsAtOnce { get; set; } = 1;
 
-    // The user's own TMDB API Read Access Token, used by Rip mode's Find
-    // (Tmdb.cs). Each user brings their own; it is kept here in
-    // settings.json, never in the repo. Set on the Rip tab of Preferences.
-    public string TmdbReadAccessToken { get; set; } = "";
+    // The lookup sources Rip mode's Find searches (Lookup.cs), in search
+    // order, each with whether it is ticked and the user's own key (TMDB's
+    // API Read Access Token, TheTVDB's API key). Each user brings their
+    // own keys; they are kept here in settings.json, never in the repo. Set
+    // on the Rip tab of Preferences (Andy, 2026-12-08). Every source is
+    // always listed once (EnsureSources). Saved by name ("Tmdb").
+    public List<LookupSourceSetting> LookupSources { get; set; } = new();
+
+    // The sources Find may search, in order: ticked and with a key.
+    public List<LookupSourceSetting> ActiveSources() =>
+        LookupSources.Where(s => s.Active && s.Key.Trim().Length > 0).ToList();
+
+    // Every source exactly once, in the saved order, any missing one added
+    // at the end unticked. A source not ticked or without a key is never
+    // active.
+    private void EnsureSources()
+    {
+        var kept = LookupSources
+            .Where(s => Enum.IsDefined(s.Source))
+            .GroupBy(s => s.Source)
+            .Select(g => g.First())
+            .ToList();
+        foreach (var source in Enum.GetValues<MatchSource>().Where(m => kept.All(s => s.Source != m)))
+            kept.Add(new LookupSourceSetting { Source = source });
+        LookupSources = kept;
+    }
 
     // Prepends a path to one of the recent folder lists,
     // deduplicates, and trims to RecentFolderHistorySize. Call after a
@@ -273,6 +295,13 @@ public sealed class AppSettings
     // Save does not overwrite it.
     private static AppSettings Load()
     {
+        var settings = ReadFile();
+        settings.EnsureSources();
+        return settings;
+    }
+
+    private static AppSettings ReadFile()
+    {
         if (!File.Exists(SettingsPath)) return new AppSettings();
 
         string json;
@@ -286,6 +315,7 @@ public sealed class AppSettings
             return new AppSettings();
         }
 
+        json = ConvertOld(json);
         try
         {
             return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
@@ -312,6 +342,36 @@ public sealed class AppSettings
 
         Recovery = new SettingsRecovery(defaulted, keptAs, problem);
         return settings;
+    }
+
+    // Brings a settings.json saved by an older version to the current
+    // shape before it is read. The single TMDB token (TmdbReadAccessToken,
+    // before 2026-12-08) becomes the TMDB entry of the lookup sources,
+    // ticked when it had a token, so the user doesn't type it again (Andy,
+    // 2026-12-08). A file that doesn't parse is left for Recover.
+    private static string ConvertOld(string json)
+    {
+        JsonObject? root;
+        try
+        {
+            root = JsonNode.Parse(json) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+        if (root == null || !root.TryGetPropertyValue("TmdbReadAccessToken", out var tokenNode)) return json;
+
+        root.Remove("TmdbReadAccessToken");
+        if (!root.ContainsKey(nameof(LookupSources)))
+        {
+            var token = tokenNode?.GetValueKind() == JsonValueKind.String ? tokenNode.GetValue<string>().Trim() : "";
+            root[nameof(LookupSources)] = JsonSerializer.SerializeToNode(new List<LookupSourceSetting>
+            {
+                new() { Source = MatchSource.Tmdb, Active = token.Length > 0, Key = token },
+            });
+        }
+        return root.ToJsonString();
     }
 
     // Copies onto `settings` every setting the damaged file still holds a
@@ -391,6 +451,19 @@ public sealed class AppSettings
         !string.IsNullOrWhiteSpace(FFprobe_Path)      &&
         !string.IsNullOrWhiteSpace(MKVPropEdit_Path)  &&
         !string.IsNullOrWhiteSpace(MKVMerge_Path);
+}
+
+// One lookup source in Preferences: which, whether Find may search it,
+// and the user's key for it. Its place in AppSettings.LookupSources is its
+// place in the search order.
+public sealed class LookupSourceSetting
+{
+    [JsonConverter(typeof(JsonStringEnumConverter<MatchSource>))]
+    public MatchSource Source { get; set; }
+    public bool   Active { get; set; }
+    public string Key    { get; set; } = "";
+
+    public LookupSourceSetting Copy() => new() { Source = Source, Active = Active, Key = Key };
 }
 
 // What AppSettings.Load could not read. Defaulted: the settings put back to

@@ -63,7 +63,7 @@ public partial class App : Application
     // said and things are left as they were. These handlers catch whatever
     // gets past that, write it to crash.log and say so, judged by type
     // (Andy, 2026-11-27): a recoverable error (a file, access, process,
-    // network or TMDB failure) leaves the app running; anything else is a
+    // network or lookup failure) leaves the app running; anything else is a
     // bug, after which the app's own data can't be trusted, so it closes.
     // An error on a background thread always ends the process (.NET does
     // that); it is logged and shown first.
@@ -97,7 +97,7 @@ public partial class App : Application
 
     private static bool IsRecoverable(Exception ex) =>
         ex is IOException or UnauthorizedAccessException or Win32Exception or HttpRequestException
-           or OperationCanceledException or TmdbException or MakeMkvException or IsoMountException
+           or OperationCanceledException or LookupException or MakeMkvException or IsoMountException
            or DiscSourceException or IfoFormatException;
 
     private static void ReportUnexpected(Exception ex, bool closing)

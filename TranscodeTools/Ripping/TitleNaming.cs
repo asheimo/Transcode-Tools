@@ -15,7 +15,7 @@
 // red (RipState).
 //
 // The disc's name sits above the list (DiscIdentity): the movie's name,
-// typed to fix a badly labelled disc, plus the TMDB movie or show picked
+// typed to fix a badly labelled disc, plus the movie or show picked
 // for it with Find, or Find's "No match" line with Movie or TV chosen,
 // and on a TV disc the season it holds, chosen on Find (Specials for a
 // bonus disc).
@@ -23,7 +23,7 @@
 // locked (NamingWaits), unless the disc is Multiple Titles, whose main
 // titles are matched in their own rows. Every row has a Type, and the
 // Type decides how the title's name is built (TargetName):
-//   Main title  the movie's name: "Title (Year) {tmdb-N}" from the TMDB
+//   Main title  the movie's name: "Title (Year) {tmdb-N}" from the
 //               match, or the typed name alone with no match. Nothing to
 //               type; the Name cell shows it greyed.
 //   Edition     the same plus " {edition-Label}"; the Name cell takes
@@ -32,7 +32,7 @@
 //               type's suffix ("Making Of-featurette").
 // A TV disc (Kind Tv) offers Episode, Special and the extras types
 // instead (Andy, 2026-11-27):
-//   Episode     picked from the disc's season's TMDB episodes in the Name
+//   Episode     picked from the disc's season's episodes in the Name
 //               cell ("s01e03 - Title"; RipView's episode picker), or typed
 //               in that form: "Show (Year) - s01e03 - Title", in
 //               "Show (Year) {tmdb-N}\Season 01\" (TargetFolder). Three
@@ -175,7 +175,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
         set { _kind = value; Changed(); }
     }
 
-    // A show's episodes, read from TMDB when it is picked; empty otherwise.
+    // A show's episodes, read from its source when it is picked; empty otherwise.
     private IReadOnlyList<TvEpisode> _episodes;
     public IReadOnlyList<TvEpisode> Episodes
     {
@@ -203,7 +203,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
     // main title in its own row, so it never waits for the disc's Find.
     public string? NamingWaits =>
         _multiple            ? null
-        : _kind is null      ? "Find the disc first. Naming opens once a TMDB match is picked, or Find's No match line."
+        : _kind is null      ? "Find the disc first. Naming opens once a match is picked, or Find's No match line."
         : _kind == MediaKind.Tv && _match != null && _episodes.Count == 0
             ? "Find the show again: its episode list has not been read."
         : _kind == MediaKind.Tv && _season is null
@@ -220,7 +220,7 @@ public sealed class DiscIdentity : INotifyPropertyChanged
 
     // The main title's name, built from the match or the typed name; ""
     // while there is neither.
-    public string BaseName => TitleNaming.BaseName(_name, _match);
+    public string BaseName => TitleNaming.BaseName(_name, _match, _kind);
 
     // The name or match differs from the one saved: every main title and
     // edition built from it needs saving again.
@@ -408,7 +408,7 @@ public sealed class NamingRow : INotifyPropertyChanged
         set { if (_type == value) return; _type = value; Changed(); ShownChanged(); }
     }
 
-    // On a Multiple Titles disc, the TMDB movie picked for this main title.
+    // On a Multiple Titles disc, the movie picked for this main title.
     private MediaMatch? _match;
     public MediaMatch? Match
     {
@@ -539,7 +539,7 @@ public static class TitleNaming
     public static string TargetFolder(TitleRecord title, DiscRecord disc)
     {
         if (disc.MultipleTitles) return title.Name;
-        var folder = BaseName(disc.DisplayName ?? "", disc.Match);
+        var folder = BaseName(disc.DisplayName ?? "", disc.Match, disc.Kind);
         if (disc.Kind != MediaKind.Tv || folder.Length == 0) return folder;
         return (title.Episode?.Season ?? disc.Season ?? SeasonOfNamedEpisodes(disc)) is int season
             ? Path.Combine(folder, SeasonFolder(season))
@@ -559,7 +559,7 @@ public static class TitleNaming
         return named.Where(s => s > 0).Select(s => (int?)s).Min() ?? (named.Count > 0 ? 0 : null);
     }
 
-    // A show's name in its episodes' file names: "Title (Year)" from a TMDB
+    // A show's name in its episodes' file names: "Title (Year)" from a
     // match, with no id (the id is on the show's folder), or the typed name
     // alone without one.
     public static string ShowName(string typed, MediaMatch? match)
@@ -583,10 +583,10 @@ public static class TitleNaming
             : null;
 
     // An episode's file name without ".mkv": "Show (Year) - s01e03 - Title".
-    // Three episode digits when the season has 100 or more episodes on TMDB
+    // Three episode digits when the season has 100 or more episodes on its source
     // (or, with no list, when the number itself needs them). The "/" or "|"
     // between the parts of a combined episode's title becomes " - " rather
-    // than being dropped; symbols such as ■ and ♥ are kept as TMDB has them
+    // than being dropped; symbols such as ■ and ♥ are kept as the source has them
     // (Andy, 2026-11-27; G-T4).
     public static string EpisodeFileName(string show, TvEpisode episode, IEnumerable<TvEpisode> showEpisodes)
     {
@@ -694,16 +694,18 @@ public static class TitleNaming
         EditionTag.Match(name) is { Success: true } m ? m.Groups["label"].Value : null;
 
     // A movie's or show's name as Plex matches it: "Title (Year) {tmdb-N}"
-    // (or {tvdb-N}, MediaMatch.Tag) from a match, or the typed name alone
-    // without one. "" with neither.
-    public static string BaseName(string typed, MediaMatch? match)
+    // (or {tvdb-N} on a show; MediaMatch.TagFor) from a match, or the typed
+    // name alone without one. A TheTVDB movie with no TMDB id has no tag.
+    // "" with neither.
+    public static string BaseName(string typed, MediaMatch? match, MediaKind? kind)
     {
         if (match is null) return typed.Trim();
         var year = match.Year.Length > 0 ? $" ({match.Year})" : "";
-        return $"{FileSafe(match.Title)}{year} {match.Tag}";
+        var tag  = match.TagFor(kind ?? MediaKind.Movie);
+        return tag.Length > 0 ? $"{FileSafe(match.Title)}{year} {tag}" : $"{FileSafe(match.Title)}{year}";
     }
 
-    // A TMDB title made usable as a file name: a colon becomes " -" (as in
+    // A source's title made usable as a file name: a colon becomes " -" (as in
     // "Mission - Impossible"), any other character Windows refuses is
     // dropped, and runs of spaces and a trailing space or dot go.
     public static string FileSafe(string title)
@@ -805,7 +807,7 @@ public static class TitleNaming
         if (row.Type is { IsEpisode: true })
             return EpisodeFileName(row.Disc.ShowName, ParseEpisode(row.Name)!, row.Disc.Episodes);
         if (row.Type == TitleType.MainTitle)
-            return row.Disc.Multiple ? BaseName(typed, row.Match) : row.Disc.BaseName;
+            return row.Disc.Multiple ? BaseName(typed, row.Match, MediaKind.Movie) : row.Disc.BaseName;
         if (row.Type == TitleType.Edition)
             return $"{row.Disc.BaseName} {{edition-{typed}}}";
         return StripExtension(row.Name) + (row.Type is { IsExtra: true } t ? "-" + t.Suffix : "");

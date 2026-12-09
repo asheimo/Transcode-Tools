@@ -1,11 +1,15 @@
 // ============================================================
-// TmdbPickDialog.cs
+// FindPickDialog.cs
 // ------------------------------------------------------------
-// The list Rip mode's Find shows: one line per TMDB match, its title
-// and year marked Movie or TV, with the first line of its plot under it
-// (the whole plot in its tooltip). Pick, or a double-click, picks the
-// selected match. For a disc's name the list ends with "No match: name
-// it as a Movie / TV show", which then asks which (Andy, 2026-11-27).
+// The list Rip mode's Find shows: one line per match from one lookup
+// source (TMDB or TheTVDB), its title and year marked Movie or TV, with
+// the first line of its plot under it (the whole plot in its tooltip).
+// Pick, or a double-click, picks the selected match. When another source
+// is active the list offers "Search <next source>", which closes it for
+// that source's list (Andy, 2026-12-08). For a disc's name the list ends
+// with "No match: name it as a Movie / TV show", which then asks which
+// (Andy, 2026-11-27). Under the list, the source's credit its terms ask
+// for (Attribution).
 // For a TV disc, ChooseSeason then asks which season the disc holds
 // (Andy, 2026-11-30).
 //
@@ -20,22 +24,27 @@ using System.Windows.Input;
 
 namespace TranscodeTools;
 
-// What Find picked: a TMDB match and its kind, or no match (Match null)
-// and the kind chosen for it.
+// What Find picked: a match and its kind, or no match (Match null) and
+// the kind chosen for it.
 public sealed record FindPick(MediaMatch? Match, MediaKind Kind);
 
-internal static class TmdbPickDialog
+internal static class FindPickDialog
 {
-    // Tags the "No match" line in the list.
-    private static readonly object NoMatch = new();
+    // Tag the "No match" and "Search <next source>" lines in the list.
+    private static readonly object NoMatch    = new();
+    private static readonly object SearchNext = new();
 
-    // The pick; null for Cancel, Esc or closing. `offerNoMatch` ends the
-    // list with the "No match" line.
-    public static FindPick? Show(Window owner, string query, IReadOnlyList<TmdbResult> results, bool offerNoMatch)
+    // The pick; null for Cancel, Esc, closing, or the "Search <next>" line,
+    // which sets `searchNext`. `offerNoMatch` ends the list with the "No
+    // match" line; `nextSource`, when there is one, adds "Search <it>"
+    // before that.
+    public static FindPick? Show(Window owner, string query, MatchSource source, IReadOnlyList<LookupResult> results,
+                                 bool offerNoMatch, MatchSource? nextSource, out bool searchNext)
     {
+        searchNext = false;
         var win = new Window
         {
-            Title                 = $"Find: {query}",
+            Title                 = $"Find: {query} ({Lookup.Label(source)})",
             Owner                 = owner,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Width                 = 600,
@@ -83,7 +92,7 @@ internal static class TmdbPickDialog
 
             var plot = new TextBlock
             {
-                Text         = result.Overview.Length > 0 ? result.Overview : "No plot on TMDB.",
+                Text         = result.Overview.Length > 0 ? result.Overview : $"No plot on {Lookup.Label(source)}.",
                 FontSize     = 12,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
@@ -102,18 +111,10 @@ internal static class TmdbPickDialog
                     : null,
             });
         }
+        if (nextSource is { } next)
+            list.Items.Add(new ListBoxItem { Content = ActionLine($"Search {Lookup.Label(next)}"), Tag = SearchNext });
         if (offerNoMatch)
-        {
-            var line = new TextBlock
-            {
-                Text       = "No match: name it as a Movie / TV show",
-                FontSize   = 13,
-                FontStyle  = FontStyles.Italic,
-                Margin     = new Thickness(4, 6, 4, 6),
-            };
-            line.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
-            list.Items.Add(new ListBoxItem { Content = line, Tag = NoMatch });
-        }
+            list.Items.Add(new ListBoxItem { Content = ActionLine("No match: name it as a Movie / TV show"), Tag = NoMatch });
         list.SelectedIndex = list.Items.Count > 0 ? 0 : -1;
 
         var cancel = new Button { Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
@@ -133,21 +134,46 @@ internal static class TmdbPickDialog
         buttons.Children.Add(cancel);
         buttons.Children.Add(pick);
 
+        var credit = (FrameworkElement)Attribution.For(source);
+        credit.Margin = new Thickness(0, 0, 0, 12);
+
         var panel = new DockPanel { Margin = new Thickness(16) };
         DockPanel.SetDock(buttons, Dock.Bottom);
+        DockPanel.SetDock(credit, Dock.Bottom);
         panel.Children.Add(buttons);
+        panel.Children.Add(credit);
         panel.Children.Add(list);
         win.Content = panel;
 
         win.Loaded += (_, _) => { list.Focus(); Keyboard.Focus(list.SelectedItem as ListBoxItem ?? (IInputElement)list); };
 
         if (win.ShowDialog() != true) return null;
-        return (list.SelectedItem as ListBoxItem)?.Tag switch
+        var tag = (list.SelectedItem as ListBoxItem)?.Tag;
+        if (tag == SearchNext)
         {
-            TmdbResult result => new FindPick(result.Match, result.Kind),
-            var tag when tag == NoMatch => ChooseKind(owner, query) is { } kind ? new FindPick(null, kind) : null,
+            searchNext = true;
+            return null;
+        }
+        return tag switch
+        {
+            LookupResult result => new FindPick(result.Match, result.Kind),
+            _ when tag == NoMatch => ChooseKind(owner, query) is { } kind ? new FindPick(null, kind) : null,
             _ => null,
         };
+    }
+
+    // A line that does something rather than pick a match: italic.
+    private static TextBlock ActionLine(string text)
+    {
+        var line = new TextBlock
+        {
+            Text      = text,
+            FontSize  = 13,
+            FontStyle = FontStyles.Italic,
+            Margin    = new Thickness(4, 6, 4, 6),
+        };
+        line.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
+        return line;
     }
 
     // After "No match": whether the disc is a movie or a TV show. Null for
@@ -201,7 +227,7 @@ internal static class TmdbPickDialog
         return win.ShowDialog() == true ? chosen : null;
     }
 
-    // Which season a TV disc holds: picked from the show's seasons on TMDB,
+    // Which season a TV disc holds: picked from the show's seasons on its source,
     // Specials (season 0) last, or with no season list (a No match disc)
     // typed as a number, 0 for Specials, up to four digits; anything else
     // is refused with a message and the box stays open (Andy, 2026-11-30,

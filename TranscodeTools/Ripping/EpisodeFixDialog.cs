@@ -2,7 +2,7 @@
 // EpisodeFixDialog.cs
 // ------------------------------------------------------------
 // "Did you mean": Apply's list of episodes typed rather than picked
-// from the show's TMDB episodes, each with the entry suggested for it
+// from the show's episode list, each with the entry suggested for it
 // (TitleNaming.Suggestion), ticked. Laid out like Remux's Title Case
 // Corrections box (Andy, 2026-11-27): typed -> suggested per line, a
 // box beside each. Apply takes the ticked suggestions; an unticked
@@ -43,7 +43,7 @@ internal static class EpisodeFixDialog
 
         var header = new TextBlock
         {
-            Text         = "These episodes were typed, not picked from the show's TMDB episodes. Each ticked line is saved as " +
+            Text         = "These episodes were typed, not picked from the show's episode list. Each ticked line is saved as " +
                            "the episode suggested for it; untick any to keep it as typed. Cancel saves nothing.",
             FontSize     = 13,
             TextWrapping = TextWrapping.Wrap,
