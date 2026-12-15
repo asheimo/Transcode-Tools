@@ -142,11 +142,38 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | Q-T4 | Search the next source | PASSED | 2026-12-08 |
 | Q-T5 | A TheTVDB movie takes its TMDB tag | PASSED | 2026-12-08 |
 | Q-T6 | Multiple Titles row: movies, next source | PASSED on rerun | 2026-12-08 |
-| Q-T7 | An old match reads "read: unknown" | PENDING | |
-| Q-T8 | About box credits | PENDING | |
-| Q-T9 | No active source | PENDING | |
-| Q-T10 | TheTVDB refuses the key | PENDING | |
-| Q-T11 | TMDB first, as before | PENDING | |
+| Q-T7 | An old match reads "read: unknown" | PASSED | 2026-12-09 |
+| Q-T8 | About box credits | PASSED | 2026-12-09 |
+| Q-T9 | No active source | PASSED | 2026-12-09 |
+| Q-T10 | TheTVDB refuses the key | PASSED | 2026-12-09 |
+| Q-T11 | TMDB first, as before | PASSED | 2026-12-09 |
+| R-T1 | The box in Find's list | PASSED | 2026-12-09 |
+| R-T2 | Naming across seasons | PASSED | 2026-12-09 |
+| R-T3 | A listed show comes up ticked; Cancel keeps everything | PASSED | 2026-12-09 |
+| R-T4 | Remove in Preferences; a named disc keeps its answer | PASSED on rerun | 2026-12-09 |
+| R-T5 | Unticking takes a show off the list | PASSED | 2026-12-09 |
+| R-T6 | No box on a Multiple Titles row | PASSED | 2026-12-09 |
+| R-T7 | Find asks the match's source first | PASSED | 2026-12-09 |
+| S-T1 | Find reads the DVD order | PASSED on rerun | 2026-12-09 |
+| S-T2 | The first pick narrows the other rows | PASSED | 2026-12-09 |
+| S-T3 | Show every season | PASSED | 2026-12-09 |
+| S-T4 | Clearing the rows that set the disc | PASSED | 2026-12-09 |
+| S-T5 | Apply saves the disc | PASSED on rerun | 2026-12-09 |
+| S-T6 | DVD seasons in the season box | PASSED on rerun | 2026-12-09 |
+| S-T7 | One DVD season per disc | PASSED | 2026-12-09 |
+| T-T1 | The blank line on an unsaved row | PASSED | 2026-12-15 |
+| T-T2 | Clearing a saved, ripped title | PASSED | 2026-12-15 |
+| T-T3 | A type with no name is refused | PASSED | 2026-12-15 |
+| T-T4 | Multiple Titles row | PASSED | 2026-12-15 |
+| U-T1 | Title metadata in View Command | PASSED | 2026-12-15 |
+| U-T2 | Title metadata, whole chain | PENDING | |
+| V-T1 | Cancel, then finish a DVD | PASSED on rerun | 2026-12-15 |
+| V-T2 | A Blu-ray and a DVD at once | PASSED | 2026-12-15 |
+| V-T3 | MakeMKV refuses the connection | PASSED | 2026-12-15 |
+| W-T1 | The next Blu-ray rip | PENDING | |
+| X-T1 | Rename a disc whose label is used | PASSED | 2026-12-15 |
+| X-T2 | A name being backed up | PASSED | 2026-12-15 |
+| Y-T1 | The published app plays discs | PASSED on rerun | 2026-12-15 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
