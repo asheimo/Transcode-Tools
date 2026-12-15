@@ -439,60 +439,22 @@ public partial class RipView : UserControl
 
         if (MakeMkvPathOrWarn() is not { } makeMkv) return;
 
-        // The disc's name is its volume label: it names the ISO, the rip
-        // folder and the log, so a label that cannot be a file name has to
-        // stop here rather than half way through.
-        var name = drive.Label;
-        if (name == "(no label)" || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
+        // The disc's name is its volume label, or the one given with Rename
+        // when that is already used. It names the ISO, the rip folder and the
+        // log, so a label that cannot be a file name has to stop here rather
+        // than half way through.
+        if (drive.Label == "(no label)" || drive.Label.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
         {
-            StatusText.Text = $"{drive.Letter} cannot be backed up: \"{name}\" cannot be used as a file name.";
+            StatusText.Text = $"{drive.Letter} cannot be backed up: \"{drive.Label}\" cannot be used as a file name.";
             return;
         }
 
-        var backupFolder   = _backupFolder;
-        var isoPath = DiscStore.IsoPath(backupFolder, name);
+        var backupFolder = _backupFolder;
+        if (NameForBackup(drive.Label, backupFolder) is not { } name) return;
 
-        // A new backup redoes everything after it, and a running read of
-        // this disc would have its ISO pulled out from under it.
-        if (FindJob(name, backupFolder) is { IsRunning: true })
-        {
-            StatusText.Text = $"{name} is being read. Back it up again once the read finishes.";
-            return;
-        }
-
-        // The player holds the backup open; overwriting it would delete it
-        // under VLC (a Blu-ray's BDMV folder could be left half deleted).
-        if (_playerDisc is { } playing && _playerJob is { } playingJob &&
-            playing.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
-            playingJob.BackupFolder.Equals(backupFolder, StringComparison.OrdinalIgnoreCase))
-        {
-            ShowMessage($"Stop {name} in the player first.", "Backup", DialogIcon.Warning);
-            return;
-        }
-
-        // A disc seen before: asked on what is actually on disk. No stops
-        // and nothing is deleted. Yes to Overwrite deletes the old ISO only
-        // after the space check below has passed. "Processed before" is
-        // judged from its backup in Completed\ or its record (DiscStore.
-        // ProcessedBefore), so it is asked with Write Log Files off too.
-        bool overwrite = false;
-        if (DiscStore.BackupExists(isoPath))
-        {
-            if (!Confirm($"{name} already exists. Overwrite?", "Backup", "Continue", cancelIsDefault: true))
-            {
-                StatusText.Text = $"{name} left as it was.";
-                return;
-            }
-            overwrite = true;
-        }
-        else if (DiscStore.ProcessedBefore(backupFolder, name))
-        {
-            if (!Confirm($"{name} has been processed before. Back it up again?", "Backup", "Back up again", cancelIsDefault: true))
-            {
-                StatusText.Text = $"{name} left as it was.";
-                return;
-            }
-        }
+        // The old ISO is deleted only after the space check below has passed.
+        var isoPath   = DiscStore.IsoPath(backupFolder, name);
+        var overwrite = DiscStore.BackupExists(isoPath);
 
         // Space: the disc's reported size x ReservationFactor must fit in
         // free space now. An ISO about to be overwritten counts as free.
@@ -578,6 +540,7 @@ public partial class RipView : UserControl
         // over once the backup succeeds.
         drive.BeginBackup(name, backupFolder, RipLog.Enabled);
         using var log = RipLog.Open(backupFolder, name, RipLogKind.Backup, drive.Output);
+        if (name != drive.Label) log.WriteLine($"Label: {drive.Label}");
         StatusText.Text = $"Backing up {name} from {drive.Letter}.";
 
         // Progress is created here, on the UI thread, so its callbacks
@@ -619,6 +582,56 @@ public partial class RipView : UserControl
             shrinkStop.Cancel();
             try { await shrinking; } catch (OperationCanceledException) { }
             reservation.Dispose();
+        }
+    }
+
+    // The name to back a disc up under, starting from its label: the label
+    // itself when nothing has that name, or once Overwrite is picked, or the
+    // name given with Rename, which is checked the same way (Andy,
+    // 2026-12-15: discs can share a label). Null, after saying why, when the
+    // backup isn't to start. Judged on what is on disk, so it holds with
+    // Write Log Files off too. A running backup is looked for first: part way
+    // through, its half-written ISO would read as one to overwrite.
+    private string? NameForBackup(string name, string backupFolder)
+    {
+        while (true)
+        {
+            // A new backup redoes everything after it, and a running read of
+            // this disc would have its ISO pulled out from under it.
+            if (FindJob(name, backupFolder) is { IsRunning: true })
+            {
+                StatusText.Text = $"{name} is being read. Back it up again once the read finishes.";
+                return null;
+            }
+
+            // The player holds the backup open; overwriting it would delete it
+            // under VLC (a Blu-ray's BDMV folder could be left half deleted).
+            if (_playerDisc is { } playing && _playerJob is { } playingJob &&
+                playing.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+                playingJob.BackupFolder.Equals(backupFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                ShowMessage($"Stop {name} in the player first.", "Backup", DialogIcon.Warning);
+                return null;
+            }
+
+            var running = DiscStore.BackupRunning(backupFolder, name);
+            var used    = running                                                       ? "is being backed up now."
+                        : DiscStore.BackupExists(DiscStore.IsoPath(backupFolder, name)) ? "already exists."
+                        : DiscStore.ProcessedBefore(backupFolder, name)                 ? "has been processed before."
+                        :                                                                 null;
+            if (used == null) return name;
+
+            switch (BackupNameDialog.AskTaken(Window.GetWindow(this), $"{name} {used}", offerOverwrite: !running))
+            {
+                case NameTakenChoice.Overwrite:
+                    return name;
+                case NameTakenChoice.Rename when BackupNameDialog.AskName(Window.GetWindow(this), name) is { } typed:
+                    name = typed;
+                    break;
+                default:
+                    StatusText.Text = $"{name} left as it was.";
+                    return null;
+            }
         }
     }
 

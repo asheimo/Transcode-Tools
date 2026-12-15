@@ -2027,6 +2027,36 @@ extensive testing and adjust the range later if needed.
   size.
 - **Result:** PENDING
 
+## Group X — Renaming a disc at Backup (plan item 8, Andy 2026-12-15)
+
+A backup is named from the disc's label, so a second disc with the same label could only overwrite the
+first. The "already exists" and "has been processed before" boxes now read Cancel, Rename, Overwrite;
+Rename asks for the disc's own name. A name being backed up right now is caught from the start, by its
+reserve file, and offers no Overwrite. (A first version, one box whose line and button changed with the
+name typed, was dropped before testing: cluttered.)
+
+### X-T1 — Rename a disc whose label is used
+- **Steps:** Close, rebuild, run. Rip mode, Backup F:\rips. Looney Tunes Golden Collection disc 2 in a
+  drive, Backup. Expect: "LOONEY_TUNES_GOLDEN_DISC_2 already exists.", Cancel, Rename, Overwrite, Cancel
+  the default.
+  1. Rename. Expect: "Name this disc:" with the label selected. Type `What: Ever?`, Backup. Expect: a
+     warning naming the characters, then the box again.
+  2. Type `SERGEANT_YORK`, Backup. Expect: "SERGEANT_YORK has been processed before.", the same three
+     buttons.
+  3. Rename, type `Looney Tunes Test`, Backup. Expect: the backup starts. Do X-T2 while it runs, then let
+     it and the info run finish. Expect: a new row Looney Tunes Test, Ready; the
+     LOONEY_TUNES_GOLDEN_DISC_2 row still there. Load Disc on it. Expect: it plays, and the name above
+     the titles reads Looney Tunes Test.
+  Claude checks backup.log, the record and that the old backup is untouched, then removes the test disc.
+- **Result:** PASSED 2026-12-15
+
+### X-T2 — A name being backed up
+- **Steps:** While X-T1's backup runs, Sergeant York in the other drive, Backup. Expect:
+  "SERGEANT_YORK has been processed before." Rename, type `Looney Tunes Test`, Backup. Expect: "Looney
+  Tunes Test is being backed up now.", Cancel and Rename only. Cancel. Expect: nothing starts and the
+  first backup carries on.
+- **Result:** PASSED 2026-12-15
+
 ## Before this document
 
 Earlier rounds were recorded only in the session handoffs (`vlc_menu_probe\docs\handoffs`):

@@ -38,6 +38,10 @@ public static class DiskSpace
     public const double ReservationFactor = 1.25;
     public const string ReserveExtension  = ".reserve";
 
+    // The disc's reserve file, there only while its backup runs.
+    public static string ReservePath(string backupFolder, string discName) =>
+        Path.Combine(DiscStore.DiscFolder(backupFolder, discName), discName + ReserveExtension);
+
     public static long ReservationFor(long discBytes) =>
         (long)Math.Ceiling(discBytes * ReservationFactor);
 
@@ -98,10 +102,9 @@ public sealed class SpaceReservation : IDisposable
     // `bytes` by the time the file is sized) or UnauthorizedAccessException.
     public static SpaceReservation Create(string backupFolder, string discName, long bytes)
     {
-        var folder = DiscStore.DiscFolder(backupFolder, discName);
-        Directory.CreateDirectory(folder);
+        Directory.CreateDirectory(DiscStore.DiscFolder(backupFolder, discName));
 
-        var path = System.IO.Path.Combine(folder, discName + DiskSpace.ReserveExtension);
+        var path = DiskSpace.ReservePath(backupFolder, discName);
         var file = new FileStream(path, new FileStreamOptions
         {
             Mode    = FileMode.Create,

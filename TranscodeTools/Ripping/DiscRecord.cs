@@ -28,8 +28,9 @@ public sealed class DiscRecord
     public const int CurrentSchema = 2;
     public int SchemaVersion { get; set; } = CurrentSchema;
 
-    // Volume label, e.g. "THE_CENTENNIAL". Also the folder name under
-    // Rip\ and the backup's name.
+    // Volume label, e.g. "THE_CENTENNIAL", or the name given with Rename at
+    // Backup when the label was already used (BackupNameDialog). Also the
+    // folder name under Rip\ and the backup's name.
     public string Name { get; set; } = "";
 
     // The backup the record was read from.

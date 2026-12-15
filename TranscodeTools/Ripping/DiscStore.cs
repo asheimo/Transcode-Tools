@@ -67,6 +67,33 @@ public static class DiscStore
     public static string DiscFolder(string backupFolder, string discName) =>
         Path.Combine(RipRoot(backupFolder), discName);
 
+    // ── Names ────────────────────────────────────────────────────────
+
+    // The device names Windows keeps for itself, with any extension.
+    private static readonly string[] ReservedNames =
+        new[] { "CON", "PRN", "AUX", "NUL" }
+            .Concat(Enumerable.Range(1, 9).SelectMany(n => new[] { $"COM{n}", $"LPT{n}" }))
+            .ToArray();
+
+    // The name as the disc's folders would carry it: Windows drops spaces
+    // and dots from a folder name's end.
+    public static string CleanName(string name) => name.Trim().TrimEnd('.', ' ');
+
+    // Why a disc can't be given this name, which names its ISO, its folder
+    // under Rip\ and its logs; null when it can.
+    public static string? NameProblem(string name)
+    {
+        if (name.Length == 0) return "Type a name.";
+
+        var bad = name.Where(Path.GetInvalidFileNameChars().Contains).Distinct().ToList();
+        if (bad.Count > 0)
+            return $"A name can't contain {string.Join(" ", bad)}";
+
+        return ReservedNames.Contains(name.Split('.')[0].TrimEnd(), StringComparer.OrdinalIgnoreCase)
+            ? $"{name} is a name Windows keeps for itself."
+            : null;
+    }
+
     // ── The backup ───────────────────────────────────────────────────
     // MakeMKV writes a DVD backup as an image file and a Blu-ray backup
     // as a BDMV folder, both at IsoPath. Everything that checks, sizes,
@@ -150,6 +177,13 @@ public static class DiscStore
         }
         return discs;
     }
+
+    // Whether a backup under this name is running: its reserve file is in
+    // Rip\<DISC>\ from the moment the backup starts until it ends
+    // (SpaceReservation), where the ISO takes about half a minute to appear.
+    // The folder alone says nothing, since a cancelled backup leaves it.
+    public static bool BackupRunning(string backupFolder, string discName) =>
+        File.Exists(DiskSpace.ReservePath(backupFolder, discName));
 
     // Whether the disc has been processed before, judged from what is on
     // disk rather than from the logs, so it holds with Write Log Files off
