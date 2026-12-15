@@ -2014,6 +2014,19 @@ refuses the connection.
   rip.log says why each title got its own run, then puts the records and ISOs back.
 - **Result:** PASSED 2026-12-15 (records and ISOs put back)
 
+## Group W — Blu-ray size check (plan item 9, Andy 2026-12-15)
+
+A Blu-ray title of a minute or longer is now rejected when its file is outside 0.85-1.10 of its size
+on the disc; until now the ratio was only logged. DVDs are unchanged. Andy agreed to ship it without
+extensive testing and adjust the range later if needed.
+
+### W-T1 — The next Blu-ray rip
+- **Description:** a normal rip isn't rejected for its size. Done with the next Blu-ray, no test run
+  of its own.
+- **Steps:** Rip a Blu-ray as usual. Claude checks rip.log's ratios. Expect: no title rejected for its
+  size.
+- **Result:** PENDING
+
 ## Before this document
 
 Earlier rounds were recorded only in the session handoffs (`vlc_menu_probe\docs\handoffs`):

@@ -41,9 +41,12 @@
 // check (chapters, or runtime for a Blu-ray title built from a clip);
 // its folder can't be made ready; MakeMKV can't be started, exits with an
 // error or says it did not save it; anything other than exactly one file
-// is left; or, on a DVD, the file is outside 0.95-1.00 of the title's size on
-// the disc (TINFO field 11; measured 0.978-0.981 on DVD rips). A
-// Blu-ray's ratio is only logged until real rips give a range. A
+// is left; or the file's size is out of range for the title's size on the
+// disc (TINFO field 11). The range is 0.95-1.00 on a DVD (measured
+// 0.978-0.981) and 0.85-1.10 on a Blu-ray (measured 0.914-1.068 on 26
+// titles of five discs; Andy, 2026-12-15, to be adjusted if a good rip
+// falls outside it). A Blu-ray title under a minute is only logged: those
+// measured anywhere from 0.05 to 0.86. A
 // rejected title's folder is deleted with whatever is in it, so nothing
 // half-made is left looking finished, and the other titles go ahead.
 //
@@ -82,8 +85,12 @@ public static class MakeMkvRip
     // the rip itself.
     private const string SavingTask = "PRGT:5024,";
 
-    private const double SizeBandLow  = 0.95;
-    private const double SizeBandHigh = 1.00;
+    // The ripped file's size against the title's on the disc.
+    private static readonly (double Low, double High) DvdSizeRange    = (0.95, 1.00);
+    private static readonly (double Low, double High) BluRaySizeRange = (0.85, 1.10);
+
+    // A Blu-ray title shorter than this has no size range.
+    private const int BluRaySizeCheckSeconds = 60;
 
     // The disc's own folder under Ripping\; each title rips into t<N>\ in it.
     public static string StagingFolder(string outputFolder, string discName) =>
@@ -261,10 +268,12 @@ public static class MakeMkvRip
         {
             var ratio = (double)bytes / title.SourceBytes;
             log.WriteLine($"title {title.Number}: {name} is {ratio:0.000} of the disc title's {title.SourceBytes:N0} bytes");
-            if (!disc.BluRay && (ratio < SizeBandLow || ratio > SizeBandHigh))
+            var range = disc.BluRay ? BluRaySizeRange : DvdSizeRange;
+            var isChecked = !disc.BluRay || title.Seconds >= BluRaySizeCheckSeconds;
+            if (isChecked && (ratio < range.Low || ratio > range.High))
             {
                 DeleteFolder(folder, log);
-                return $"{name} is {ratio:0.000} of the disc title's size, outside {SizeBandLow:0.00}-{SizeBandHigh:0.00}";
+                return $"{name} is {ratio:0.000} of the disc title's size, outside {range.Low:0.00}-{range.High:0.00}";
             }
         }
         else if (!disc.BluRay)
