@@ -72,6 +72,12 @@ namespace TranscodeTools;
 // and its suffix. The Label is what the Type dropdown shows.
 public sealed record TitleType(string Label, string Suffix)
 {
+    // The blank line at the top of the Type dropdown: picking it clears the
+    // row's type and name, so it looks as it did before a type was chosen,
+    // and Apply then clears a saved name (Andy, 2026-12-09, plan item 12).
+    // Never kept as a row's type; a single space keeps the line's height.
+    public static readonly TitleType None      = new(" ", "");
+
     public static readonly TitleType MainTitle = new("Main title", "");
     public static readonly TitleType Edition   = new("Edition", "");
 
@@ -374,8 +380,8 @@ public sealed class NamingRow : INotifyPropertyChanged
 
         // A type already saved stays offered even when Preferences hides it.
         var extras = TitleType.Extras.Where(t => shownExtras.Contains(t) || t == _appliedType).ToList();
-        _allChoices = new[] { TitleType.MainTitle, TitleType.Edition }.Concat(extras).ToList();
-        _tvChoices  = new[] { TitleType.Episode,   TitleType.Special }.Concat(extras).ToList();
+        _allChoices = new[] { TitleType.None, TitleType.MainTitle, TitleType.Edition }.Concat(extras).ToList();
+        _tvChoices  = new[] { TitleType.None, TitleType.Episode,   TitleType.Special }.Concat(extras).ToList();
 
         // The choices change only with the Multiple Titles box and the disc's
         // kind; raising them on any other change would hand the Type dropdown
@@ -392,7 +398,7 @@ public sealed class NamingRow : INotifyPropertyChanged
     // read: a new list each time is a new ItemsSource for the Type dropdown,
     // which resets its selection, which sets Type, which raised TypeChoices
     // again - the stack overflow of 2026-11-26.
-    private static readonly IReadOnlyList<TitleType> MainTitleOnly = new[] { TitleType.MainTitle };
+    private static readonly IReadOnlyList<TitleType> MainTitleOnly = new[] { TitleType.None, TitleType.MainTitle };
 
     public string Number  => Title.Number.ToString();
     public string Runtime => Title.Duration;
@@ -437,19 +443,49 @@ public sealed class NamingRow : INotifyPropertyChanged
 
     // The Type dropdown's choices: Main title, Edition, then the shown
     // extras types; Main title only on a Multiple Titles disc; Episode,
-    // Special, then the extras types on a TV disc.
+    // Special, then the extras types on a TV disc. Each list starts with the
+    // blank line (TitleType.None).
     public IReadOnlyList<TitleType> TypeChoices =>
         Disc.Multiple ? MainTitleOnly
         : Disc.Kind == MediaKind.Tv ? _tvChoices
         : _allChoices;
 
-    // Null until a type is chosen.
+    // Null until a type is chosen. Picking the blank line (TitleType.None)
+    // empties the type, the name and a Multiple Titles row's match; a saved
+    // title is then cleared by Apply (Cleared). A null from the dropdown
+    // itself (its list changed under it with the disc's kind) only empties
+    // the type, as before: MisfitNames deals with those.
     private TitleType? _type;
+    private bool _clearPicked;
     public TitleType? Type
     {
         get => _type;
-        set { if (_type == value) return; _type = value; Changed(); ShownChanged(); }
+        set
+        {
+            if (value == TitleType.None)
+            {
+                _clearPicked = true;
+                _type  = null;
+                _name  = "";
+                _match = null;
+                Changed();
+                Changed(nameof(Name));
+                OnPropertyChanged(nameof(Match));
+                OnPropertyChanged(nameof(Cleared));
+                ShownChanged();
+                return;
+            }
+            if (_type == value) return;
+            _type = value;
+            if (value != null) _clearPicked = false;
+            Changed();
+            ShownChanged();
+            OnPropertyChanged(nameof(Cleared));
+        }
     }
+
+    // The blank line was picked on a title saved with a name: Apply clears it.
+    public bool Cleared => _clearPicked && _type == null && Title.Name.Length > 0;
 
     // On a Multiple Titles disc, the movie picked for this main title.
     private MediaMatch? _match;
@@ -488,6 +524,7 @@ public sealed class NamingRow : INotifyPropertyChanged
         _appliedName  = _name;
         _appliedType  = _type;
         _appliedMatch = _match;
+        _clearPicked  = false;
         Changed(nameof(Name));
     }
 
@@ -498,21 +535,24 @@ public sealed class NamingRow : INotifyPropertyChanged
         _appliedName  = _name  = "";
         _appliedType  = _type  = null;
         _appliedMatch = _match = null;
+        _clearPicked  = false;
         Changed(nameof(Name));
         OnPropertyChanged(nameof(Type));
         OnPropertyChanged(nameof(Match));
         ShownChanged();
     }
 
-    // A name has been typed that differs from the one saved.
-    public bool NameChanged => _name.Trim().Length > 0 && _name != _appliedName;
+    // A name has been typed that differs from the one saved, or emptied on
+    // a row that still has a type, which Apply then refuses (MissingName);
+    // an emptied name alone never clears a saved one (Andy, 2026-12-09).
+    public bool NameChanged => _name != _appliedName && (_name.Trim().Length > 0 || _type != null);
 
     // A type has been chosen that differs from the one saved.
     public bool TypeChanged => _type != null && _type != _appliedType;
 
     public bool MatchChanged => _match != _appliedMatch;
 
-    public bool HasChanges => NameChanged || TypeChanged || MatchChanged;
+    public bool HasChanges => NameChanged || TypeChanged || MatchChanged || Cleared;
 
     private void ShownChanged()
     {
@@ -852,6 +892,14 @@ public static class TitleNaming
         (row.HasChanges ||
          (row.Title.Name.Length > 0 && row.Type is { IsMovie: true } or { IsEpisode: true } &&
          (row.Disc.MultipleChanged || (!row.Disc.Multiple && row.Disc.NamingChanged))));
+
+    // A row with a type but nothing in its Name cell, where a name is needed
+    // (not a main title named from the disc): Apply refuses it (Andy,
+    // 2026-12-09); the blank line at the top of Type clears the row.
+    public static string? MissingName(NamingRow row) =>
+        row.Type is { } type && !row.IsNameLocked && row.Name.Trim().Length == 0
+            ? $"Title {row.Number} with Type {type.Label} has no name. Either enter a name or clear the type."
+            : null;
 
     // Why the row can't be saved, or null when it can.
     public static string? Problem(NamingRow row)

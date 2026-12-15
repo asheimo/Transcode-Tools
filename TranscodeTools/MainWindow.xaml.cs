@@ -451,7 +451,7 @@ public partial class MainWindow : Window
     internal static readonly Regex YearPattern = new(@"\(\d{4}\)", RegexOptions.Compiled);
 
     // Regex to detect an existing resolution suffix e.g. -1080p, -2160p, -480p, -720p, -4K
-    private static readonly Regex ResolutionSuffix =
+    internal static readonly Regex ResolutionSuffix =
         new(@"-(4K|2160p|1080p|720p|480p|576p)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // Regex to detect TV episode naming: S01E01, S01E01E02, etc. Episodes

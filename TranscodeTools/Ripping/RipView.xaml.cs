@@ -1833,15 +1833,25 @@ public partial class RipView : UserControl
                 "Apply", "Clear names"))
             return;
 
+        // Rows whose Type was set back to blank are cleared like misfits: the
+        // title goes back to never named (Andy, 2026-12-09, plan item 12).
         var rows         = TitleRows.Except(misfits).ToList();
-        var changed      = rows.Where(TitleNaming.NeedsSave).ToList();
+        var cleared      = rows.Where(r => r.Cleared).ToList();
+        var clearing     = misfits.Concat(cleared).ToList();
+        var changed      = rows.Where(r => !r.Cleared && TitleNaming.NeedsSave(r)).ToList();
         var discChanged  = identity.HasChanges;
-        if (changed.Count == 0 && !discChanged && misfits.Count == 0) return;
+        if (changed.Count == 0 && !discChanged && clearing.Count == 0) return;
 
-        var problems = changed
+        // A type with no name is refused on any row, saved or not (Andy,
+        // 2026-12-09); those rows' other problems aren't listed twice.
+        var problems = rows
+            .Select(TitleNaming.MissingName)
+            .OfType<string>()
+            .Concat(changed
+            .Where(r => TitleNaming.MissingName(r) == null)
             .Select(r => (Row: r, Problem: TitleNaming.Problem(r)))
             .Where(x => x.Problem != null)
-            .Select(x => $"Title {x.Row.Number}: {x.Problem}")
+            .Select(x => $"Title {x.Row.Number}: {x.Problem}"))
             .Concat(TitleNaming.Duplicates(rows))
             .Concat(TitleNaming.EpisodeProblems(rows))
             .ToList();
@@ -1858,28 +1868,38 @@ public partial class RipView : UserControl
                    .Select(r => (r.Title.Number, TitleNaming.ParseEpisode(r.Name)!)),
             identity.Episodes);
         var message = (changed.Count > 0 ? $"Save {Count(changed.Count, "name")}?"
-                       : misfits.Count > 0 ? "Clear the names?"
+                       : clearing.Count > 0 ? "Clear the names?"
                        : "Save the disc's name?") +
+                      (cleared.Count > 0
+                          ? $"\n\nNames cleared, not ripped until named again: {string.Join(", ", cleared.Select(r => $"title {r.Number}"))}"
+                          : "") +
                       (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
-        if (!Confirm(message, "Apply", changed.Count == 0 && misfits.Count > 0 ? "Clear" : "Save")) return;
+        if (!Confirm(message, "Apply", changed.Count == 0 && clearing.Count > 0 ? "Clear" : "Save")) return;
 
         // disc.json is written first. Only once it has saved do the rows
         // count as saved and naming.log get its lines; a failed save puts
         // the record back as it was and leaves every change showing.
-        var before     = changed.Concat(misfits)
-                                .Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Match, r.Title.Episode)).ToList();
+        var before     = changed.Concat(clearing)
+                                .Select(r => (r.Title, r.Title.Name, r.Title.MovieName, r.Title.Match, r.Title.Episode,
+                                              r.Title.FileName, r.Title.FileBytes, r.Title.RipError)).ToList();
         var discBefore = (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.SeasonIsDvd,
                           disc.SpansSeasons, disc.DvdOrder, disc.DvdDisc, disc.MultipleTitles);
         identity.SaveTo(disc);
         disc.DvdDisc = disc.SpansSeasons ? TitleNaming.DvdDiscOf(rows, disc.DvdOrder) : null;
         var lines = changed.Select(TitleNaming.SetName).ToList();
-        foreach (var row in misfits)
+        // A cleared title's ripped file is left on disk; the record no
+        // longer links to it (Andy, 2026-12-09).
+        foreach (var row in clearing)
         {
-            lines.Add($"title {row.Number} name cleared (was \"{row.Title.Name}\")");
+            lines.Add($"title {row.Number} name cleared (was \"{row.Title.Name}\")" +
+                      (row.Title.FileName is { } file ? $", file left on disk: {file}" : ""));
             row.Title.Name      = "";
             row.Title.MovieName = null;
             row.Title.Match     = null;
             row.Title.Episode   = null;
+            row.Title.FileName  = null;
+            row.Title.FileBytes = 0;
+            row.Title.RipError  = null;
         }
         if (discChanged)
             lines.Insert(0, $"disc name \"{disc.DisplayName ?? disc.Name}\", " +
@@ -1899,12 +1919,15 @@ public partial class RipView : UserControl
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            foreach (var (title, name, movieName, match, episode) in before)
+            foreach (var (title, name, movieName, match, episode, fileName, fileBytes, ripError) in before)
             {
                 title.Name      = name;
                 title.MovieName = movieName;
                 title.Match     = match;
                 title.Episode   = episode;
+                title.FileName  = fileName;
+                title.FileBytes = fileBytes;
+                title.RipError  = ripError;
             }
             (disc.DisplayName, disc.Match, disc.Kind, disc.Episodes, disc.Season, disc.SeasonIsDvd,
              disc.SpansSeasons, disc.DvdOrder, disc.DvdDisc, disc.MultipleTitles) = discBefore;
@@ -1914,11 +1937,14 @@ public partial class RipView : UserControl
 
         foreach (var row in changed)
             row.Applied();
-        foreach (var row in misfits)
+        foreach (var row in clearing)
+        {
             row.Unnamed();
+            row.RipChanged();
+        }
         identity.Applied();
         StatusText.Text = changed.Count > 0 ? $"Saved {Count(changed.Count, "name")}."
-                        : misfits.Count > 0 ? $"Cleared {Count(misfits.Count, "name")}."
+                        : clearing.Count > 0 ? $"Cleared {Count(clearing.Count, "name")}."
                         : "Saved the disc's name.";
         WriteNamingLog(disc, lines);
         UpdateJobRow(disc);

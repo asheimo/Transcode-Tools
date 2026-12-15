@@ -25,7 +25,8 @@ internal static class FileListing
     // Lines of a list before it is cut short.
     public const int MaxLines = 20;
 
-    private static readonly Regex PlexTags   = new(@"\s*\{[^{}]*\}");
+    // A Plex tag ({tmdb-N}, {edition-X}) with the space before it.
+    internal static readonly Regex PlexTags  = new(@"\s*\{[^{}]*\}");
     private static readonly Regex EditionTag = new(@"\{edition-([^{}]+)\}", RegexOptions.IgnoreCase);
 
     // folder is relative to the folder being run ("Movie (Year)" or

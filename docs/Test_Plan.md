@@ -1904,6 +1904,72 @@ them; SPY x FAMILY has none. Whole group rerun from S-T1 after the change.
   Claude puts Picard's record back.
 - **Result:** PASSED 2026-12-09 (title 5 unchanged in disc.json; record put back)
 
+## Group T — Clearing a title's type and name (plan item 12, Andy 2026-12-09)
+
+Found in S-T5: once a row had a Type it couldn't go back to none, and a saved name couldn't be cleared.
+Now the Type list starts with a blank line; picking it empties the type and name, so the row looks as
+before a type was chosen, and Apply clears a saved title (not ripped until named again; naming.log
+"name cleared"; a ripped file is left on disk and the record no longer links to it). A row with a type
+and an empty Name is refused at Apply: "Title X with Type Episode has no name. Either enter a name or
+clear the type."
+
+Setup (Claude): the records of STAR TREK PICARD S1 D1 and 1SCORPION_KING_2KULL_CONQUEROR copied to
+`disc.json.before-groupT`. Picard's titles 4, 5, 6, 8, 12, 15 are named and ripped (green), 11 named
+only.
+
+### T-T1 — The blank line on an unsaved row
+- **Steps:** Close, rebuild, run. Load Disc on STAR TREK PICARD S1 D1. Title 7: Type Featurette, type
+  "Test" in its Name, Enter. Then Type: pick the blank line at the top. Expect: Type and Name both
+  blank, as an untouched row. Apply stays greyed (nothing to save).
+- **Result:** PASSED 2026-12-15
+
+### T-T2 — Clearing a saved, ripped title
+- **Steps:** Title 5 ("Maps and Legends", Other, green): pick the blank line. Expect: Type and Name
+  blank. Apply. Expect: "Clear the names?" with "Names cleared, not ripped until named again: title
+  5", button Clear. Clear. Expect: title 5 no longer green. Claude checks disc.json (title 5 no name,
+  no FileName), naming.log ("title 5 name cleared (was "Maps and Legends-other"), file left on disk:
+  ...") and that the file is still in F:\remux_test.
+- **Result:** PASSED 2026-12-15 (disc.json, naming.log and the file on disk checked)
+
+### T-T3 — A type with no name is refused
+- **Steps:** Title 6 ("The End is the Beginning", Other): empty its Name cell, Enter. Expect: Apply
+  enabled. Title 7: Type Featurette, no name. Apply. Expect: "Cannot Apply" listing "Title 6 with Type
+  Other has no name. Either enter a name or clear the type." and the same for title 7 with Type
+  Featurette; nothing saved. Load Disc on another disc (don't save), then Picard again.
+- **Result:** PASSED 2026-12-15
+
+### T-T4 — Multiple Titles row
+- **Steps:** Load Disc on 1SCORPION_KING_2KULL_CONQUEROR, Edit. Title 12 (Kull the Conqueror, main
+  title): open Type. Expect: the blank line above Main title. Pick it, Apply, Clear. Claude checks
+  disc.json (title 12 cleared, no FileName) and that Kull's file is still in F:\remux_test, then puts
+  both records back.
+- **Result:** PASSED 2026-12-15 (record put back). Kull's file is on disk as `...-480p.mkv`, renamed by Remux's
+  resolution append since the rip, so the path naming.log gives as "left on disk" no longer exists
+
+## Group U — Remux title metadata (Andy 2026-12-15)
+
+Found in the first end-to-end run (SERGEANT_YORK, 2026-12-14): the movie's title metadata was
+"Sergeant York (1941) {tmdb", in the Remux and the Transcoded file. Remux cut the file name at its
+first dash. Now the `{...}` tags are dropped, then the ending after the last dash when it is a
+resolution or an extras type; any other dash stays. File and folder names are not touched.
+
+### U-T1 — Title metadata in View Command
+- **Description:** the `--title` Remux builds for a tagged movie and for a TV episode. Nothing is run.
+- **Steps:** Close, rebuild, run. Remux mode, Input F:\remux_test, Output F:\rips\remux_out_test.
+  1. Select 1776 (1972) {tmdb-14902}, then the Director's Cut file, View Command. Expect:
+     `--title "1776 (1972)"`.
+  2. Select Looney Tunes (1929), Season 1938, the Porky's Poppa file. Tick its audio track if it
+     isn't ticked, Save Settings, View Command. Expect:
+     `--title "Looney Tunes (1929) - s1938e02 - Porky's Poppa"`.
+- **Result:** PASSED 2026-12-15
+
+### U-T2 — Title metadata, whole chain
+- **Description:** the title inside the finished files, on the next disc taken from backup to
+  Transcode.
+- **Steps:** Rip, Remux (settings saved for the movie) and Transcode a disc as usual. Claude reads the
+  title from the Remux and the Transcoded file. Expect: the movie's name and year, nothing cut off.
+- **Result:** PENDING
+
 ## Before this document
 
 Earlier rounds were recorded only in the session handoffs (`vlc_menu_probe\docs\handoffs`):

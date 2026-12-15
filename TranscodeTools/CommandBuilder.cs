@@ -64,14 +64,7 @@ public static class CommandBuilder
         sb.Append($"\"{mkvMergePath}\" --output \"{outputFile}\"");
 
         // ── Title ─────────────────────────────────────────────────────
-        // Use the display name (everything before the first dash for extras,
-        // or the full name for main titles). We derive it from the filename
-        // the same way the original did — split on "-" and take first part,
-        // then trim whitespace.
-        var title = nameNoExt.Contains('-')
-            ? nameNoExt.Substring(0, nameNoExt.IndexOf('-')).Trim()
-            : nameNoExt.Trim();
-        sb.Append($" --title \"{title}\"");
+        sb.Append($" --title \"{MetadataTitle(nameNoExt)}\"");
 
         // ── Default video track ───────────────────────────────────────
         // Video is always track 0 and always included. The original always
@@ -158,6 +151,22 @@ public static class CommandBuilder
         sb.Append($" \"{inputFile}\"");
 
         return sb.ToString();
+    }
+
+    // ── Title metadata ────────────────────────────────────────────────
+    // The title written inside the .mkv, from the file's name: without its
+    // Plex tags ({tmdb-N}, {edition-X}), then without the ending after the
+    // last dash when that is a resolution or an extras type. Any other dash
+    // is part of the title (Andy, 2026-12-15).
+    //   Sergeant York (1941) {tmdb-16442}-1080p       → Sergeant York (1941)
+    //   Sergeant York - Of God And Country-featurette → Sergeant York - Of God And Country
+    private static string MetadataTitle(string nameNoExt)
+    {
+        var name = FileListing.PlexTags.Replace(nameNoExt, "");
+        name = MainWindow.ResolutionSuffix.Replace(name, "");
+        if (TitleType.SuffixOf(name) is { } extra)
+            name = name[..^(extra.Suffix.Length + 1)];
+        return name.Trim();
     }
 
     // ── Transcode command ─────────────────────────────────────────────
