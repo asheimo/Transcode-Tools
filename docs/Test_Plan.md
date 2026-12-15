@@ -2057,6 +2057,24 @@ name typed, was dropped before testing: cluttered.)
   first backup carries on.
 - **Result:** PASSED 2026-12-15
 
+## Group Y — Publishing with the player (plan item 10, Andy 2026-12-15)
+
+The release is a zip: the exe with VLC's `libvlc\` folder beside it. Only the 64-bit VLC is included,
+and the native DLLs are no longer packed into the exe.
+
+### Y-T1 — The published app plays discs
+- **Steps:** Publish to F:\rips\publish_test (command in docs\Creating_a_Release.md, with that folder),
+  close the Debug app, start TranscodeTools.exe there. Expect: it opens like a first run, with empty
+  settings. Rip mode, Backup F:\rips. Load Disc on THE_CENTENNIAL (DVD). Expect: its menu plays and the
+  keys work. Load Disc on STAR TREK PICARD S1 D1 (Blu-ray). Expect: the same. Claude checks the folder's
+  contents and size, that libvlc.dll was loaded from it, and removes the folder.
+- **Result:** FAILED 2026-12-15 at the publish: warning NETSDK1236 and none of VLC's 325 DLLs in the
+  folder. Not started.
+- **Remediation:** .NET SDK 11 (Reliant's) neither packs the DLLs into the exe nor copies them beside it;
+  SDK 10 copied them. The project file now marks VLC's files ExcludeFromSingleFile. With SDK 11 in
+  Claude's workspace: all 325 DLLs, no warning.
+- **Rerun result:** PASSED 2026-12-15 (no warnings, 325 DLLs)
+
 ## Before this document
 
 Earlier rounds were recorded only in the session handoffs (`vlc_menu_probe\docs\handoffs`):

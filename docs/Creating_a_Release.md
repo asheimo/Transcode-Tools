@@ -57,23 +57,31 @@ dotnet publish TranscodeTools.csproj `
   -r win-x64 `
   --self-contained true `
   -p:PublishSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true `
   -o C:\temp\TranscodeTools\publish
 ```
 
-`IncludeNativeLibrariesForSelfExtract` bundles WPF's native DLLs into the .exe so you really do get a single file.
+Don't add `IncludeNativeLibrariesForSelfExtract`. It packs every native DLL into the .exe, VLC's included, and unpacks them to a temp folder when the app starts (measured 2026-12-15: a 251 MB .exe, with none of VLC's DLLs left in `libvlc\`).
+
+### Why VLC is a folder
+
+Rip mode's player is VLC, which loads its plugins from a folder, so they can't live in the .exe. The release is a zip of the .exe with `libvlc\` beside it: nothing to install, and settings and logs stay beside the .exe (Andy, 2026-12-15; the other choices were unpacking VLC from the .exe, or having the user install VLC). Only the 64-bit VLC is included (`VlcWindowsX86Enabled` and `VlcWindowsArm64Enabled` in the project file). The app must stay beside its `libvlc\` folder.
+
+The publish should end with no warnings. NETSDK1236 means VLC's DLLs were left out and the player won't work (2026-12-15, .NET SDK 11; the project file now marks them `ExcludeFromSingleFile`).
 
 ### Why self-contained
 
-Self-contained bundles the .NET 10 runtime into the package, producing a ~70 MB .exe that runs anywhere on Windows 10+ x64 without requiring the .NET Desktop Runtime to be installed. Framework-dependent builds are smaller (~5 MB) but require the user to install .NET first — not worth the friction for a personal-utility app.
+Self-contained bundles the .NET 10 runtime into the package, producing a ~130 MB .exe that runs anywhere on Windows 10+ x64 without requiring the .NET Desktop Runtime to be installed. Framework-dependent builds are smaller (~5 MB) but require the user to install .NET first — not worth the friction for a personal-utility app.
 
 ## 4. Prepare the zip
 
 In the publish folder, you should see roughly:
 
-- `TranscodeTools.exe` — the main file, ~70 MB
+- `TranscodeTools.exe` — the main file, ~130 MB
+- `libvlc\win-x64\` — VLC for Rip mode's player, ~105 MB. Keep the whole folder
+- Five WPF native DLLs (`D3DCompiler_47_cor3.dll`, `PenImc_cor3.dll`, `PresentationNative_cor3.dll`, `vcruntime140_cor3.dll`, `wpfgfx_cor3.dll`). Keep these
 - `TranscodeTools.pdb` — debug symbols, delete before zipping
-- A few native DLLs may also appear (e.g. `D3DCompiler_47_cor3.dll`, `PenImc_cor3.dll`). Keep these — they are WPF natives that sometimes resist single-file packing.
+
+> **Note:** Zip before running the app from this folder. It keeps its files beside the .exe, so a folder it has run in also holds your own `settings.json` (with your TMDB and TheTVDB keys) and logs. If it has been run there, publish again to an empty folder.
 
 Delete the .pdb, then right-click remaining files → Send to → Compressed folder. Name the zip to match the tag:
 
@@ -93,6 +101,7 @@ Before publishing, verify the zip works on a clean path:
 4. Verify: app opens, theme loads correctly
 5. Verify: launching the .exe a second time shows the 'Already Running' message
 6. Verify: a small test transcode runs to completion
+7. Verify: in Rip mode, Load Disc plays a DVD and a Blu-ray backup
 
 If all checks pass, the build is good to ship.
 
@@ -178,7 +187,6 @@ git push origin v1.2.0
 dotnet publish TranscodeTools.csproj `
   -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true `
-  -p:IncludeNativeLibrariesForSelfExtract=true `
   -o C:\temp\TranscodeTools\publish
 
 # Then in browser:

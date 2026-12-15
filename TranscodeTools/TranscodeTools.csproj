@@ -12,6 +12,19 @@
     <FileVersion>1.1</FileVersion>
   </PropertyGroup>
 
+  <!-- The app is 64-bit only: without these, the VLC package also copies its 32-bit and ARM builds, about 195 MB more -->
+  <PropertyGroup>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
+  </PropertyGroup>
+
+  <!-- VLC loads its plugins from a folder, so a single-file publish must leave its files (the package adds them as Content) beside the exe -->
+  <ItemDefinitionGroup>
+    <Content>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
+  </ItemDefinitionGroup>
+
   <ItemGroup>
     <PackageReference Include="LibVLCSharp.WPF" Version="3.10.2" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
@@ -21,7 +34,8 @@
   <ItemGroup>
     <None Include="Ripping\Player\vlc_plugins\*.dll"
           Link="libvlc\win-x64\plugins\access\%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
+          CopyToOutputDirectory="PreserveNewest"
+          ExcludeFromSingleFile="true" />
   </ItemGroup>
 
 </Project>
