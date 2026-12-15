@@ -1,10 +1,15 @@
 // ============================================================
 // MakeMkvRip.cs
 // ------------------------------------------------------------
-// The rip behind Rip mode's Rip Disc: every named title not yet ripped,
-// one `makemkvcon -r --noscan --minlength=0 mkv <source> <title> <folder>`
-// run each. Logged to the disc's rip.log (<Backup>\Logs\<DISC>\, RipLog),
-// one session per Rip Disc.
+// The rip behind Rip mode's Rip Disc: every named title not yet ripped.
+// The backup is opened once in MakeMKV and its titles saved one after
+// another (MakeMkvSession; plan item 11, Andy 2026-12-15). When that can't
+// be done (a MakeMKV that won't take the connection), the log says so and
+// each title gets a run of its own,
+// `makemkvcon -r --noscan --minlength=0 mkv <source> <title> <folder>`,
+// which opens the backup again every time. The same goes for the titles
+// left when the session's MakeMKV ends part way. Logged to the disc's
+// rip.log (<Backup>\Logs\<DISC>\, RipLog), one session per Rip Disc.
 //
 // The source is the backup, as the info run reads it: `iso:<file>` for
 // a DVD's image, `file:<folder>` for a Blu-ray's BDMV folder. The title
@@ -34,9 +39,9 @@
 // A title is rejected, and its reason kept on the title (RipError) and
 // logged, when: MakeMKV has no number for it; it failed the info run's
 // check (chapters, or runtime for a Blu-ray title built from a clip);
-// its folder can't be made ready; MakeMKV can't be started or exits
-// with an error; the run leaves anything other than exactly one file;
-// or, on a DVD, the file is outside 0.95-1.00 of the title's size on
+// its folder can't be made ready; MakeMKV can't be started, exits with an
+// error or says it did not save it; anything other than exactly one file
+// is left; or, on a DVD, the file is outside 0.95-1.00 of the title's size on
 // the disc (TINFO field 11; measured 0.978-0.981 on DVD rips). A
 // Blu-ray's ratio is only logged until real rips give a range. A
 // rejected title's folder is deleted with whatever is in it, so nothing
@@ -47,15 +52,17 @@
 // user is responsible for space (Andy, 2026-11-19).
 //
 // Progress: the title ripping, of the total, and MakeMKV's bar for it
-// once it is saving. Each run first reopens the whole backup
-// ("Opening DVD/Blu-ray disc") with a bar of its own that runs 0-100
-// quickly, then saves the title ("Saving all titles to MKV files", PRGT
-// code 5024 on DVD and Blu-ray alike, measured on 82 rips). Only the
-// saving bar is shown; until the title is saving, the row reads
+// once it is saving. "opening" shows while the backup is opened: once for
+// the disc, or for every title when each has a run of its own. Such a run
+// first reopens the whole backup ("Opening DVD/Blu-ray disc") with a bar
+// of its own that runs 0-100 quickly, then saves the title ("Saving all
+// titles to MKV files", PRGT code 5024 on DVD and Blu-ray alike, measured
+// on 82 rips). Only the saving bar is shown; until then, the row reads
 // "opening" with no percentage (Andy, 2026-11-28: a short wait beats a
 // percentage that runs twice; G-T10).
 // ============================================================
 
+using System.Diagnostics;
 using System.IO;
 
 namespace TranscodeTools;
@@ -108,34 +115,25 @@ public static class MakeMkvRip
         var discFolder = StagingFolder(outputFolder, disc.Name);
         int ripped     = 0;
 
+        MakeMkvSession? session = null;
         try
         {
+            progress.Report(new RipProgress(1, items.Count, null));
+            session = OpenSession(makeMkvPath, backupPath, log, token);
+
             for (int i = 0; i < items.Count; i++)
             {
                 var (title, target) = items[i];
                 var index = i + 1;
-                progress.Report(new RipProgress(index, items.Count, null));
-
-                // Set once MakeMKV moves on from reopening the backup to
-                // saving; read on the threads reading its output.
-                int saving = 0;
+                progress.Report(new RipProgress(index, items.Count, session == null ? null : 0));
 
                 log.WriteLine();
                 log.WriteLine($"title {title.Number} -> {target}");
                 title.FileName  = null;
                 title.FileBytes = 0;
-                title.RipError = await RipOneAsync(makeMkvPath, disc, title, source,
+                title.RipError = await RipOneAsync(session, makeMkvPath, disc, title, source,
                     Path.Combine(discFolder, $"t{title.Number}"), target, log,
-                    new Relay<MakeMkvProgress>(p =>
-                    {
-                        if (Volatile.Read(ref saving) == 1)
-                            progress.Report(new RipProgress(index, items.Count, p.Total));
-                    }),
-                    () =>
-                    {
-                        Volatile.Write(ref saving, 1);
-                        progress.Report(new RipProgress(index, items.Count, 0));
-                    },
+                    new Relay<double>(done => progress.Report(new RipProgress(index, items.Count, done))),
                     token);
                 log.WriteLine(title.RipError == null
                     ? $"title {title.Number}: ripped, {title.FileBytes:N0} bytes"
@@ -143,6 +141,13 @@ public static class MakeMkvRip
 
                 if (title.RipError == null) ripped++;
                 titleDone(title);
+
+                if (session is { HasEnded: true })
+                {
+                    log.WriteLine("MakeMKV's session has ended. " + OneRunPerTitle);
+                    session.Dispose();
+                    session = null;
+                }
             }
         }
         catch (OperationCanceledException)
@@ -151,6 +156,10 @@ public static class MakeMkvRip
             log.WriteLine();
             log.WriteLine($"Cancelled: {ripped} of {items.Count} ripped.");
             throw;
+        }
+        finally
+        {
+            session?.Dispose();
         }
         RemoveIfEmpty(discFolder, outputFolder, log);
 
@@ -166,14 +175,36 @@ public static class MakeMkvRip
             log.WriteLine($"  title {t.Number}  {t.Duration,8}  {t.DiscPlaylist ?? t.Playlist ?? ""}");
     }
 
-    // Rips one title through its own folder to `target`. Null when it
+    private const string OneRunPerTitle = "Ripping with one MakeMKV run per title.";
+
+    // The backup opened once for all its titles, or null, after logging
+    // why, when MakeMKV won't do that.
+    private static MakeMkvSession? OpenSession(
+        string makeMkvPath, string backupPath, TextWriter log, CancellationToken token)
+    {
+        log.WriteLine($"> \"{makeMkvPath}\" guiserver: {backupPath}");
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            var session = MakeMkvSession.Open(makeMkvPath, backupPath, MakeMkvInfo.MinLength, log, token);
+            log.WriteLine($"{session.Version} opened the backup in {timer.Elapsed.TotalSeconds:0.0} s, {session.TitleCount} titles.");
+            return session;
+        }
+        catch (MakeMkvException ex)
+        {
+            log.WriteLine($"MakeMKV could not open the backup once for every title: {ex.Message}");
+            log.WriteLine(OneRunPerTitle);
+            return null;
+        }
+    }
+
+    // Rips one title through its own folder to `target`, in `session`, or
+    // with a MakeMKV run of its own when there is none. Null when it
     // ripped; otherwise why not. MakeMKV's output goes to `log`, rip.log.
-    // `savingStarted` is called when MakeMKV moves on from reopening the
-    // backup to saving the title.
+    // `saving` gets MakeMKV's bar for the saving, from 0 when it starts.
     private static async Task<string?> RipOneAsync(
-        string makeMkvPath, DiscRecord disc, TitleRecord title, string source,
-        string folder, string target, TextWriter log,
-        IProgress<MakeMkvProgress> bars, Action savingStarted, CancellationToken token)
+        MakeMkvSession? session, string makeMkvPath, DiscRecord disc, TitleRecord title, string source,
+        string folder, string target, TextWriter log, IProgress<double> saving, CancellationToken token)
     {
         if (title.MakeMkvTitle is not int makeMkvTitle)
             return "MakeMKV listed no title number for it";
@@ -182,7 +213,7 @@ public static class MakeMkvRip
 
         try
         {
-            // A folder left by a crash is emptied, so only this run's file can be in it.
+            // A folder left by a crash is emptied, so only this rip's file can be in it.
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
             Directory.CreateDirectory(folder);
         }
@@ -191,35 +222,30 @@ public static class MakeMkvRip
             return $"its rip folder {folder} could not be made ready: {ex.Message}";
         }
 
-        var args = new[]
-        {
-            "-r", "--noscan", $"--minlength={MakeMkvInfo.MinLength}", "--progress=-same",
-            "mkv", source, makeMkvTitle.ToString(), folder,
-        };
-
-        MakeMkvResult result;
+        string? failure;
         try
         {
-            result = await MakeMkv.RunAsync(makeMkvPath, args, log, bars, token,
-                onLine: line => { if (line.StartsWith(SavingTask, StringComparison.Ordinal)) savingStarted(); });
+            failure = session != null
+                ? session.SaveTitle(makeMkvTitle, folder, saving)
+                : await RunForTitleAsync(makeMkvPath, source, makeMkvTitle, folder, log, saving, token);
         }
         catch (OperationCanceledException)
         {
+            // The session's MakeMKV is gone already: cancelling ends it.
             DeleteFolder(folder, log);
             throw;
         }
         catch (MakeMkvException ex)
         {
+            failure = ex.Message;
+        }
+        if (failure != null)
+        {
             DeleteFolder(folder, log);
-            return ex.Message;
+            return failure;
         }
 
         var created = Directory.GetFiles(folder, "*.mkv");
-        if (result.ExitCode != 0)
-        {
-            DeleteFolder(folder, log);
-            return MakeMkv.ExitFailure(result).Message;
-        }
         if (created.Length != 1)
         {
             DeleteFolder(folder, log);
@@ -262,6 +288,36 @@ public static class MakeMkvRip
         title.FileName  = target;
         title.FileBytes = bytes;
         return null;
+    }
+
+    // One title by a makemkvcon run of its own. Null when it exited
+    // cleanly; otherwise why not.
+    private static async Task<string?> RunForTitleAsync(
+        string makeMkvPath, string source, int makeMkvTitle, string folder,
+        TextWriter log, IProgress<double> saving, CancellationToken token)
+    {
+        var args = new[]
+        {
+            "-r", "--noscan", $"--minlength={MakeMkvInfo.MinLength}", "--progress=-same",
+            "mkv", source, makeMkvTitle.ToString(), folder,
+        };
+
+        // Set once MakeMKV moves on from reopening the backup to saving;
+        // read on the threads reading its output.
+        int started = 0;
+        var result = await MakeMkv.RunAsync(makeMkvPath, args, log,
+            new Relay<MakeMkvProgress>(p =>
+            {
+                if (Volatile.Read(ref started) == 1) saving.Report(p.Total);
+            }),
+            token,
+            onLine: line =>
+            {
+                if (!line.StartsWith(SavingTask, StringComparison.Ordinal)) return;
+                Volatile.Write(ref started, 1);
+                saving.Report(0);
+            });
+        return result.ExitCode == 0 ? null : MakeMkv.ExitFailure(result).Message;
     }
 
     // Deletes a title's folder with whatever is in it: a half-made or

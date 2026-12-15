@@ -1970,6 +1970,50 @@ resolution or an extras type; any other dash stays. File and folder names are no
   title from the Remux and the Transcoded file. Expect: the movie's name and year, nothing cut off.
 - **Result:** PENDING
 
+## Group V — The backup opened once for all its titles (plan item 11, Andy 2026-12-15)
+
+Rip Disc opens the backup once in MakeMKV (`makemkvcon guiserver`) and saves its titles one after
+another, where each title used to open it again. The row, colours, names, checks and logs stay as they
+were; "opening" shows once per disc. Cancel loses only the title being saved. If MakeMKV won't take the
+connection, rip.log says so and each title gets its own run, as before.
+
+Setup (done by Claude 2026-12-15): names put on THE_CENTENNIAL, SB30NNW1 and
+LOONEY_TUNES_GOLDEN_DISC_2, and three of STAR TREK PICARD S1 D1's ripped titles set back to not ripped
+(title 11, which can't be checked, unnamed); records backed up as `disc.json.before-groupV`.
+Output for all: F:\rips\rip_out_test. F:\rips\refuse_connection.bat stands in for a MakeMKV that
+refuses the connection.
+
+### V-T1 — Cancel, then finish a DVD
+- **Steps:** Close, rebuild, run. Rip mode, Backup F:\rips, Output F:\rips\rip_out_test. Load Disc on
+  LOONEY_TUNES_GOLDEN_DISC_2 (five titles named), Rip Disc, Confirm.
+  1. Cancel while the row reads "(1/5) opening". Expect: "Cancelled: 0 of 5 ripped".
+  2. Load Disc, Rip Disc again. Expect: "opening" once, then each title's percentage with no
+     "opening" between. Cancel while it reads (4/5) or (5/5) ripping. Expect: "Cancelled: 3 of 5
+     ripped" (or 4).
+  3. Load Disc, Rip Disc again. Expect: only the titles left are ripped; the disc completes and leaves
+     the list. Claude checks rip.log, the sizes and that nothing is left in Ripping\.
+- **Result:** FAILED 2026-12-15: Cancel during "opening" showed "Cancelling..." and the disc ripped all five
+  titles (sizes as expected).
+- **Remediation:** Cancel was looked at only when MakeMKV was slow to answer, and while it opens or saves
+  it never is. Now looked at before every wait (MakeMkvLink.Receive).
+- **Changed steps:** step 2's Cancel came during title 3, so 2 of 5 were ripped and the last run ripped 3.
+- **Rerun result:** PASSED 2026-12-15
+
+### V-T2 — A Blu-ray and a DVD at once
+- **Steps:** Preferences, Rip, Discs ripped at once: 2. Load Disc on THE_CENTENNIAL, Rip Disc, Confirm;
+  straight away Load Disc on STAR TREK PICARD S1 D1, Rip Disc, Confirm. Expect: both rows run
+  together, each showing "opening" once; both complete and leave the list. Claude checks both logs and
+  Picard's sizes against its earlier rips.
+- **Result:** PASSED 2026-12-15
+
+### V-T3 — MakeMKV refuses the connection
+- **Steps:** Preferences: note the MakeMKV path, set it to F:\rips\refuse_connection.bat, save. Load
+  Disc on SB30NNW1 (two titles named), Rip Disc, Confirm. Expect: both titles rip, each showing
+  "opening" first; the disc completes. Put the path back
+  (C:\Program Files (x86)\MakeMKV\makemkvcon64.exe) and Discs ripped at once to 1. Claude checks
+  rip.log says why each title got its own run, then puts the records and ISOs back.
+- **Result:** PASSED 2026-12-15 (records and ISOs put back)
+
 ## Before this document
 
 Earlier rounds were recorded only in the session handoffs (`vlc_menu_probe\docs\handoffs`):
