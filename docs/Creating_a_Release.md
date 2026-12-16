@@ -122,6 +122,10 @@ If all checks pass, the build is good to ship.
 
 > **Note:** Drafts are invisible until published. Useful if you want to stage the notes and binary before going live. Watchers are not notified until publish.
 
+### Publish the user guide
+
+Run `tools\publish_wiki.bat`. It copies `docs\wiki\` to the wiki on GitHub, shows what will change, and asks before it publishes. `docs\wiki\` is the master copy: anything changed on the wiki itself is replaced.
+
 ## 7. Release notes template
 
 Keep release notes user-facing. Technical detail belongs in commit messages, not release notes. A brief, scannable structure works best:
@@ -195,4 +199,7 @@ dotnet publish TranscodeTools.csproj `
 # 2. Choose tag v1.2.0
 # 3. Title, notes, drag zip
 # 4. Publish release
+
+# User guide
+tools\publish_wiki.bat
 ```

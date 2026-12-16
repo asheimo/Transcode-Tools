@@ -2,7 +2,7 @@
 
 This page covers the source types that need special handling — HDR variants, Dolby Vision, and interlaced video — and the visual indicators the app uses to flag them. Most of the time, the app does the right thing automatically; this page exists so you understand *what* it's doing and *why*, especially when output behavior surprises you.
 
-If you just want a quick reference for the colored highlights you see in the video panel, jump to the [summary table at the end](#summary-of-visual-indicators).
+If you just want a quick reference for the colored highlights you see in Transcode's video panel, jump to the [summary table at the end](#summary-of-visual-indicators).
 
 ## 7.1 A Quick Primer on the Formats
 
@@ -27,18 +27,16 @@ HDR10 source files transcode normally. The app's NVENC and QSV pipelines preserv
 What the app does behind the scenes:
 
 - ffprobe identifies HDR10 by reading the color primaries, transfer characteristics, and matrix coefficients in the source's video track
-- The CommandBuilder propagates these flags through to ffmpeg's encoder arguments (`-color_primaries bt2020`, `-color_trc smpte2084`, `-colorspace bt2020nc`)
-- The static `MaxCLL` and `MaxFALL` metadata values pass through automatically as part of the codec stream
+- The app passes these flags through to ffmpeg's encoder arguments (`-color_primaries bt2020`, `-color_trc smpte2084`, `-colorspace bt2020nc`)
+- The mastering display and `MaxCLL`/`MaxFALL` values are passed on the same way
 
 You don't see any UI indicator for HDR10 because there's nothing actionable. The file gets transcoded with the right settings, the output plays as HDR10 on compatible displays, done.
 
-The one caveat: 10-bit HDR10 sources require a 10-bit output. The app's confirmed-optimal NVENC settings include `-profile:v main10` for exactly this reason. If you've removed that flag from your [NVENC Quality Flags](06c-Preferences-Encode.md) field, you may end up with an 8-bit output that loses HDR. The default flags are tuned to handle this correctly.
+The one caveat: 10-bit HDR10 sources require a 10-bit output. The app's HEVC output is always 10-bit, so leave **Output Format** on `hevc (default)` for HDR sources. H.264 output isn't suitable for them.
 
 ## 7.3 HDR10+ — Detected, Not Yet Preserved
 
 Sources with HDR10+ dynamic metadata get a **blue highlight** on the Track Info column in the video panel.
-
-[Image: hdr10plus-blue-highlight.png]
 
 The blue highlight is a **detection-only flag**. The app identifies HDR10+ at probe time so you know the source has it, but the dynamic metadata **does not currently pass through** the transcode. The output file will still be HDR — the underlying HDR10 layer is preserved — but the per-scene dynamic adjustments from the HDR10+ layer will be lost.
 
@@ -67,43 +65,38 @@ The blue highlight is a heads-up, not a problem. You're free to transcode HDR10+
 
 Sources with Dolby Vision get an **amber highlight** on the Track Info column. This is more consequential than the blue HDR10+ flag because DoVi triggers an automatic behavior change.
 
-[Image: dolby-vision-amber-highlight.png]
-
-When a DoVi source is loaded, the **Format dropdown is locked to Copy** and hardware acceleration is bypassed for that file. The transcode side effectively becomes a remux — the video stream is stream-copied to the output without re-encoding, while audio and subtitle decisions still apply normally.
+When a DoVi source is loaded, the **Output Format dropdown is locked to `copy (DoVi)`** and hardware acceleration is bypassed for that file. The transcode side effectively becomes a remux — the video stream is stream-copied to the output without re-encoding, while audio decisions still apply normally. Subtitles are all kept, and can't be burned in.
 
 ### Why DoVi can only be copied
 
 Dolby Vision metadata is embedded as an RPU layer inside the video bitstream. Re-encoding the video means decoding it, which strips the RPU, and the standard hardware encoders (NVENC, QSV) have no path to reconstruct or preserve that layer. Even the Dolby tools that *can* manipulate RPU layers are licensed software with strict distribution restrictions.
 
-So the app makes a pragmatic choice: when DoVi is detected, don't try to re-encode. Copy the video as-is, do the audio and subtitle work normally, and produce an output that preserves DoVi at the cost of not getting any video file size reduction.
+So the app makes a pragmatic choice: when DoVi is detected, don't try to re-encode. Copy the video as-is, do the audio work normally, and produce an output that preserves DoVi at the cost of not getting any video file size reduction.
 
 ### What this means for your workflow
 
 A DoVi transcode produces a file that's **almost the same size** as the source — because the video portion is unchanged. You're getting:
 
 - Whatever audio re-encoding decisions you made (e.g., TrueHD Atmos → EAC3 640 kbps)
-- Subtitle filtering and burn-in if you configured any
-- A smaller container than the source if you trimmed audio/subtitle tracks
+- A smaller file than the source if you dropped or converted audio tracks
 - *No* video file size reduction (since video isn't re-encoded)
 
 If file size matters more to you than DoVi preservation, you have two options:
 
 1. **Remove the DoVi metadata** with an external tool (like dovi_tool), producing an HDR10-only source. Then transcode that as a normal HDR10 file.
-2. **Accept the DoVi Copy path.** You're still saving space by trimming audio/subtitle tracks; you just don't shrink the video.
+2. **Accept the DoVi Copy path.** You're still saving space on audio; you just don't shrink the video.
 
 Most users with DoVi sources are folks who care specifically about DoVi, in which case the Copy behavior is exactly what they want. Power users who'd rather have smaller files take the dovi_tool path.
 
 ### Why hardware acceleration is bypassed for DoVi
 
-The Copy path doesn't need the GPU at all — there's no decoding or encoding happening. The CommandBuilder generates a much simpler ffmpeg command for DoVi files (essentially `-i input.mkv -c:v copy -c:a ... -c:s copy output.mkv`) without the `-hwaccel cuda` or `-hwaccel qsv` flags. This is intentional and correct — invoking hardware acceleration for a stream copy would do nothing useful and potentially cause issues.
+The Copy path doesn't need the GPU at all — there's no decoding or encoding happening. The app builds a much simpler ffmpeg command for DoVi files (essentially `-i input.mkv -c:v copy -c:a ... -c:s copy output.mkv`) without the `-hwaccel cuda` or `-hwaccel qsv` flags. This is intentional and correct — invoking hardware acceleration for a stream copy would do nothing useful and potentially cause issues.
 
-You'll see this reflected in the [View Command](04-Transcode-Workflow.md) output: DoVi files have shorter, simpler commands than typical HDR10 transcodes.
+You'll see this reflected in the [View Command](04-Transcode-Workflow) output: DoVi files have shorter, simpler commands than typical HDR10 transcodes.
 
 ## 7.5 Interlaced Sources — Auto-Deinterlace
 
 Interlaced sources get a **purple highlight** on the Track Info column, and the app automatically inserts a deinterlace filter into the encode pipeline.
-
-[Image: interlaced-purple-highlight.png]
 
 ### What gets added
 
@@ -116,9 +109,7 @@ Both produce progressive output suitable for modern displays. The frame rate dou
 
 ### When the Notice column appears
 
-When any tracks in your selection are interlaced, a **Notice column** appears in the video table to call out the deinterlace behavior. The column disappears automatically when you switch to a file with no interlaced tracks. Hover the cell to see the full notice text if it's truncated.
-
-[Image: interlaced-notice-column.png]
+For an interlaced file, a **Notice** column reading "Interlaced" appears in the video table. It disappears when you switch to a file that isn't.
 
 The notice is informational — there's no checkbox to toggle deinterlace on or off. Interlaced sources will be deinterlaced; that's the right behavior 99% of the time. (Edge cases where you'd want to preserve interlacing — historical archival, broadcast workflows — aren't supported by this app and aren't its target use.)
 
@@ -137,7 +128,7 @@ Modern Blu-rays and streaming content are virtually always progressive, so you'l
 
 What happens when a single source has multiple special-case flags?
 
-**HDR10+ + DoVi (the same file):** Some discs ship with both. DoVi takes precedence — the file is locked to Copy, and HDR10+ metadata also passes through (since the whole video stream is copied). The amber highlight wins over the blue.
+**HDR10+ + DoVi (the same file):** Some discs ship with both. DoVi takes precedence — the file is locked to Copy, and HDR10+ metadata also passes through (since the whole video stream is copied). The blue highlight shows instead of the amber, but Track Info ends in `[DoVi]` and the Output Format is `copy (DoVi)`.
 
 **HDR + Interlaced:** Theoretically possible but very rare in real-world content. The deinterlace filter is added to the pipeline; the HDR metadata still passes through. The purple highlight shows; HDR is handled silently.
 
@@ -154,14 +145,14 @@ Quick reference for the colored highlights you see in the video panel's Track In
 
 | Color | What it means | App behavior | Your action |
 |---|---|---|---|
-| **Purple** | Interlaced source | Auto-deinterlace added to filter chain (yadif_cuda or vpp_qsv) | None — handled automatically |
+| **Purple** | Interlaced source | Deinterlaced automatically (yadif_cuda or vpp_qsv) | None — handled automatically |
 | **Amber** | Dolby Vision detected | Format locked to Copy; hardware acceleration bypassed | Decide if you want to keep DoVi (default) or strip it externally for smaller files |
 | **Blue** | HDR10+ detected | Standard transcode; HDR10 base layer preserved; HDR10+ dynamic metadata lost | Heads-up only; consider remux-only if HDR10+ preservation matters |
 | *(none)* | HDR10 (or SDR) | Standard transcode; HDR10 metadata passes through | None |
 
-These indicators carry through both Remux and Transcode modes. In Remux they're informational only (since remux always copies the video). In Transcode they reflect the actual behavior change the app applies for each case.
+These indicators appear in Transcode only. Remux always copies the video, so nothing is lost there.
 
 ## What's Next
 
-- **[Logging & Troubleshooting](08-Logging-and-Troubleshooting.md)** — When a special-case file produces unexpected output, the logs are the first stop.
-- **[Encode Preferences](06c-Preferences-Encode.md)** — Why `-profile:v main10` matters for HDR10 sources, and how the CommandBuilder uses your quality flags.
+- **[Logging & Troubleshooting](08-Logging-and-Troubleshooting)** — When a special-case file produces unexpected output, the logs are the first stop.
+- **[Encode Preferences](06c-Preferences-Encode)** — The quality settings your encodes use.

@@ -329,27 +329,19 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.Column="0"
-                                   Text="MKVMerge Defaults"
-                                   Style="{StaticResource PrefLabel}"  Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="0" Grid.Column="1"
-                                   x:Name="TbxMKVMergeDefaults"
-                                   VerticalContentAlignment="Center"   Margin="0,8,0,8" Padding="6,4"/>
-
-                        <TextBlock Grid.Row="1" Grid.Column="0"
                                    Text="MKVMerge Options"
                                    Style="{StaticResource PrefLabel}"  Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="1" Grid.Column="1"
+                        <TextBox   Grid.Row="0" Grid.Column="1"
                                    x:Name="TbxMKVMergeOptions"
                                    VerticalContentAlignment="Center"   Margin="0,8,0,8" Padding="6,4"/>
 
-                        <TextBlock Grid.Row="2" Grid.Column="0"
+                        <TextBlock Grid.Row="1" Grid.Column="0"
                                    Text="RoboCopy Defaults"
                                    Style="{StaticResource PrefLabel}"  Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="2" Grid.Column="1"
+                        <TextBox   Grid.Row="1" Grid.Column="1"
                                    x:Name="TbxRoboCopyDefaults"
                                    VerticalContentAlignment="Center"   Margin="0,8,0,8" Padding="6,4"/>
                     </Grid>
@@ -517,7 +509,7 @@
                                   HorizontalAlignment="Left"
                                   Margin="0,0,0,4"/>
                         <TextBlock Style="{StaticResource HintText}"
-                                   Text="When checked, files without saved settings are transcoded using the defaults above (HEVC output, all audio copied). When unchecked, files without saved settings are robocopied."/>
+                                   Text="When checked, files without saved settings are transcoded using the defaults above (HEVC output, all audio copied). When unchecked, files without saved settings are copied as they are."/>
 
                     </StackPanel>
                 </ScrollViewer>

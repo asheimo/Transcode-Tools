@@ -30,7 +30,7 @@ A typical 1080p Blu-ray rip is 25–40 GB and uses H.264 or VC-1 encoding. Trans
 
 - **Source:** 50–100+ GB HEVC HDR 2160p
 - **After transcode:** 15–30 GB HEVC HDR 2160p
-- **Worth it?** Usually yes — but check for Dolby Vision first ([the app stream-copies DoVi sources](07-HDR-and-Special-Cases.md), so you won't get the savings in those cases).
+- **Worth it?** Usually yes — but check for Dolby Vision first ([the app stream-copies DoVi sources](07-HDR-and-Special-Cases), so you won't get the savings in those cases).
 
 ### Lossless audio tracks on Blu-ray
 
@@ -109,24 +109,24 @@ A simplified flow for deciding what to do with a given file:
 4. **Is it Dolby Vision and DoVi preservation matters?** → Transcode is fine; the app will copy the video automatically. You'll get the audio/subtitle savings without video size reduction.
 5. **Is it HDR10+ and preservation matters?** → Remux only.
 6. **Is it a Blu-ray rip (1080p), 4K UHD, or DVD?** → Transcode. Substantial savings, minimal quality loss.
-7. **Anything else?** → Probably transcode. Use [Test Mode](04-Transcode-Workflow.md) on a representative scene if you want to verify quality first.
+7. **Anything else?** → Probably transcode. Use [Test Mode](04-Transcode-Workflow) on a representative scene if you want to verify quality first.
 
 ## A Note on Test Mode
 
-When in doubt, [Test Mode](04-Transcode-Workflow.md) is your friend. It encodes a 5-minute slice from the 10-minute mark of the source — fast enough to evaluate quickly, long enough to catch most quality issues.
+When in doubt, [Test Mode](04-Transcode-Workflow) is your friend. It encodes a 5-minute slice from the 10-minute mark of the source — fast enough to evaluate quickly, long enough to catch most quality issues.
 
 A good test workflow:
 
 1. Pick a complex scene (lots of motion, dark areas, fine detail) — usually around the 10-minute mark of an action movie or a high-detail establishing shot
 2. Run Test Mode on it
-3. Open both the test output and the source side-by-side in mpv or VLC
+3. Open both the test output and the source side-by-side in your media player
 4. Compare on the actual playback equipment you'll use (your living room TV, not your laptop)
 
 If the test output is acceptable, run the full encode. If not, raise quality (`-cq 17` instead of `19`) and try again.
 
 ## What's Next
 
-- **[Appendix A: Glossary](Appendix-A-Glossary.md)**
-- **[Appendix B: Plex Naming Cheat Sheet](Appendix-B-Plex-Naming.md)**
-- **[Transcode Workflow](04-Transcode-Workflow.md)** — Including Test Mode, audio decisions, and the worked scenarios.
-- **[HDR and Special Cases](07-HDR-and-Special-Cases.md)** — For DoVi/HDR10+ specifics.
+- **[Appendix A: Glossary](Appendix-A-Glossary)**
+- **[Appendix B: Plex Naming Cheat Sheet](Appendix-B-Plex-Naming)**
+- **[Transcode Workflow](04-Transcode-Workflow)** — Including Test Mode, audio decisions, and the worked scenarios.
+- **[HDR and Special Cases](07-HDR-and-Special-Cases)** — For DoVi/HDR10+ specifics.

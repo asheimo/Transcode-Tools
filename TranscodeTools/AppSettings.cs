@@ -68,14 +68,13 @@ public sealed class AppSettings
 
     // ── Default/options strings ──────────────────────────────────────
     // These match the original My.Settings defaults exactly.
-    public string MKVMerge_Defaults       { get; set; } = "";
     public string MKVMerge_Options        { get; set; } = "--no-buttons --no-attachments";
     public string RoboCopy_Defaults       { get; set; } = "/is /njs /ndl /nc /ns";
 
     // ── Transcode behaviour ──────────────────────────────────────────
     // When true, files without a settings file in Transcode mode are
     // automatically built from defaults and run. When false, they are
-    // robocopied, requiring the user to explicitly save settings first.
+    // copied as they are (RunRemux.ProcessFileAsync).
     public bool AlwaysConvertToHevc { get; set; } = true;
 
     // ── GPU vendor selection ─────────────────────────────────────────

@@ -3,7 +3,6 @@
 // ============================================================
 
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -513,6 +512,13 @@ public partial class MainWindow : Window
                         });
                     }
 
+                    if (ShowFolder.HasOwnFiles(folderPath))
+                        showNode.Children.Add(new SeasonNode
+                        {
+                            DisplayName = ShowFolder.OwnFilesLabel,
+                            FolderPath  = folderName,
+                        });
+
                     FolderList.Items.Add(showNode);
                 }
                 else
@@ -552,13 +558,11 @@ public partial class MainWindow : Window
     }
 
     // ── Title Case Correction ─────────────────────────────────────────
-    // Applies ToTitleCase to the title portion of each movie folder name
-    // (split on last dash, title case the left side, preserve the right).
-    // Acronyms in the user-defined list are restored after ToTitleCase.
+    // Proposes the title-cased name (TitleCase) of each movie folder whose
+    // name differs from it.
     // A summary dialog lets the user review and selectively apply renames.
     private void ApplyTitleCaseCorrections(string rootPath, List<FolderNode> movieNodes)
     {
-        var ti       = new CultureInfo("en-US").TextInfo;
         var acronyms = AppSettings.Instance.TitleCaseAcronyms;
 
         // Build list of proposed renames
@@ -567,7 +571,7 @@ public partial class MainWindow : Window
         foreach (var node in movieNodes)
         {
             var folderName = node.FolderPath; // FolderPath == folder name for movies
-            var corrected  = ApplyTitleCaseToFolderName(folderName, ti, acronyms);
+            var corrected  = TitleCase.Apply(folderName, acronyms);
 
             if (!corrected.Equals(folderName, StringComparison.Ordinal))
                 proposals.Add((node, folderName, corrected));
@@ -586,7 +590,6 @@ public partial class MainWindow : Window
     // No dialog — runs automatically on folder load.
     private void ApplySubfolderTitleCase(string rootPath)
     {
-        var ti       = new CultureInfo("en-US").TextInfo;
         var acronyms = AppSettings.Instance.TitleCaseAcronyms;
 
         var topFolders = Directory.GetDirectories(rootPath)
@@ -605,7 +608,7 @@ public partial class MainWindow : Window
                 var oldName = Path.GetFileName(subPath);
                 if (oldName == null) continue;
 
-                var newName = ApplyTitleCaseToFolderName(oldName, ti, acronyms);
+                var newName = TitleCase.Apply(oldName, acronyms);
                 if (newName.Equals(oldName, StringComparison.Ordinal)) continue;
 
                 var oldPath = subPath;
@@ -668,13 +671,11 @@ public partial class MainWindow : Window
     }
 
     // Silently applies title case to .mkv filenames within a folder on selection.
-    // Skips:
-    //   - The main title file (no category suffix) in movie folders
-    //   - Episode files matching S##E## pattern
+    // A movie folder's main title file takes the folder's spelling
+    // (TitleCase.ApplyToMovieFile). Skips episode files (S##E## pattern).
     // Renames matching settings records via RenameSettingsFiles.
     private void ApplyFileTitleCase(string fullFolderPath, string folderPath, bool isTvSeason)
     {
-        var ti       = new CultureInfo("en-US").TextInfo;
         var acronyms = AppSettings.Instance.TitleCaseAcronyms;
         var rootPath = _inputDirectory;
 
@@ -692,13 +693,15 @@ public partial class MainWindow : Window
             var hasCategory = lastDash > 0 &&
                               KnownCategories.Contains(nameNoExt.Substring(lastDash + 1));
 
-            // Skip main title files in movie folders (no category = main title)
-            if (!isTvSeason && !hasCategory) continue;
+            // In a movie folder, no category = main title
+            var isMainTitle = !isTvSeason && !hasCategory;
 
             // Skip TV episode files (S01E01 pattern)
             if (EpisodePattern.IsMatch(nameNoExt)) continue;
 
-            var newNameNoExt = ApplyTitleCaseToFolderName(nameNoExt, ti, acronyms);
+            var newNameNoExt = isMainTitle
+                ? TitleCase.ApplyToMovieFile(nameNoExt, folderPath, acronyms)
+                : TitleCase.Apply(nameNoExt, acronyms);
             if (newNameNoExt.Equals(nameNoExt, StringComparison.Ordinal)) continue;
 
             var newFileName = newNameNoExt + ".mkv";
@@ -725,62 +728,6 @@ public partial class MainWindow : Window
             }
             catch { /* Best effort — skip files we can't rename */ }
         }
-    }
-
-    // Plex tags such as {tmdb-9334} and {edition-Extended}: left exactly as
-    // written by title case, since Plex reads them as typed.
-    private static readonly Regex PlexTag = new(@"\{[^{}]*\}", RegexOptions.Compiled);
-
-    // Stands in for a Plex tag while the rest of the name is title cased.
-    // A private-use character: case changes leave it alone.
-    private const char TagMark = '\uE000';
-
-    // Applies ToTitleCase to the title portion of a folder name.
-    // Splits on the last dash to preserve category labels (e.g. "-featurette").
-    // Restores acronyms that ToTitleCase would mangle. Plex tags in braces
-    // are lifted out first and put back unchanged, so a dash inside one
-    // ({tmdb-9334}) is never taken for the category dash.
-    private static string ApplyTitleCaseToFolderName(
-        string name, TextInfo ti, List<string> acronyms)
-    {
-        var tags = PlexTag.Matches(name).Select(m => m.Value).ToList();
-        name = PlexTag.Replace(name, TagMark.ToString());
-
-        // Split on last dash — preserve label if it's a known category
-        // For folder names we don't strip categories, but we do preserve
-        // anything after the last dash as-is.
-        var lastDash = name.LastIndexOf('-');
-        string titlePart, labelPart;
-
-        if (lastDash > 0)
-        {
-            titlePart = name.Substring(0, lastDash);
-            labelPart = name.Substring(lastDash); // includes the dash
-        }
-        else
-        {
-            titlePart = name;
-            labelPart = "";
-        }
-
-        var corrected = ti.ToTitleCase(titlePart.ToLower());
-
-        // Restore acronyms — ToTitleCase will have title-cased them
-        foreach (var acronym in acronyms)
-        {
-            // Replace title-cased version back with the correct form
-            var titleCased = ti.ToTitleCase(acronym.ToLower());
-            corrected = Regex.Replace(corrected, Regex.Escape(titleCased),
-                acronym, RegexOptions.IgnoreCase);
-        }
-
-        var result = corrected + labelPart;
-        foreach (var tag in tags)
-        {
-            var at = result.IndexOf(TagMark);
-            result = result[..at] + tag + result[(at + 1)..];
-        }
-        return result;
     }
 
     // Shows the title case summary dialog with per-item checkboxes.
@@ -998,12 +945,7 @@ public partial class MainWindow : Window
                     var video = probe.RemuxVideo.FirstOrDefault();
                     if (video == null) continue;
 
-                    // Parse height from resolution string e.g. "1920x1080"
-                    var resParts = video.Resolution.Split('x');
-                    if (resParts.Length < 2 ||
-                        !int.TryParse(resParts[1], out var height)) continue;
-
-                    var label = DeriveResolutionLabel(height);
+                    var label = DeriveResolutionLabel(video.Resolution);
                     if (string.IsNullOrEmpty(label)) continue;
 
                     // If verifying always and resolution already matches, skip
@@ -1088,16 +1030,28 @@ public partial class MainWindow : Window
         }
     }
 
-    // Maps ffprobe pixel height to a resolution label string.
-    private static string DeriveResolutionLabel(int height) => height switch
+    // The label for an ffprobe resolution ("1920x1080"), or "" for none.
+    // Width counts as well as height, since a film stored without its black
+    // bars has fewer lines than its disc: 1920x800 is 1080p (Andy,
+    // 2026-12-15). The widths are a little under 3840, 1920 and 1280, for
+    // one trimmed at the sides. DVD sizes share a width, so go by height.
+    private static string DeriveResolutionLabel(string resolution)
     {
-        >= 2160 => "2160p",
-        >= 1080 => "1080p",
-        >= 720  => "720p",
-        >= 576  => "576p",
-        >= 480  => "480p",
-        _       => ""
-    };
+        var parts = resolution.Split('x');
+        if (parts.Length != 2 ||
+            !int.TryParse(parts[0], out var width) ||
+            !int.TryParse(parts[1], out var height)) return "";
+
+        return (width, height) switch
+        {
+            ( >= 3000, _) or (_, >= 2160) => "2160p",
+            ( >= 1800, _) or (_, >= 1080) => "1080p",
+            ( >= 1200, _) or (_, >= 720)  => "720p",
+            (_, >= 576)                   => "576p",
+            (_, >= 480)                   => "480p",
+            _                             => "",
+        };
+    }
 
     // Searches FileTree.Items for a FileLeafNode matching the given filename.
     // Checks root-level leaves first, then children of FileGroupNodes.
@@ -1180,8 +1134,7 @@ public partial class MainWindow : Window
 
         var fullFolderPath = Path.Combine(_inputDirectory, folderPath);
 
-        // Silently apply title case to extra/featurette/deleted .mkv files
-        // before building the tree so the corrected names are displayed.
+        // Silently apply title case to the folder's .mkv files before building the tree so the corrected names are displayed.
         if (!_isTranscodeMode && AppSettings.Instance.TitleCaseEnabled)
             ApplyFileTitleCase(fullFolderPath, folderPath, isTvSeason);
 
@@ -1404,10 +1357,13 @@ public partial class MainWindow : Window
             var burnEnabled = !(TranscodeVideoTracks.FirstOrDefault()?.HasDoVi == true) &&
                               !AppSettings.Instance.GpuVendor.Equals(
                                   "Intel", StringComparison.OrdinalIgnoreCase);
-            foreach (var t in TranscodeSubtitleTracks)
+            if (!burnEnabled)
             {
-                t.BurnEnabled = burnEnabled;
-                if (!burnEnabled) t.Burn = false;
+                foreach (var t in TranscodeSubtitleTracks)
+                {
+                    t.BurnEnabled = false;
+                    t.Burn        = false;
+                }
             }
 
             RefreshVideoWarningColumn();
@@ -2227,10 +2183,7 @@ public partial class MainWindow : Window
             var video = probe.RemuxVideo.FirstOrDefault();
             if (video == null) return;
 
-            var resParts = video.Resolution.Split('x');
-            if (resParts.Length < 2 || !int.TryParse(resParts[1], out var height)) return;
-
-            var label = DeriveResolutionLabel(height);
+            var label = DeriveResolutionLabel(video.Resolution);
             if (string.IsNullOrEmpty(label)) return;
 
             var nameNoExt    = Path.GetFileNameWithoutExtension(leaf.FileName);

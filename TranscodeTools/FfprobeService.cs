@@ -288,6 +288,7 @@ public static class FfprobeService
             OriginalTrackIndex = index,
             CodecName      = codec,
             PixelFormat    = pixFmt,
+            SourceHeight   = height,
             ColorPrimaries = colorPrimaries,
             ColorTransfer  = colorTransfer,
             ColorSpace     = colorSpace,
@@ -395,6 +396,13 @@ public static class FfprobeService
         };
     }
 
+    // Subtitle formats stored as pictures. Only these can be burned: ffmpeg's
+    // overlay draws nothing for a text subtitle, and gives no error.
+    private static readonly HashSet<string> PictureSubtitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub",
+    };
+
     private static TranscodeSubtitleTrack ParseTranscodeSubtitle(JsonNode s, int index)
     {
         var disposition = s["disposition"];
@@ -409,7 +417,8 @@ public static class FfprobeService
             FrameCount = GetNumberOfFrames(s),
             IsDefault  = disposition?["default"]?.GetValue<int>() == 1,
             IsForced   = disposition?["forced"]?.GetValue<int>()  == 1,
-            Burn       = false   // user sets this manually
+            Burn       = false,  // user sets this manually
+            BurnEnabled = PictureSubtitles.Contains(codec)
         };
     }
 

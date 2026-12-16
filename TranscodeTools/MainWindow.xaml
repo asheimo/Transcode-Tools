@@ -833,6 +833,8 @@
                                             <DataTemplate>
                                                 <CheckBox IsChecked="{Binding Burn}"
                                                           IsEnabled="{Binding BurnEnabled}"
+                                                          ToolTip="Draws the subtitle into the picture. Needs an NVIDIA GPU and a picture subtitle (PGS or VOBSUB); not available for text subtitles or Dolby Vision files."
+                                                          ToolTipService.ShowOnDisabled="True"
                                                           Click="BurnSubtitle_Click"/>
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>

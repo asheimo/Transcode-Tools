@@ -7,8 +7,10 @@
 //   - Populate the TreeView with folders (and optionally files)
 //     from the input directory
 //   - Process checked items when Start is clicked:
-//       * Files with a .txt settings file → run the saved command
-//       * Files without a settings file   → run Robocopy to copy
+//       * Files with a settings record → run the command built from it
+//       * Files without one → Remux copies them (robocopy); Transcode
+//         runs from defaults, or copies them when Always Convert to
+//         HEVC is off
 //     Each file is written to <Output>\Processing\ and moved into
 //     place only when it finishes cleanly; output files that already
 //     exist are asked about once, at Start
@@ -431,6 +433,11 @@ public partial class RunRemux : Window
                         showItem.Items.Add(seasonItem);
                     }
 
+                    if (ShowFolder.HasOwnFiles(folderPath))
+                        showItem.Items.Add(BuildFolderTreeItem(
+                            new RunFolderNode { FolderName = folderName },
+                            folderName, ShowFolder.OwnFilesLabel, showFiles));
+
                     FolderTree.Items.Add(showItem);
                 }
                 else
@@ -541,7 +548,7 @@ public partial class RunRemux : Window
         new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E53935"));
 
     // Reads the settings record of every file in the Input folder's
-    // selectable folders (movie folders and season folders) and returns
+    // selectable folders (movie, show and season folders) and returns
     // the files whose record blocks them, with the reason. Records only:
     // no ffprobe, so this stays quick.
     private Dictionary<string, string> FindBlockedFiles()
@@ -553,6 +560,7 @@ public partial class RunRemux : Window
                 .Where(path => !ExcludedFolders.Contains(Path.GetFileName(path)))
                 .SelectMany(path => Directory.GetDirectories(path) is { Length: > 0 } seasons
                     ? seasons.Select(season => Path.Combine(Path.GetFileName(path), Path.GetFileName(season)))
+                             .Append(Path.GetFileName(path))
                     : [Path.GetFileName(path)]);
 
             foreach (var folder in selectable)
@@ -1142,10 +1150,11 @@ public partial class RunRemux : Window
     }
 
     // ── Process a single file ─────────────────────────────────────────
-    // Checks for a settings .txt file. If found, runs the saved command.
-    // Remux — no settings file: robocopy the file as-is.
-    // Transcode — no settings file: probe with ffprobe and run a command
-    // built from defaults (not saved).
+    // A file with a settings record runs the command built from it. With
+    // no record, Remux copies the file as it is (robocopy); Transcode runs
+    // a command built from defaults (not saved), or copies the file too
+    // when Always Convert to HEVC is off. A Test Mode file is always
+    // encoded, since that is what it was ticked for.
     //
     // Every file is written to <Output>\Processing\<folder>\ and moved to
     // <Output>\<folder>\ only when it finishes cleanly, so a cancelled or
@@ -1219,10 +1228,9 @@ public partial class RunRemux : Window
 
             var inputFile = Path.Combine(_inputDirectory, file.FolderName, file.FileName);
 
-            if (File.Exists(settingsFile) || _isTranscodeMode)
+            var encodeFromDefaults = _isTranscodeMode && (settings.AlwaysConvertToHevc || _testMode);
+            if (File.Exists(settingsFile) || encodeFromDefaults)
             {
-                // A settings record gives the command; Transcode with no
-                // record runs from defaults (not saved).
                 if (await BuildCommandAsync(settingsFile, inputFile, stagePath,
                                             ffmpegVerboseLogging, mkvMergeVerbose, LogLine) is not { } command)
                     return;
@@ -1245,7 +1253,7 @@ public partial class RunRemux : Window
             }
             else
             {
-                // Remux: no settings file — robocopy into the staging folder.
+                // No settings record — robocopy into the staging folder.
                 var sourceFolder = Path.Combine(_inputDirectory, file.FolderName);
                 var stageFolder  = Path.GetDirectoryName(stagePath)!;
                 var robocopyArgs = $"\"{sourceFolder}\" \"{stageFolder}\" \"{file.FileName}\" " +

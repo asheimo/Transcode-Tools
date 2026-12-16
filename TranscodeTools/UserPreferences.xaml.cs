@@ -41,7 +41,6 @@ public partial class UserPreferences : Window
         List<LookupSourceSetting> LookupSources,
         List<MultiSeasonShow> MultiSeasonShows,
         int    RipDiscsAtOnce,
-        string MKVMerge_Defaults,
         string MKVMerge_Options,
         string RoboCopy_Defaults,
         bool   AlwaysConvertToHevc,
@@ -84,7 +83,6 @@ public partial class UserPreferences : Window
             s.LookupSources.Select(x => x.Copy()).ToList(),
             s.MultiSeasonShows.Select(x => x.Copy()).ToList(),
             s.RipDiscsAtOnce,
-            s.MKVMerge_Defaults,
             s.MKVMerge_Options,
             s.RoboCopy_Defaults,
             s.AlwaysConvertToHevc,
@@ -184,7 +182,6 @@ public partial class UserPreferences : Window
         ChkAlwaysConvertToHevc.IsChecked = s.AlwaysConvertToHevc;
 
         // Remux tab
-        TbxMKVMergeDefaults.Text = s.MKVMerge_Defaults;
         TbxMKVMergeOptions.Text  = s.MKVMerge_Options;
         TbxRoboCopyDefaults.Text = s.RoboCopy_Defaults;
 
@@ -251,7 +248,6 @@ public partial class UserPreferences : Window
         s.AlwaysConvertToHevc   = ChkAlwaysConvertToHevc.IsChecked == true;
 
         // Remux
-        s.MKVMerge_Defaults = TbxMKVMergeDefaults.Text;
         s.MKVMerge_Options  = TbxMKVMergeOptions.Text;
         s.RoboCopy_Defaults = TbxRoboCopyDefaults.Text;
 
@@ -304,7 +300,6 @@ public partial class UserPreferences : Window
         s.LookupSources           = _snapshot.LookupSources.Select(x => x.Copy()).ToList();
         s.MultiSeasonShows        = _snapshot.MultiSeasonShows.Select(x => x.Copy()).ToList();
         s.RipDiscsAtOnce          = _snapshot.RipDiscsAtOnce;
-        s.MKVMerge_Defaults       = _snapshot.MKVMerge_Defaults;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;
         s.RoboCopy_Defaults       = _snapshot.RoboCopy_Defaults;
         s.AlwaysConvertToHevc     = _snapshot.AlwaysConvertToHevc;

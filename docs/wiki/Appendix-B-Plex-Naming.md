@@ -37,7 +37,7 @@ Common resolution suffixes:
 - `-1080p` — 1080 lines (Full HD)
 - `-2160p` — 2160 lines (4K UHD)
 
-Transcode Tools' [Auto-Append Resolution](05-File-Name-Corrections.md) feature adds these automatically when missing.
+Transcode Tools' [Auto-Append Resolution](05-File-Name-Corrections) feature adds these automatically when missing.
 
 ### With editions
 
@@ -54,6 +54,17 @@ Edition tags come **before** the resolution suffix:
 ```
 The Abyss (1989) {edition-Director's Cut}-1080p.mkv
 ```
+
+### With a TMDB or TheTVDB ID
+
+An ID in braces tells Plex exactly which movie or show it is. [Rip](02b-Rip-Find-Name-and-Rip) adds it for you:
+
+```
+The Abyss (1989) {tmdb-2756}\
+  The Abyss (1989) {tmdb-2756} {edition-Director's Cut}-1080p.mkv
+```
+
+For a TV show, it goes on the show's folder only.
 
 ### Common movie examples
 
@@ -110,7 +121,7 @@ Battlestar Galactica (2003)\
 - `Season 10`
 - `Season 23`
 
-`Season 1` (without leading zero) also works in Plex but Transcode Tools' detection is most reliable with the two-digit form.
+`Season 1` (without leading zero) also works.
 
 For specials, use `Season 00`:
 
@@ -122,7 +133,7 @@ Breaking Bad\
 
 ### Episode files
 
-Use the format `Show Name - SXXEYY` where `XX` is the season number and `YY` is the episode number, both two digits:
+Use the format `Show Name - SXXEYY` where `XX` is the season number and `YY` is the episode number, both two digits. Lowercase works too, and you can add the episode's title after it, as Rip does (`s01e01 - Pilot`):
 
 ```
 Breaking Bad - S01E01.mkv
@@ -170,6 +181,7 @@ Transcode Tools recognizes (and Plex matches):
 | `-deleted` | Deleted scenes |
 | `-behindthescenes` | On-set footage, behind-the-scenes documentaries |
 | `-interview` | Cast/crew interviews |
+| `-scene` | Scenes from the movie or show |
 | `-short` | Short films included on the disc |
 | `-other` | Anything that doesn't fit the above |
 
@@ -206,7 +218,7 @@ The app uses a `(YYYY)` parenthesized year tag in folder and filename for movies
 1. **Disambiguation.** Multiple movies share names — *Dune (1984)* and *Dune (2021)* are distinct films. The year is what tells the metadata scraper which one you have.
 2. **Reliability.** Year-tagged matches are far less likely to scrape to the wrong movie.
 
-Transcode Tools' [Missing Year Detection](05-File-Name-Corrections.md) flags folders and main title files missing year tags with an amber ⚠ icon.
+Transcode Tools' [Missing Year Detection](05-File-Name-Corrections) flags folders and main title files missing year tags with an amber ⚠ icon.
 
 ### What format the app accepts
 
@@ -226,7 +238,7 @@ Rename to the parenthesized form to clear the warning.
 
 Folder and main-title file names should be in title case — "The Lord of the Rings" not "the lord of the rings."
 
-[Title Case Correction](05-File-Name-Corrections.md) handles this automatically with a review dialog. Names you don't want title-cased (acronyms, stylized titles like WarGames or eXistenZ) go in the [Acronym List](06d-Preferences-File-Names.md).
+[Title Case Correction](05-File-Name-Corrections) handles this automatically with a review dialog. Names you don't want title-cased (acronyms, stylized titles like WarGames or eXistenZ) go in the [Acronym List](06d-Preferences-File-Management).
 
 ## Quick Cheat Sheet
 
@@ -243,6 +255,6 @@ Folder and main-title file names should be in title case — "The Lord of the Ri
 
 ## What's Next
 
-- **[Appendix A: Glossary](Appendix-A-Glossary.md)**
-- **[Appendix C: Recommended Source Quality](Appendix-C-Source-Quality.md)**
-- **[File Name Corrections](05-File-Name-Corrections.md)** — How the app helps enforce these conventions.
+- **[Appendix A: Glossary](Appendix-A-Glossary)**
+- **[Appendix C: Recommended Source Quality](Appendix-C-Source-Quality)**
+- **[File Name Corrections](05-File-Name-Corrections)** — How the app helps enforce these conventions.

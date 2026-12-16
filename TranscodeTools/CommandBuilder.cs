@@ -94,7 +94,6 @@ public static class CommandBuilder
 
         // ── Audio track list ──────────────────────────────────────────
         // "--audio-tracks 1,3,2" tells mkvmerge which audio streams to include.
-        // The order here reflects the current ListView order (after any drag reorder).
         var audioIndexes = selectedAudio.Select(t => t.OriginalTrackIndex.ToString());
         sb.Append($" --audio-tracks {string.Join(",", audioIndexes)}");
 
@@ -125,16 +124,17 @@ public static class CommandBuilder
         }
 
         // ── Track order ───────────────────────────────────────────────
-        // If the user has reordered audio tracks via drag and drop, we need
-        // to tell mkvmerge the physical output order using --track-order.
+        // If the user has reordered audio or subtitle tracks via drag and
+        // drop, we need to tell mkvmerge the physical output order using
+        // --track-order; it ignores the order of the lists above.
         // Format: --track-order 0:0,0:2,0:1,0:3,...
         // (all from file 0, in the order the user arranged them)
         //
-        // We only add this if the audio is NOT in ascending index order,
-        // matching the original app's IsAlphabaticOrder check.
-        // This avoids cluttering the command for the common case where
-        // the user hasn't reordered anything.
-        if (!IsAscendingOrder(selectedAudio.Select(t => t.OriginalTrackIndex)))
+        // We only add this if either is NOT in ascending index order, to
+        // avoid cluttering the command for the common case where the user
+        // hasn't reordered anything.
+        if (!IsAscendingOrder(selectedAudio.Select(t => t.OriginalTrackIndex)) ||
+            !IsAscendingOrder(selectedSubtitles.Select(t => t.OriginalTrackIndex)))
         {
             // Video is always first (0:0), then audio in user order, then subtitles
             var trackOrderParts = new List<string> { "0:0" };
@@ -453,13 +453,15 @@ public static class CommandBuilder
             // does not support p010le input so the encoder handles promotion.
             //
             // Filter chain stages:
-            //   1. [0:v] → scale_cuda=format=yuv420p → [main]
+            //   1. [0:v] → yadif_cuda (interlaced only), scale_cuda=format=yuv420p → [main]
             //   2. [0:s:N] → fps,format=yuva420p,hwupload_cuda → [sub]
             //   3. [main][sub] → overlay_cuda → [vout]
             var filterParts = new List<string>();
 
-            // Stage 1: scale_cuda — convert to yuv420p for overlay_cuda compatibility
-            filterParts.Add("[0:v]scale_cuda=format=yuv420p[main]");
+            // Stage 1: deinterlace when needed, as on the non-burn path, then
+            // scale_cuda — convert to yuv420p for overlay_cuda compatibility
+            var deinterlace = isInterlaced ? "yadif_cuda=mode=1," : "";
+            filterParts.Add($"[0:v]{deinterlace}scale_cuda=format=yuv420p[main]");
 
             // Stage 2: PGS subtitle — CPU decode, format convert, upload to GPU
             var fps = video?.FrameRate ?? "24000/1001";
@@ -526,12 +528,7 @@ public static class CommandBuilder
         // via its own encoder and does not hit this bug.
         if (!useIntel && useHevc && hasBurn)
         {
-            var srcHeight = 0;
-            var res = video?.Resolution ?? "";
-            var xIdx = res.IndexOf('x');
-            if (xIdx > 0)
-                int.TryParse(res.Substring(xIdx + 1), out srcHeight);
-
+            var srcHeight = video?.SourceHeight ?? 0;
             if (srcHeight > 0)
             {
                 var vPad = (16 - srcHeight % 16) % 16;

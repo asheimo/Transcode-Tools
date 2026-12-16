@@ -1,10 +1,10 @@
 # Part 2: Concepts
 
-The Quick Start got you through the workflow once. This page explains *why* the app is shaped the way it is — the folder model, what those `.txt` settings files actually do, the difference between Remux and Transcode at a deeper level, and what hardware acceleration is doing for you. Read this once and the rest of the guide makes a lot more sense.
+The Quick Start got you through the workflow once. This page explains *why* the app is shaped the way it is — the folder model, what the settings files actually do, the difference between Remux and Transcode at a deeper level, and what hardware acceleration is doing for you. Read this once and the rest of the guide makes a lot more sense.
 
 ## 2.1 The Folder Model
 
-Transcode Tools is built around two folders: an **input directory** and an **output directory**. Almost every operation in the app is some variant of "read from input, do work, write to output."
+Remux and Transcode are built around two folders: an **input directory** and an **output directory**. Almost every operation in the app is some variant of "read from input, do work, write to output." (Rip has a Backup Directory in place of the input; see [Back Up and Play a Disc](02a-Rip-Backup-and-Play).)
 
 ### What the input directory expects
 
@@ -43,29 +43,31 @@ D:\MyRips\
       Breaking Bad - S02E01.mkv
 ```
 
-The app detects this hierarchy automatically — when it sees `Season XX` subfolders, it treats the parent as a TV show and shows the seasons in the file tree. Movies don't need any of that; just `Title (Year)\Title (Year).mkv` and you're set.
+The app detects this automatically — any folder with subfolders in it is treated as a TV show, and its subfolders are listed as seasons. Movies don't need any of that; just `Title (Year)\Title (Year).mkv` and you're set.
 
 ### Plex naming, briefly
 
 The app assumes you've named your files using Plex naming conventions (or close to them). This is what enables Plex, Jellyfin, Emby, and similar media servers to look up your files in online databases and pull down posters, descriptions, and metadata.
 
-The short version: movies are `Title (Year)`, TV episodes are `Show - SXXEYY`, and resolution suffixes (`-1080p`, `-2160p`) help when you have multiple versions of the same title.
+The short version: movies are `Title (Year)`, TV episodes are `Show - SXXEYY` (Rip adds the year and the episode's title), and resolution suffixes (`-1080p`, `-2160p`) help when you have multiple versions of the same title.
 
 For the full reference, see Plex's official docs:
 - [Plex: Movie naming](https://support.plex.tv/articles/naming-and-organizing-your-movie-media-files/)
 - [Plex: TV show naming](https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/)
 
-If your existing files don't match these conventions, the app's [File Name Corrections](05-File-Name-Corrections.md) features (Part 5) will help you get there.
+If your existing files don't match these conventions, the app's [File Name Corrections](05-File-Name-Corrections) features (Part 5) will help you get there.
 
 ## 2.2 Settings Files
 
-Every time you save settings for a file in the app, a `.txt` file gets written to disk. Understanding these files makes a lot of confusing things click into place.
+Every time you save settings for a file in the app, a small settings file gets written to disk. Understanding these files makes a lot of confusing things click into place.
 
 ### What's actually in a settings file
 
-A settings file is a single line of text — the exact command-line invocation that will be run when you click "Run." Nothing fancy: it's the same `mkvmerge ...` or `ffmpeg ...` command you could type into a terminal yourself, with all your track choices, audio settings, and filters baked in.
+A settings file holds the choices you made for one file: which tracks to keep, in what order, and how to convert them. It is plain text in JSON format.
 
-When you click **Run Remux** or **Run Transcode**, the app finds the matching settings file and executes its command. That's the whole pipeline.
+The command itself is not saved. When you run the file, the app builds the `mkvmerge` or `ffmpeg` command from your choices, the folders selected at the time, and the tool paths in Preferences. So you can change the Output Directory, or move a tool, without saving your files again. **View Command** shows the command.
+
+Older versions of the app saved finished commands in `.txt` files. Those are no longer used. If the app finds any when you choose an input folder, it offers to delete them.
 
 ### Where settings files live
 
@@ -75,34 +77,34 @@ Settings files are stored alongside your source files, in a subfolder of the inp
 D:\MyRips\
   Remux\                                ← created when you save remux settings
     Beetlejuice (1988)\
-      Beetlejuice (1988).txt
+      Beetlejuice (1988).json
   Transcode\                            ← created when you save transcode settings
     Beetlejuice (1988)\
-      Beetlejuice (1988).txt
+      Beetlejuice (1988).json
   Beetlejuice (1988)\
     Beetlejuice (1988).mkv              ← your actual source file
 ```
 
 Two important consequences of this:
 
-- **Remux and Transcode have separate settings.** The same movie can have a remux command and a transcode command saved at the same time, in different folders.
+- **Remux and Transcode have separate settings.** The same movie can have remux settings and transcode settings saved at the same time, in different folders.
 - **Settings travel with the input folder.** If you move your input directory, the settings come along. If you reopen the same input directory next week, your saved settings reload automatically.
 
 ### Green titles vs untouched files
 
-When a file has a saved settings file, its title in the right pane shows in **green**. When it doesn't, the title is in the default color.
+When a file has saved settings, its title in the right pane has a **green** background.
 
-This matters for runs: when you click **Run Remux** or **Run Transcode**, files *with* settings get processed using their saved command, and files *without* settings get processed using the app's defaults (or simply copied through, in the case of remux). You don't need to save settings for every file — you only save settings when you want to override the default behavior.
+A **red** background means the saved settings can't be used until you save them again. Point at the file to see why: for example, they were saved for an NVIDIA GPU and you've since switched to Intel.
+
+This matters for runs: when you click **Run Remux** or **Run Transcode**, files *with* settings get processed using them. Files *without* settings are copied as they are in Remux, and transcoded with the defaults in Transcode. (Turn off [Always Convert to HEVC](06c-Preferences-Encode) and Transcode copies them too.) You don't need to save settings for every file — you only save settings when you want to override the default behavior.
 
 ### Editing, deleting, regenerating
 
 You don't usually need to touch the settings files directly. The normal workflow is:
 
-- **To edit:** select the file in the app, change settings, click Save again. The file is overwritten.
-- **To delete:** right-click the file in the right pane and choose the delete-settings option. You'll get a confirmation prompt before anything is removed. (Or just delete the `.txt` file from disk if you'd rather.)
-- **To regenerate:** delete the saved settings file, change anything in the UI, save again.
-
-If you're feeling brave, you can edit the `.txt` directly — it's just a command line — but that's an expert move and not something the Quick Start audience needs to think about.
+- **To edit:** select the file in the app, change settings, click Save again and confirm the overwrite.
+- **To delete:** right-click the file in the right pane and choose **Delete Settings File**. You'll be asked to confirm.
+- **To find them on disk:** right-click the file and choose **Open Settings Folder**.
 
 ## 2.3 Remux vs Transcode
 
@@ -116,11 +118,11 @@ What you can change in a remux:
 
 - Which audio tracks are included, and in what order
 - Which subtitle tracks are included, and in what order
-- The Default and Forced flags on each track
 - Subtitle track titles (the human-readable name, like "English [SDH]")
 
 What you *can't* change in a remux:
 
+- The Default and Forced flags. Each track keeps the ones it came with
 - The video itself — resolution, codec, bitrate, file size of the video stream
 - Audio formats (you can pick which AAC track to keep, but you can't convert AC3 to AAC)
 
@@ -169,7 +171,7 @@ You open Transcode Tools, set the input directory to `D:\Rips`, set the output t
 - Audio: English Atmos (track 0), English commentary (track 1)
 - Subtitles: English (full), English forced
 
-You save the settings (creates `D:\Rips\Remux\Dune (2021)\Dune (2021).txt`), run the remux, and end up with:
+You save the settings (creates `D:\Rips\Remux\Dune (2021)\Dune (2021).json`), run the remux, and end up with:
 
 `D:\Remuxed\Dune (2021)\Dune (2021).mkv` (~76 GB — barely smaller, because remux just dropped some unused audio/subtitle tracks; the video itself is unchanged)
 
@@ -182,7 +184,7 @@ Input: `D:\Remuxed\Dune (2021)\Dune (2021).mkv` (the file you just made)
 You set Transcode Tools to Transcode mode, point input at `D:\Remuxed`, output at `D:\Library\Movies`, click Dune, and:
 
 - Video: HEVC at the default NVENC settings (preset p5, cq 19, etc.)
-- Audio: English Atmos → re-encode to EAC3 at 640 kbps; English commentary → keep as-is
+- Audio: English Atmos → click **+** to add an EAC3 640 kbps copy, then uncheck the original; English commentary → keep as-is
 - Subtitles: don't burn anything (the forced track is just optional captions for alien dialogue)
 
 Save settings, run transcode, and end up with:
@@ -221,20 +223,20 @@ The main thing to understand is the **speed vs. quality vs. file size** triangle
 
 For most people, NVENC and QSV are the right call. The quality difference vs. CPU encoding exists but is small, and the speed difference is enormous (a 2-hour movie in 10 minutes vs. 90 minutes). Disk space savings are more than enough to justify having a media library at all.
 
-The settings the app ships with (`-preset p5 -cq 19 -spatial-aq 1 -aq-strength 10` for NVENC; `-global_quality 23 -scenario 3` and friends for QSV) are tuned through pixel-level testing on real source material. They give you the best practical output your hardware can produce. You can override them in [User Preferences](06-User-Preferences.md) if you want, but the defaults are a good place to stay.
+The settings the app ships with (`-preset p5 -cq 19 -spatial-aq 1 -aq-strength 10` for NVENC; `-global_quality 23 -scenario 3` and friends for QSV) were chosen by comparing output with the source in detail. You can override them in [User Preferences](06-User-Preferences) if you want, but the defaults are a good place to stay.
 
 ### What hardware acceleration doesn't help with
 
 A few things to keep in mind:
 
 - **Audio encoding is CPU-only.** When you re-encode an audio track to EAC3, that work is done on the CPU. It's fast (audio is tiny compared to video) but it's not GPU-accelerated.
-- **Subtitle burn-in needs the GPU pipeline working end-to-end.** The app uses `overlay_cuda` (NVIDIA) or QSV's equivalent so subtitles are composited on the GPU, but if your hardware decode path breaks for any reason, performance drops dramatically.
-- **HDR is a delicate path.** HDR10 metadata passes through cleanly. HDR10+ dynamic metadata is currently flagged but not preserved (a known limitation). Dolby Vision can't be re-encoded by NVENC at all — those files are detected and copied through without transcoding. See [Part 7](07-HDR-and-Special-Cases.md) for the details.
+- **Subtitle burn-in needs the GPU pipeline working end-to-end.** The app uses `overlay_cuda` so subtitles are composited on the GPU. It is available on NVIDIA only.
+- **HDR is a delicate path.** HDR10 metadata passes through cleanly. HDR10+ dynamic metadata is currently flagged but not preserved (a known limitation). Dolby Vision can't be re-encoded by NVENC at all — those files are detected and copied through without transcoding. See [Part 7](07-HDR-and-Special-Cases) for the details.
 
 ## 2.6 What's Next
 
 You've got the mental model now. From here, the workflow pages dig into the specifics:
 
-- **[Remux Workflow](03-Remux-Workflow.md)** — The full version of what you saw in Quick Start, plus everything you can fine-tune.
-- **[Transcode Workflow](04-Transcode-Workflow.md)** — Same, for the transcode side. The audio decisions section is especially worth reading if you have lossless tracks in your sources.
-- **[File Name Corrections](05-File-Name-Corrections.md)** — When the input naming is messy, this is how the app cleans it up.
+- **[Remux Workflow](03-Remux-Workflow)** — The full version of what you saw in Quick Start, plus everything you can fine-tune.
+- **[Transcode Workflow](04-Transcode-Workflow)** — Same, for the transcode side. The audio decisions section is especially worth reading if you have lossless tracks in your sources.
+- **[File Name Corrections](05-File-Name-Corrections)** — When the input naming is messy, this is how the app cleans it up.

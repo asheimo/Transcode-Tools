@@ -164,6 +164,8 @@ public class ShowNode : FileTreeNode
 // Represents one season within a TV show. Selecting it populates the
 // file tree. FolderPath is relative to input directory, e.g.
 // "Star Trek- Picard\Season 01" — used directly as _selectedMovieFolder.
+// The show's own files are one too, with the show's folder as its path
+// (ShowFolder).
 public class SeasonNode : FileTreeNode
 {
     public string FolderPath { get; set; } = "";

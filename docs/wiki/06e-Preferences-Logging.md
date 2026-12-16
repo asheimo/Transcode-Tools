@@ -2,27 +2,25 @@
 
 The Logging tab controls whether and how the app writes log files for runs. Logging is essential for troubleshooting, useful for audit trails, and configurable enough that you can dial in exactly the verbosity you want.
 
-[Image: prefs-logging-tab.png]
-
-The tab is structured around a master **Write Log Files** toggle and two sub-sections — one for Remux verbose options, one for Transcode verbose options. Each verbose toggle is gated by the master switch, so disabling logging globally also disables verbose modes regardless of their individual states.
+The tab is structured around a master **Write Log Files** toggle with a verbose option for each of Remux, Transcode and Rip. Each verbose toggle is gated by the master switch, so disabling logging globally also disables verbose modes regardless of their individual states.
 
 ## Write Log Files (Master Toggle)
 
-A checkbox that controls whether *any* logs are written. Default is **on**.
+A checkbox that controls whether *any* logs are written. Default is **off**.
 
-When enabled, every run writes log files to a timestamped session folder under your output directory:
+When enabled, every Remux or Transcode run writes log files to a timestamped session folder under your output directory:
 
 ```
-<OutputDirectory>\Logs\yyyyMMdd_HHmmss\<FolderName>\<n>.log
+<OutputDirectory>\Logs\yyyyMMdd_HHmmss\<FolderName>\<FileName>.log
 ```
+
+Rip writes one folder per disc instead, `<BackupDirectory>\Logs\<disc>\`, with a file each for the backup, reading the titles, naming, the player and ripping.
 
 Each log starts with a timestamped header, includes the full command that was run, and contains the program's output. Progress lines (the constantly-updating `frame=... time=... fps=...` ffmpeg output) are stripped to keep logs readable.
 
-When disabled, no log files are written. The right-click **View Log** option in the file tree is hidden when logging is disabled.
+When disabled, no log files are written. The Run window has no **View Log** then.
 
-When to disable: rare. The most defensible reason is disk space concerns on long-running encode batches — a verbose ffmpeg log on a 4-hour encode can be tens of MB. Even then, disabling logging entirely sacrifices a lot of debuggability.
-
-When to leave on: nearly always. Default is on for good reason.
+When to enable: if something isn't working, or if you want a record of each run. Ordinary logs are small.
 
 ## Remux: mkvmerge Verbose Logging
 
@@ -63,7 +61,19 @@ Options, from least to most verbose:
 
 Each step up roughly doubles log size. Most troubleshooting can be done at `verbose`. Drop to `info` if logs are too noisy, jump to `debug` if you're chasing a specific bug and need every detail.
 
-When ffmpeg verbose logging is **disabled** (the parent checkbox is off), the log level resets to `verbose` automatically — so the dropdown's setting only matters when verbose mode is on.
+The dropdown only matters when verbose logging is on.
+
+## Rip Verbose Logging
+
+A checkbox under the Rip sub-section. Default is **off**. Adds everything MakeMKV reports, the player's steps, and the logs of the Blu-ray library (`bd_debug.log`) and the player (`vlc.log`).
+
+When to enable: a disc won't read, or its menus don't play properly.
+
+## Folder History Size
+
+How many folders the dropdowns in the main window remember. Default **6**. When the list is full, the oldest drops off.
+
+To empty a list, use **File → History**.
 
 ## Verbose Mode UI Behavior
 
@@ -85,28 +95,28 @@ This is intentional. Verbose ffmpeg output can produce hundreds of lines per sec
 
 ## Reading Log Files
 
-Logs live at `<OutputDirectory>\Logs\<timestamp>\<FolderName>\<n>.log`. Open them in any text editor — they're plain text. Notepad works in a pinch; Notepad++, VS Code, or any modern editor handles them better, especially for verbose logs that can be many megabytes.
+Remux and Transcode logs live at `<OutputDirectory>\Logs\<timestamp>\<FolderName>\<FileName>.log`. Open them in any text editor — they're plain text. Notepad works in a pinch; Notepad++, VS Code, or any modern editor handles them better, especially for verbose logs that can be many megabytes.
 
-The right-click **View Log** option on a folder in the Run window opens the session folder in Explorer. From there, double-click the `.log` you want.
+To get there from the app, right-click in the Run window's **OUTPUT** pane after a run and choose **View Log**. For a disc, right-click it in Rip's disc list and choose **View Log**.
 
-For full troubleshooting workflows including reading ffmpeg's specific error patterns, see [Part 8](08-Logging-and-Troubleshooting.md).
+For full troubleshooting workflows including reading ffmpeg's specific error patterns, see [Part 8](08-Logging-and-Troubleshooting).
 
 ## How Settings Combine
 
-The interaction between the three logging toggles is worth spelling out:
+For Remux and Transcode:
 
 | Write Log Files | Remux Verbose | Transcode Verbose | Result |
 |---|---|---|---|
 | ❌ | (any) | (any) | No logs written. Verbose toggles have no effect. |
-| ✅ | ❌ | ❌ | Standard logs. Default behavior. |
+| ✅ | ❌ | ❌ | Standard logs. |
 | ✅ | ✅ | ❌ | Standard transcode logs; verbose remux logs (mkvmerge `-v`). |
 | ✅ | ❌ | ✅ | Standard remux logs; verbose transcode logs (ffmpeg verbose + ticker UI). |
 | ✅ | ✅ | ✅ | Verbose for both. Maximum detail. |
 
-The verbose toggles are independent — turning on one doesn't affect the other. They're placed under separate Remux and Transcode sub-sections in the UI to make this clear.
+The verbose toggles are independent — turning on one doesn't affect the others.
 
 ## What's Next
 
-- **[Tool Paths](06a-Preferences-Tool-Paths.md)** — Where the tools live.
-- **[Logging & Troubleshooting](08-Logging-and-Troubleshooting.md)** — The companion page on actually using logs to diagnose problems.
-- **[Auto-Move](09-Auto-Move.md)** — How auto-move interacts with logs (the Logs folder is excluded from the file tree).
+- **[Tool Paths](06a-Preferences-Tool-Paths)** — Where the tools live.
+- **[Logging & Troubleshooting](08-Logging-and-Troubleshooting)** — The companion page on actually using logs to diagnose problems.
+- **[Auto-Move](09-Auto-Move)** — How auto-move interacts with logs (the Logs folder is excluded from the file tree).

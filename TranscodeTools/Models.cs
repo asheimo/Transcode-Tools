@@ -221,6 +221,11 @@ public class TranscodeVideoTrack : ObservableBase
     // scale_cuda=format=p010le are needed. Not shown in the UI.
     public string PixelFormat { get; set; } = "";
 
+    // SourceHeight is the picture's height in lines. Resolution below is a
+    // dropdown choice ("1080p", "Keep"), not the source's size. Used for the
+    // burn path's crop. Not shown in the UI.
+    public int SourceHeight { get; set; } = 0;
+
     // HDR color metadata — read from ffprobe stream fields.
     // Passed through verbatim to ffmpeg color flags when the source is HDR.
     // e.g. ColorPrimaries = "bt2020", ColorTransfer = "smpte2084", ColorSpace = "bt2020nc"
@@ -519,8 +524,9 @@ public class TranscodeSubtitleTrack : ObservableBase
         set { _burn = value; OnPropertyChanged(); }
     }
 
-    // BurnEnabled — false when burn is not applicable for this file
-    // (DoVi stream-copy path, or Intel QSV vendor selected).
+    // BurnEnabled — false when this track can't be burned: it is text, not
+    // pictures (set by FfprobeService), or burn is not applicable for the
+    // file (DoVi stream-copy path, or Intel QSV vendor selected).
     // Drives the IsEnabled state of the Burn checkbox in the UI.
     private bool _burnEnabled = true;
     public bool BurnEnabled

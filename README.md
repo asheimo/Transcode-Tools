@@ -1,6 +1,6 @@
 # Transcode Tools
 
-GUI to remux and transcode videos based on the teachings and tools of [Lisa Melton](https://lisamelton.net)
+GUI to rip, remux and transcode videos based on the teachings and tools of [Lisa Melton](https://lisamelton.net)
 
 ## About
 
@@ -9,101 +9,77 @@ I hate having to do things in multiple tools and/or from the command line. That'
 I'm not re-inventing the wheel, just taking tools that perform functions very well and putting a graphical face on them, so that to me,
 they are easier to use and batch friendly at the same time.
 
+## What it does
+
+Three modes, in the order you would use them. Each one works on its own too.
+
+- **Rip** — backs up your DVDs and Blu-rays with MakeMKV and plays the disc's own menus, so you can see which title is which. Look the movie or show up on TMDB or TheTVDB, name the titles, and they are ripped into folders named the way Plex wants them.
+- **Remux** — keeps only the audio and subtitle tracks you want, in the order you want. Nothing is re-encoded.
+- **Transcode** — makes the files smaller, to HEVC or H.264, on your NVIDIA or Intel GPU.
+
+You can set up as many files as you like, then run them in one go.
+
+**The [User Guide](https://github.com/asheimo/Transcode-Tools/wiki) explains each mode step by step.** It is also in the app under Help → User Guide.
+
+## Requirements
+
+- 64-bit Windows 10 or 11
+- For Transcode: an NVIDIA GPU with NVENC (RTX 30-series or newer recommended) **or** an Intel GPU with Quick Sync. The other modes don't need one.
+
+The work is done by these tools, which you install yourself. You only need the ones for the modes you use:
+
+| Tool | Rip | Remux | Transcode | Download |
+|------|:---:|:-----:|:---------:|----------|
+| **MakeMKV** | ✔ | | | [makemkv.com](https://www.makemkv.com/download/) |
+| **MKVToolNix** (mkvmerge) | ✔ | ✔ | | [mkvtoolnix.download](https://mkvtoolnix.download/downloads.html#windows) |
+| **FFmpeg** (ffprobe) | | ✔ | ✔ | [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) |
+| **FFmpeg** (ffmpeg) | | | ✔ | the same download |
+| **Subtitle Edit** | | optional | | [nikse.dk](https://www.nikse.dk/subtitleedit) |
+| **Java**, 64-bit | some Blu-ray menus | | | [adoptium.net](https://adoptium.net/temurin/releases) |
+
+For FFmpeg, take the "release full" or "release essentials" build. Both support NVIDIA and Intel encoding.
+
+MakeMKV does DVDs for free. Blu-rays need a registration key or its free evaluation.
+
+VLC comes with the app, and so does .NET. Neither needs installing.
+
 ## Installation
 
-The application is portable — no installer required.
+The app is portable: there is no installer.
 
-1. Download `TranscodeTools-1.0.0-win-x64.zip` from the [latest release](https://github.com/asheimo/Transcode-Tools/releases/latest)
-2. Extract all files to a folder of your choice — keep `TranscodeTools.exe` and the bundled `*_cor3.dll` files together
+1. Download the `win-x64.zip` from the [latest release](https://github.com/asheimo/Transcode-Tools/releases/latest)
+2. Extract everything to a folder you can write to (not Program Files), and keep the files together
 3. Run `TranscodeTools.exe`
-4. On first launch, open User Preferences → Tool Paths and set the paths to the dependencies below
 
-The app keeps everything beside `TranscodeTools.exe`: its settings (`settings.json`, including your lookup source keys), `crash.log` and libbluray's `bd_debug.log`. Put it in a folder you can write to (not Program Files); copying the folder takes your settings with it.
+The first time you set a folder in a mode, the app looks for the tools that mode needs. If it can't find one, it tells you which and takes you to Preferences → Tool Paths to set it.
 
-### Upgrading to this version
+Everything the app saves stays beside `TranscodeTools.exe`, including `settings.json`, which holds your TMDB and TheTVDB keys. Copy the folder and your settings go with it, so take `settings.json` out before you give a copy to someone else.
 
-Settings and logs moved, and nothing is carried over from the old places. On first launch Preferences opens; set your tool paths and TMDB token again. Then delete what the older version left behind:
+### Upgrading from 1.1 or earlier
 
-- `%AppData%\TranscodeTools\` (the old `settings.json`)
-- `%LocalAppData%\TranscodeTools\` (the old `crash.log` and `bd_debug.log`)
-- `%LocalAppData%\Transcode_Tools\` (left by the original VB.NET version)
-- In each Rip Backup folder, the old log folders `Logs\<date_time>\` and `Logs\Backup\`. Rip now writes one folder per disc, `Logs\<disc>\`.
+Settings used to be kept elsewhere and are not carried over, so set your preferences again. Then you can delete what the older version left behind:
 
-### Rip mode lookup sources
+- `%AppData%\TranscodeTools\`
+- `%LocalAppData%\TranscodeTools\`
+- `%LocalAppData%\Transcode_Tools\`
 
-Rip mode's Find looks titles up on TMDB and TheTVDB, with your own keys: a TMDB API Read Access Token (themoviedb.org, your account's API settings) and a TheTVDB API key (thetvdb.com, your account's API Keys page). Add them in User Preferences → Rip → Lookup sources, tick the ones to use and set their order; Find searches the first ticked one and offers the next.
+## TMDB and TheTVDB
 
-What Find reads is saved in each disc's record (`<Backup>\Rip\<disc>\disc.json`), and the match line above the title list shows when it was read. TMDB's terms do not allow its data to be kept longer than 6 months: delete a disc's record, or refresh it with Find, within 6 months of the date shown.
+Rip mode's Find needs your own key for at least one of them:
+
+- **TMDB**: an API Read Access Token, from your account's API settings on [themoviedb.org](https://www.themoviedb.org)
+- **TheTVDB**: an API key, from your account's API Keys page on [thetvdb.com](https://thetvdb.com)
+
+Add them in Preferences → Rip → Lookup sources.
+
+What Find reads is saved with each disc, and the app shows the date it was read. TMDB doesn't allow its data to be kept longer than 6 months, so run Find again or delete the disc's record within 6 months of that date.
 
 This program uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. Metadata provided by [TheTVDB](https://thetvdb.com).
 
-### System Requirements
+## License
 
-- Windows x64
-- NVIDIA GPU with NVENC (RTX 30-series or newer recommended) **or** Intel GPU with QSV
-- No .NET runtime installation required (self-contained build)
+The code is under the [MIT license](LICENSE). A release also contains VLC (LGPL) and a DVD plugin (GPL), so the download as a whole is under the GPL, version 2 or later. The `licenses` folder in the download has the details, and the plugin's source is attached to each release.
 
-### Dependencies
+## Problems and ideas
 
-Transcode Tools is a UI wrapper — the actual work is done by external command-line tools. You'll need to install these separately and either add them to your system `PATH` or point Transcode Tools at the `.exe` files directly via User Preferences → Tool Paths.
-
-#### Primary functions (required)
-
-| Tool | Purpose | Download |
-|------|---------|----------|
-| **MKVToolNix** (`mkvmerge.exe`) | MKV remuxing and container manipulation | [mkvtoolnix.download](https://mkvtoolnix.download/downloads.html#windows) |
-| **FFmpeg** (`ffmpeg.exe`) | Video/audio transcoding with hardware acceleration | [ffmpeg.org](https://ffmpeg.org/download.html#build-windows) |
-| **FFprobe** (`ffprobe.exe`) | Media stream analysis (ships with FFmpeg) | Included in the FFmpeg download |
-| **Robocopy** (`robocopy.exe`) | Folder operations | Built into Windows — no install needed |
-
-For FFmpeg/FFprobe, the [gyan.dev builds](https://www.gyan.dev/ffmpeg/builds/) are recommended (download the "release full" or "release essentials" build). Make sure the build includes NVENC and/or QSV support — both gyan.dev and BtbN builds do.
-
-#### Ancillary functions (optional)
-
-| Tool | Purpose | Download |
-|------|---------|----------|
-| **mpv** | Quick video preview from within the app | [mpv.io](https://mpv.io/installation/) |
-| **Subtitle Edit** | Inspect and edit subtitle tracks | [nikse.dk](https://www.nikse.dk/subtitleedit) |
-
-## Usage
-The design is simple. It expects that you have already ripped your movies and named them properly (based on Plex naming standards). Once you launch the program it defaults to Remux mode. If you already have your files ready for the transcode process you can switch modes and start making settings for transcoding.
-
-**More detailed user guide in process**
-
-### Remuxing
-Choose your input directory. The program is expecting you to select a folder that has the folders of the movies you wish to process.
-Choose your output directory, This will be used when creating the settings files. The preferred would be an empty directory but you can use a directory with movies already in it if you wish.
-
-Select a movie from the left hand pane. This will populate the right hand pane with a tree view of the items in the folder organizied by file type, featurette, deleted scenes, interviews, etc.
-
-Selecting a title from the right hand pane will populate the tables in the lower half of the screen. For video this is really just informational and you need do nothing with it. In the audio section you can rearrainge the titles in the order you wish them to be (if they need to be changed) and then select the tracks that you want included in the remuxed file. Subtitles function the same as audio, re-order them if you need to select the ones you want in the remuxed file. 
-
-The checkboxes for default (audio and subtitle) and forced (subtitle only) are checked based on the input file. you can change these as you wish to have the final product set-up the way you would like.
-
-If your not sure what the audio tracks are or if the subtitle tracks are full or just extra bits. you can view the title in either MPV or SubTitleEdit as needed. Or if you run across a mis-named title you can go directly to the folder to fix it.
-
-Once you have the title set the way you want select Save Remux Settings. This creates a folder called Remux in the input directory. That folder will have a folder for each movie with a text file for each title you create settings for. The title will also turn green in the upper right hand window to identify that you have created a settings file for it.
-
-You do not have to create a settings file for every title. If a title is fine as it is leave it alone and the application will simply copy the files to the output folder. 
-
-If you at a later point reopen this particular input folder all the previously created setting will show in the titles in the green color and selecting them will show the setting that you choose as compared to the file in its untouched state.
-
-When you are ready go to the file menu and select Run Remux. This will bring up a new window with the input folder you have been working with. select the titles you wish to remux or right click in the window and select all. Then click Start Remux, the right hand pane of this window will give you a running view of the action taking place. when complete the program will print "Job Completed" in the window (NOTE: sometimes this isn't the last line in the window, I'm still working on that)
-
-## Transcode
-Choose your input directory. The program is expecting you to select a folder that has the folders of the movies you wish to process.
-Choose your output directory, This will be used when creating the settings files. The preferred would be an empty directory but you can use a directory with movies already in it if you wish.
-
-Select a movie from the left hand pane. This will populate the right hand pane with a tree view of the items in the folder organizied by file type, featurette, deleted scenes, interviews, etc.
-
-Selecting a title from the right hand pane will populate the tables in the lower half of the screen. For the video select the output format that you wish to use. Since the underlying application is other-transcode the only options are h264 or hevc. The options for changing the frame rate and resolution are there but currently non-functional.
-
-All Audio and Subtitle tracks will be added to the transcoded file. This is because it is expected in the remuxing stage you have selected only the tracks you wish to keep. 
-
-Since this tool is a wrapper for other-transcode you should understand the defaults that it uses when selecting settings for audio here. 90%+ of the time you can set Format, Width, and Bit Rate to Keep and the track will just be copied. Again, please be sure you understand the defaults used by other-transcode. 
-
-For Audio tracks that are in a lossless format you can pass them through but that really defeats the purpose set out with other-transcode. Based on the recommendations of the Hive-Mind of other-transcode lossless tracks should be the tracks you keep when remuxing and then converted to eac3(DD+) when transcoding this should give you the best results and the closest to the original. 
-
-Dealing with subtitle tracks is really simple, the application adds them all the only option you need to be concerned with is if you want to burn the subtitles into the image or not. My preference is to burn forced subtitles into the video, but there are other that don't tink that is needed. It is really up to how you want to titles to behave.
-
-When you have gotten the title set the way you want it click the Save Transcode Settings button. As with Remux this will create a folder in the input directory named Transcode with movie folders inside of it and txt files of the settings you created. Also you do not have to create settings for all files. The program processes files with no settings using the basic defaults of other-transcode, with the exception that all audio and subtitle tracks are included.
+Please open an [issue](https://github.com/asheimo/Transcode-Tools/issues).

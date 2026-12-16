@@ -27,7 +27,7 @@ public sealed class RemuxSettings
     // The audio tracks kept, in output order.
     public List<RemuxAudioChoice> Audio { get; set; } = new();
 
-    // The subtitle tracks kept, in stream order.
+    // The subtitle tracks kept, in output order.
     public List<RemuxSubtitleChoice> Subtitles { get; set; } = new();
 }
 
@@ -173,26 +173,16 @@ internal static class FileSettings
     {
         var missing = new List<string>();
 
-        var kept = record.Audio.Where(c => audio.Any(t => t.OriginalTrackIndex == c.Stream)).ToList();
-        missing.AddRange(record.Audio.Except(kept).Select(c => $"audio track {c.Stream}"));
-
         foreach (var track in audio)
         {
-            var choice = kept.FirstOrDefault(c => c.Stream == track.OriginalTrackIndex);
+            var choice = record.Audio.FirstOrDefault(c => c.Stream == track.OriginalTrackIndex);
             track.IsSelected = choice != null;
             if (choice != null) track.IsDefault = choice.Default;
         }
-
-        // The kept tracks take the table slots they already fill, in the
-        // saved order; tracks not kept stay where they are.
-        var slots = kept.Select(c => audio.IndexOf(audio.First(t => t.OriginalTrackIndex == c.Stream)))
-                        .OrderBy(i => i)
-                        .ToList();
-        for (int i = 0; i < kept.Count; i++)
-        {
-            var current = audio.IndexOf(audio.First(t => t.OriginalTrackIndex == kept[i].Stream));
-            if (current != slots[i]) audio.Move(current, slots[i]);
-        }
+        RestoreOrder(audio, t => t.OriginalTrackIndex, record.Audio.Select(c => c.Stream));
+        missing.AddRange(record.Audio
+            .Where(c => audio.All(t => t.OriginalTrackIndex != c.Stream))
+            .Select(c => $"audio track {c.Stream}"));
 
         foreach (var track in subtitles)
         {
@@ -203,11 +193,34 @@ internal static class FileSettings
             track.IsForced  = choice.Forced;
             track.Title     = choice.Title;
         }
+        RestoreOrder(subtitles, t => t.OriginalTrackIndex, record.Subtitles.Select(c => c.Stream));
         missing.AddRange(record.Subtitles
             .Where(c => subtitles.All(t => t.OriginalTrackIndex != c.Stream))
             .Select(c => $"subtitle track {c.Stream}"));
 
         return missing;
+    }
+
+    // Puts the kept tracks (savedOrder, by stream number) in their saved
+    // order. They take the table slots they already fill; tracks not kept
+    // stay where they are.
+    private static void RestoreOrder<T>(
+        ObservableCollection<T> tracks, Func<T, int> streamOf, IEnumerable<int> savedOrder)
+    {
+        int IndexOf(int stream)
+        {
+            for (int i = 0; i < tracks.Count; i++)
+                if (streamOf(tracks[i]) == stream) return i;
+            return -1;
+        }
+
+        var kept  = savedOrder.Where(stream => IndexOf(stream) >= 0).ToList();
+        var slots = kept.Select(IndexOf).OrderBy(i => i).ToList();
+        for (int i = 0; i < kept.Count; i++)
+        {
+            var current = IndexOf(kept[i]);
+            if (current != slots[i]) tracks.Move(current, slots[i]);
+        }
     }
 
     public static List<string> ApplyTranscode(

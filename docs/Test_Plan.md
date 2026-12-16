@@ -196,6 +196,14 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AE-T2 | Audio and subtitle tracks | PASSED | 2026-12-15 |
 | AE-T3 | Another file, and closing | PASSED | 2026-12-15 |
 | AE-T4 | Play first, then a Blu-ray | PASSED | 2026-12-15 |
+| AF-T1 | Title case rules | PENDING | |
+| AF-T2 | Subtitle order | PENDING | |
+| AF-T3 | Always Convert to HEVC | PENDING | |
+| AF-T4 | Publishing the wiki | PENDING | |
+| AF-T5 | Burning: text greyed out, deinterlacing | PENDING | |
+| AF-T6 | Resolution label by width | PENDING | |
+| AF-T7 | Files in a show's own folder | PENDING | |
+| AF-T8 | Burning into 1080p: no green bar | PENDING | |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2297,6 +2305,64 @@ alone; nothing in Windows changes.
 - **Steps:** Start the app. Remux, Play a file, close the window. Rip mode, Backup F:\rips, Load Disc on LEGEND OF
   DRUNKEN MASTER, pick a title from its menu, and stop it or let it end. Expect: the pick lands on its row.
 - **Result:** PASSED 2026-12-15
+
+## Group AF — Fixes found checking the guide (Andy 2026-12-15)
+
+Test files: F:\rips\af_test (Input) and F:\rips\af_out, af_out2 (Outputs), removed when the group passes.
+
+### AF-T1 — Title case rules
+- **Description:** small words, Roman numerals, whole-word acronyms, and the movie file renamed with its folder.
+- **Steps:** Remux, Input F:\rips\af_test. Expect: one name in the Title Case Corrections box, "the lord of the
+  rings (2001)" to "The Lord of the Rings (2001)". Apply, then click that folder. Expect: its file reads "The
+  Lord of the Rings (2001)-1080p" and its featurette "The Making Of". Rocky III, Isaac Asimov and The Return of the King keep their names.
+- **Result:** PENDING
+
+### AF-T2 — Subtitle order
+- **Description:** a dragged subtitle order is saved, restored and used in the output.
+- **Steps:** Output F:\rips\af_out. Select the Rocky III file. Tick an audio track and all three subtitles, drag
+  Third to the top, Save. Click another file, then back. Expect: Third, First, Second. File, Run Remux, tick
+  Rocky III, Start. Then Input F:\rips\af_out and select the file. Expect: Third, First, Second.
+- **Result:** PENDING
+
+### AF-T3 — Always Convert to HEVC
+- **Description:** off, a file with no settings is copied; on, it is transcoded. MKVMerge Defaults is gone.
+- **Steps:** Preferences, Remux tab. Expect: only MKVMerge Options and RoboCopy Defaults. Encode tab, untick
+  Always Convert to HEVC, OK. Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Run Transcode, tick
+  Isaac Asimov, Start. Expect: a robocopy command. Tick the setting again, run The Return of the King.
+  Expect: an ffmpeg command.
+- **Result:** PENDING
+
+### AF-T4 — Publishing the wiki
+- **Description:** `tools\publish_wiki.bat` puts the repo's pages on the wiki.
+- **Steps:** At the release: run it, check the list of changes, press Y. Expect: Help, User Guide opens the new
+  pages, and their links work.
+- **Result:** PENDING
+
+### AF-T5 — Burning: text greyed out, deinterlacing
+- **Description:** a text subtitle can't be burned; an interlaced source is deinterlaced when one is.
+- **Steps:** Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Select Burn Test. Expect: the subrip
+  track's Burn is greyed, with a tooltip; the dvd_subtitle ones aren't. Tick Burn on the first, View Command.
+  Expect: yadif_cuda before scale_cuda. Save, run it, play the output. Expect: the subtitle is in the picture,
+  in time, with no comb lines on movement.
+- **Result:** PENDING
+
+### AF-T6 — Resolution label by width
+- **Description:** 1920x800 is 1080p.
+- **Steps:** Remux, Input F:\rips\af_test. Click Wide Test (2000). Click it again. Expect: its file ends -1080p.
+- **Result:** PENDING
+
+### AF-T7 — Files in a show's own folder
+- **Description:** they are listed, renamed, run and moved.
+- **Steps:** Remux, Output F:\rips\af_out. Open Test Show (2020). Expect: Season 01 and Not in a season. Click Not
+  in a season. Expect: The Making of the Show under Featurette. Run Remux, tick only Not in a season, Start.
+  Expect: the file in af_out\Test Show (2020), and moved to af_test\Completed\Test Show (2020); Season 01 stays.
+- **Result:** PENDING
+
+### AF-T8 — Burning into 1080p: no green bar
+- **Description:** the crop for the GPU's padded lines is in the command.
+- **Steps:** Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Select Green Bar Test, tick Burn, View
+  Command. Expect: hevc_metadata=crop_bottom=8. Save, run it, play the output. Expect: no green bar at the bottom.
+- **Result:** PENDING
 
 ## Before this document
 
