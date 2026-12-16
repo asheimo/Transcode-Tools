@@ -117,14 +117,10 @@ public partial class MainWindow : Window
     {
         RefreshHistoryDropdowns();
 
-        // A damaged settings file opens Preferences itself, which covers
-        // the missing-paths check too.
+        UpdateSubtitleEditButton();
+
         if (AppSettings.Recovery is { } recovery)
-        {
             ShowSettingsRecovery(recovery);
-            return;
-        }
-        ValidatePathsOnStartup();
     }
 
     // Says what could not be read from settings.json, then opens
@@ -165,7 +161,7 @@ public partial class MainWindow : Window
         RemuxPanel.Visibility     = _isTranscodeMode ? Visibility.Collapsed : Visibility.Visible;
         TranscodePanel.Visibility = _isTranscodeMode ? Visibility.Visible   : Visibility.Collapsed;
 
-        var btnRemux = new[] { OpenInMPVBtn, OpenInSubtitleEditBtn, OpenFolderBtn };
+        var btnRemux = new[] { PlayBtn, OpenInSubtitleEditBtn, OpenFolderBtn };
         if (SaveTranscodeBtn == null) return;
 
         SaveRemuxBtn.Visibility            = _isTranscodeMode ? Visibility.Collapsed : Visibility.Visible;
@@ -274,11 +270,12 @@ public partial class MainWindow : Window
 
     protected override async void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        if (RipContent.HasPlayer)
+        if (RipContent.HasPlayer || PlayWindow.IsOpen)
         {
             e.Cancel = true;
             if (_releasingPlayer) return;
             _releasingPlayer = true;
+            await PlayWindow.CloseOpenAsync();
             await RipContent.ReleasePlayerAsync();
             Close();
             return;
@@ -346,6 +343,15 @@ public partial class MainWindow : Window
 
     private void LoadInputDirectory(string folder)
     {
+        // Without the mode's tools the folder isn't loaded, and the box goes
+        // back to the folder it showed. That waits until the box has finished
+        // with the pick that brought us here.
+        if (!ToolPaths.Ready(this, _mode))
+        {
+            Dispatcher.BeginInvoke(() => RefreshHistoryDropdowns(inputText: _inputDirectory));
+            return;
+        }
+
         _inputDirectory = folder;
         AppSettings.Instance.AddRecentInput(folder);
         AppSettings.Instance.Save();
@@ -1872,11 +1878,11 @@ public partial class MainWindow : Window
     }
 
     // ── Bottom button handlers ───────────────────────────────────────
-    private void OpenInMPV_Click(object sender, RoutedEventArgs e)
+    private void Play_Click(object sender, RoutedEventArgs e)
     {
         var path = GetSelectedFilePath();
         if (path == null) return;
-        TryLaunch(AppSettings.Instance.MPV_Path, path);
+        PlayWindow.Play(this, path);
     }
 
     private void OpenInSubtitleEdit_Click(object sender, RoutedEventArgs e)
@@ -2785,27 +2791,28 @@ public partial class MainWindow : Window
         return Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.FileName);
     }
 
-    // ── Preferences / startup ────────────────────────────────────────
-    private void ValidatePathsOnStartup()
-    {
-        if (!AppSettings.Instance.AllPathsSet())
-        {
-            MessageBox.Show(
-                "Please set all tool paths before continuing.",
-                "Application Paths Missing",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            OpenPreferences();
-        }
-    }
-
-    private void OpenPreferences()
+    // ── Preferences ──────────────────────────────────────────────────
+    // Internal: ToolPaths opens it when a mode's tools are missing.
+    internal void OpenPreferences()
     {
         var prefs = new UserPreferences { Owner = this };
         prefs.ShowDialog();
 
+        UpdateSubtitleEditButton();
+
         // A raised Discs ripped at once starts discs queued behind the old limit.
         RipContent.StartQueuedRips();
+    }
+
+    // Subtitle Edit is optional: without it its button is greyed, with a
+    // tooltip saying why.
+    private void UpdateSubtitleEditButton()
+    {
+        var path = AppSettings.Instance.SubtitleEdit_Path;
+        OpenInSubtitleEditBtn.IsEnabled = ToolPaths.Found(path);
+        OpenInSubtitleEditBtn.ToolTip   = OpenInSubtitleEditBtn.IsEnabled ? null
+            : string.IsNullOrWhiteSpace(path) ? "Subtitle Edit isn't set up. Set its path in Preferences → Tool Paths."
+            : $"Subtitle Edit was not found at {path}. Check its path in Preferences → Tool Paths.";
     }
 
     // ── Menu handlers ────────────────────────────────────────────────
@@ -2912,6 +2919,8 @@ public partial class MainWindow : Window
                 "No Output Directory", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+
+        if (!ToolPaths.Ready(this, _mode)) return;
 
         var runWindow = new RunRemux(_inputDirectory, OutputDirectoryBox.Text, _isTranscodeMode);
         runWindow.Owner = this;

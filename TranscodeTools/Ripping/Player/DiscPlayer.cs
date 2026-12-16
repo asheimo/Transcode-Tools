@@ -40,6 +40,8 @@ public sealed class DiscPlayer : IDisposable
     public event Action<MessageLevel, string>? Message;
     // Pick tracking stopped on an error it can't recover from (BdLogReader); raised on the UI thread
     public event Action<Exception>? Failed;
+    // The disc's menus need Java and VLC found none, so it plays without them; raised on the UI thread
+    public event Action? JavaMissing;
     // One line of VLC's own log, with DebugLogs on; raised on VLC's threads.
     public event Action<string>? VlcLog;
 
@@ -48,14 +50,11 @@ public sealed class DiscPlayer : IDisposable
         _ui = SynchronizationContext.Current
             ?? throw new InvalidOperationException("DiscPlayer must be created on the UI Thread.");
         DebugLogs = debugLogs;
-        // libbluray's debug log goes in the app's folder, beside the exe (the
-        // app is portable, group M). libbluray takes the path as ANSI text
-        // (BdLogReader), so a folder name outside the system code page would
-        // not reach it.
-        _bdLog = new BdLogReader(Path.Combine(App.DataFolder, "bd_debug.log"), SendMessage);
+        VlcStart.Prepare();
+        _bdLog = new BdLogReader(VlcStart.BdLogPath, SendMessage);
         _bdLog.Failed += ex => Failed?.Invoke(ex);
+        _bdLog.JavaMissing += () => JavaMissing?.Invoke();
 
-        Core.Initialize(FindLibVlcFolder());
         _libVLC = new LibVLC(enableDebugLogs: debugLogs, "--no-audio");
         if (debugLogs)
             _libVLC.Log += LibVLC_Log;
@@ -208,25 +207,5 @@ public sealed class DiscPlayer : IDisposable
     private void SendMessage(MessageLevel level, string text)
     {
         Message?.Invoke(level, text);
-    }
-
-    // Core.Initialize() alone only looks beside the exe (AppContext.BaseDirectory). A single-file
-    // publish unpacks VLC to a temp folder instead, so after the exe's folder also look through the
-    // native DLL search directories .NET reports. Core.Initialize(dir) wants the folder that holds
-    // libvlc.dll itself.
-    private static string FindLibVlcFolder()
-    {
-        var searched = new[] { AppContext.BaseDirectory }
-            .Concat(((string?)AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") ?? "")
-                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-            .ToArray();
-        foreach (var dir in searched)
-        {
-            var folder = Path.Combine(dir, "libvlc", "win-x64");
-            if (File.Exists(Path.Combine(folder, "libvlc.dll")))
-                return folder;
-        }
-        throw new InvalidOperationException(
-            $"libvlc\\win-x64\\libvlc.dll not found in the exe folder or any native DLL search directory: {string.Join("; ", searched)}");
     }
 }

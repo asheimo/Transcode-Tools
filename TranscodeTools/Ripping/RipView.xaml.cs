@@ -281,9 +281,22 @@ public partial class RipView : UserControl
         LoadOutput(selected);
     }
 
+    // Rip's tools are asked for when a folder is set, not once work is under
+    // way (Andy, 2026-12-15). Without them the folder isn't set, and both
+    // boxes go back to the folders they showed. That waits until the box has
+    // finished with the pick that brought us here.
+    private bool RipToolsReady()
+    {
+        if (ToolPaths.Ready((MainWindow)Window.GetWindow(this), UserMode.Rip)) return true;
+        Dispatcher.BeginInvoke(() => RefreshFolderHistory(_backupFolder, _output));
+        return false;
+    }
+
     // Shared by Browse and history selection so both behave the same.
     private void LoadBackup(string folder)
     {
+        if (!RipToolsReady()) return;
+
         AppSettings.Instance.AddRecentRipBackup(folder);
         AppSettings.Instance.Save();
         RefreshFolderHistory(backupText: folder);
@@ -301,6 +314,8 @@ public partial class RipView : UserControl
     // Nothing is read from the Output folder until the rip writes to it.
     private void LoadOutput(string folder)
     {
+        if (!RipToolsReady()) return;
+
         AppSettings.Instance.AddRecentInput(folder);
         AppSettings.Instance.Save();
         RefreshFolderHistory(outputText: folder);
@@ -437,7 +452,8 @@ public partial class RipView : UserControl
             return;
         }
 
-        if (MakeMkvPathOrWarn() is not { } makeMkv) return;
+        if (!ToolsReady("Backup", BackupTools(drive))) return;
+        var makeMkv = AppSettings.Instance.MakeMKV_Path;
 
         // The disc's name is its volume label, or the one given with Rename
         // when that is already used. It names the ISO, the rip folder and the
@@ -652,29 +668,18 @@ public partial class RipView : UserControl
         }
     }
 
-    // The MakeMKV path from Preferences, or null after a message box
-    // saying what is wrong with it. Checked on Backup only: a job row
-    // exists only after a backup that needed the path, and if it has
-    // changed since, MakeMKV failing to start says so on the row.
-    private string? MakeMkvPathOrWarn()
-    {
-        var path = AppSettings.Instance.MakeMKV_Path;
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            ShowMessage(
-                "Please set the MakeMKV path in Preferences.",
-                "MakeMKV Path Not Set", DialogIcon.Warning);
-            return null;
-        }
-        if (!File.Exists(path))
-        {
-            ShowMessage(
-                $"MakeMKV was not found at {path}.",
-                "MakeMKV Not Found", DialogIcon.Warning);
-            return null;
-        }
-        return path;
-    }
+    // Whether the tools `work` needs are still there (ToolPaths), checked at
+    // Backup and Rip Disc. The folders' check (RipToolsReady) comes first, so
+    // this asks only when a tool has gone since. If one goes after this, the
+    // tool failing to start says so on the disc's row.
+    private bool ToolsReady(string work, params Tool[] tools) =>
+        ToolPaths.Ready((MainWindow)Window.GetWindow(this), work, tools);
+
+    // The info run after a Blu-ray's backup checks its chapters with mkvmerge.
+    private static Tool[] BackupTools(OpticalDriveRow drive) =>
+        Directory.Exists($@"{drive.Letter.TrimEnd('\\')}\BDMV")
+            ? [Tool.MakeMkv, Tool.MkvMerge]
+            : [Tool.MakeMkv];
 
     // A question in the app's look (ConfirmDialog), its button named for
     // what it does (Andy, 2026-12-01: no Yes/No); an overwrite question's
@@ -2078,6 +2083,12 @@ public partial class RipView : UserControl
         }
 
         var toRip = TitleNaming.NamedNotRipped(disc).OrderBy(t => t.Number).ToList();
+
+        // Checked before any other setting is read: the box can open
+        // Preferences, where the move to Completed\ can be changed. Marking a
+        // disc with nothing left to rip needs no MakeMKV.
+        if (toRip.Count > 0 && !ToolsReady("Rip Disc", Tool.MakeMkv)) return;
+        var makeMkv = AppSettings.Instance.MakeMKV_Path;
         var moveIso = !AppSettings.Instance.DisableMoveCompleted &&
                       DiscStore.BackupExists(DiscStore.IsoPath(_backupFolder, disc.Name));
 
@@ -2109,7 +2120,6 @@ public partial class RipView : UserControl
             ShowMessage("Choose an Output Directory to rip into first.", "Rip Disc", DialogIcon.Warning);
             return;
         }
-        if (MakeMkvPathOrWarn() is not { } makeMkv) return;
 
         var backupFolder = _backupFolder;
         var output       = _output;
@@ -2524,6 +2534,7 @@ public partial class RipView : UserControl
         player.BackOnMenu   += ShowPlayed;
         player.Failed       += PlayerFailed;
         player.TitlesListed += OnPlayerStarted;
+        player.JavaMissing  += OnJavaMissing;
         PlayerVideo.MediaPlayer = player.MediaPlayer;
         return player;
     }
@@ -2540,6 +2551,19 @@ public partial class RipView : UserControl
         _playerJob.IsStarting = false;
         if (_player != null) VideoWindow.FillParent(_player.MediaPlayer.Hwnd);
         PlayerCover.Visibility = Visibility.Collapsed;
+    }
+
+    // Tells the user why the disc shows no menus. Shown once the player has
+    // finished with the log line that said so, and not for a disc closed
+    // since.
+    private void OnJavaMissing()
+    {
+        WritePlayerLog("Java not found: the disc plays without its menus");
+        var ticket = _playTicket;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (ticket == _playTicket && _playerDisc != null) JavaRuntime.ShowMissing(Window.GetWindow(this));
+        });
     }
 
     // Stops the disc and empties the panel. Safe with nothing playing. The
@@ -2636,17 +2660,26 @@ public partial class RipView : UserControl
         if (inMainWindow) _playerHasKeys = false;
     }
 
+    // Whether the player takes M and S: always in a Debug build, and in a
+    // Release build only when started with --player-keys (Andy, 2026-12-15).
+#if DEBUG
+    private static readonly bool PlayerKeys = true;
+#else
+    private static readonly bool PlayerKeys =
+        Environment.GetCommandLineArgs().Contains("--player-keys", StringComparer.OrdinalIgnoreCase);
+#endif
+
     // Arrows and Enter drive the disc's menus. Enter is the only way to
     // start a title, so it is what marks a pick. M asks the disc for its
     // top menu and S skips to 1 s before the end of the playlist playing
     // (Blu-ray), for start-up runs the disc won't leave by itself. Neither
-    // is mentioned to users; at publish they go behind a command-line
-    // switch (Andy, 2026-12-08).
+    // is mentioned to users (Andy, 2026-12-08), and a released app takes
+    // them only with the switch (PlayerKeys).
     private void Player_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_player == null || _playerDisc == null) return;
 
-        if (e.Key is Key.M or Key.S)
+        if (PlayerKeys && e.Key is Key.M or Key.S)
         {
             if (e.Key == Key.M) _player.TopMenu();
             else                _player.SkipPlaylist();

@@ -189,15 +189,16 @@
             <Grid>
                 <!-- Left-aligned playback/utility buttons (Remux only) -->
                 <StackPanel x:Name="RemuxButtons" Orientation="Horizontal" HorizontalAlignment="Left">
-                    <Button x:Name="OpenInMPVBtn"
-                            Content="Open in MPV"
+                    <Button x:Name="PlayBtn"
+                            Content="Play"
                             Style="{StaticResource FlatButton}"
                             Margin="0,0,8,0"
-                            Click="OpenInMPV_Click"/>
+                            Click="Play_Click"/>
                     <Button x:Name="OpenInSubtitleEditBtn"
                             Content="Open in SubtitleEdit"
                             Style="{StaticResource FlatButton}"
                             Margin="0,0,8,0"
+                            ToolTipService.ShowOnDisabled="True"
                             Click="OpenInSubtitleEdit_Click"/>
                     <Button x:Name="OpenFolderBtn"
                             Content="Open Folder in Explorer"

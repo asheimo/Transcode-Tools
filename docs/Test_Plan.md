@@ -174,6 +174,28 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | X-T1 | Rename a disc whose label is used | PASSED | 2026-12-15 |
 | X-T2 | A name being backed up | PASSED | 2026-12-15 |
 | Y-T1 | The published app plays discs | PASSED on rerun | 2026-12-15 |
+| Z-T1 | Start-up asks for nothing | PASSED | 2026-12-15 |
+| Z-T2 | Remux asks for its tools | PASSED | 2026-12-15 |
+| Z-T3 | Transcode asks for ffmpeg only | PASSED | 2026-12-15 |
+| Z-T4 | Backup asks for MakeMKV | PASSED | 2026-12-15 |
+| Z-T5 | Subtitle Edit's button, and a run | PASSED | 2026-12-15 |
+| Z-T6 | Rip finds MakeMKV by itself | PASSED | 2026-12-15 |
+| Z-T7 | A wrong path, found elsewhere | PASSED | 2026-12-15 |
+| Z-T8 | Where buttons, and nothing found | PASSED | 2026-12-15 |
+| Z-T9 | Rip Disc's check comes first | PASSED | 2026-12-15 |
+| AA-T1 | Three clicks select the line | PASSED | 2026-12-15 |
+| AB-T1 | M and S in Debug | PASSED | 2026-12-15 |
+| AB-T2 | M and S off in Release | PASSED | 2026-12-15 |
+| AB-T3 | Release with --player-keys | PASSED | 2026-12-15 |
+| AC-T1 | No Java: the box | PASSED | 2026-12-15 |
+| AC-T2 | Java on PATH only | PASSED | 2026-12-15 |
+| AC-T3 | Java as normal | PASSED | 2026-12-15 |
+| AD-T1 | DVDs with our own plugin | PASSED | 2026-12-15 |
+| AD-T2 | The plugin and licenses in a publish | PENDING | |
+| AE-T1 | The play window's controls | PASSED | 2026-12-15 |
+| AE-T2 | Audio and subtitle tracks | PASSED | 2026-12-15 |
+| AE-T3 | Another file, and closing | PASSED | 2026-12-15 |
+| AE-T4 | Play first, then a Blu-ray | PASSED | 2026-12-15 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2101,6 +2123,180 @@ and the native DLLs are no longer packed into the exe.
   SDK 10 copied them. The project file now marks VLC's files ExcludeFromSingleFile. With SDK 11 in
   Claude's workspace: all 325 DLLs, no warning.
 - **Rerun result:** PASSED 2026-12-15 (no warnings, 325 DLLs)
+
+## Group Z — Tool paths asked for by mode (plan item 10, Andy 2026-12-15)
+
+Setup (Claude): the Debug settings.json kept as `settings.json.before-groupZ`, and a copy with all the
+tool paths emptied put in its place. Restored when the group passes.
+
+### Z-T1 — Start-up asks for nothing
+- **Description:** no path check at start-up; the optional tools' buttons are greyed.
+- **Steps:** Start the Debug app and choose Remux mode. Expect: no box, no Preferences window. Open in
+  MPV and Open in SubtitleEdit are greyed; hovering over each says its path isn't set.
+- **Result:** PASSED 2026-12-15
+
+### Z-T2 — Remux asks for its tools
+- **Description:** the check when an Input folder is chosen; Cancel; the box returning.
+- **Steps:** Choose F:\remux_test as Input. Expect: a box listing mkvmerge and ffprobe, "no path set",
+  and nothing else. Cancel. Expect: no folders listed, the Input box empty. Choose it again, Open
+  Preferences. Expect: Tool Paths, each path with a line saying what needs it, no MKVPropEdit. Set
+  mkvmerge only, OK. Expect: the box again, ffprobe only. Open Preferences, set ffprobe, OK. Expect:
+  the folder loads.
+- **Result:** PASSED 2026-12-15
+
+### Z-T3 — Transcode asks for ffmpeg only
+- **Description:** another mode's check; a path to a file that isn't there.
+- **Steps:** Transcode mode, choose F:\remux_test as Input. Expect: a box listing ffmpeg only. Open
+  Preferences, set ffmpeg to C:\bin\nothere.exe, OK. Expect: "not found at C:\bin\nothere.exe". Open
+  Preferences, set it right, OK. Expect: the folder loads.
+- **Result:** PASSED 2026-12-15
+
+### Z-T4 — Backup asks for MakeMKV
+- **Description:** Rip's check.
+- **Steps:** Rip mode, Backup F:\rips, any disc in the drive, Backup. Expect: a box listing MakeMKV
+  only (mkvmerge is set by now). Cancel. Expect: no backup starts.
+- **Result:** PASSED 2026-12-15
+
+### Z-T5 — Subtitle Edit's button, and a run
+- **Description:** an optional tool set later; Remux works as before.
+- **Steps:** Preferences, set Subtitle Edit, OK. Remux mode. Expect: its button is on, MPV's still
+  greyed. Choose F:\remux_test, select a file, Open in SubtitleEdit. Expect: it opens the file. Run
+  Remux on one small file. Expect: no tools box, and it finishes.
+- **Result:** PASSED 2026-12-15
+
+### Z-T6 — Rip finds MakeMKV by itself
+- **Description:** the folder check in Rip, and the search with no path set. Z-T1..Z-T5 passed before the
+  search was added.
+- **Steps:** With no MakeMKV path, Rip mode, choose F:\rips as Backup. Expect: no box, the discs listed.
+  Preferences, Tool Paths. Expect: MakeMKV is C:\Program Files (x86)\MakeMKV\makemkvcon64.exe.
+- **Result:** PASSED 2026-12-15
+
+### Z-T7 — A wrong path, found elsewhere
+- **Description:** the box with OK, Open Preferences and Cancel.
+- **Steps:** Preferences, set MakeMKV to C:\bin\nothere.exe, OK. Rip mode, choose F:\remux_test as Output.
+  Expect: a box with both paths and Cancel, Open Preferences, OK. Cancel. Expect: the Output box is as it
+  was. Choose it again, Open Preferences. Expect: Preferences opens; close it with OK, changing nothing.
+  Expect: the box again. OK. Expect: the folder is set, and Preferences has the right path.
+- **Result:** PASSED 2026-12-15
+
+### Z-T8 — Where buttons, and nothing found
+- **Description:** Where uses the same search and no longer blanks the box; the plain box after a search.
+- **Steps:** Preferences, press Where beside each tool and note which change. Expect: no box goes blank;
+  MakeMKV keeps its path. Set ffmpeg to C:\bin\nothere.exe and press its Where. If it fills in, put
+  nothere.exe back. OK. Transcode mode, choose F:\remux_test as Input. Expect: the three-button box when
+  Where found ffmpeg; otherwise "not found at C:\bin\nothere.exe" with Cancel and Open Preferences. Put
+  ffmpeg right from there. Expect: the folder loads.
+- **Result:** PASSED 2026-12-15
+
+### Z-T9 — Rip Disc's check comes first
+- **Description:** the check left at Rip Disc for a tool gone since the folder was set. It comes before its
+  questions, so a setting changed in Preferences on the way counts.
+- **Steps:** Rip mode, Backup F:\rips, an Output folder set, Load Disc on STAR TREK PICARD S1 D1 (one title
+  named, not ripped). Preferences, set MakeMKV to C:\bin\nothere.exe, OK. Rip Disc. Expect: the
+  three-button box before any other question. Open Preferences, Where beside MakeMKV, tick Disable
+  automatic move of completed folders, OK. Expect: the Rip Disc confirm, with nothing about moving its ISO.
+  Cancel, and untick the setting.
+- **Result:** PASSED 2026-12-15
+
+## Group AA — Click selection (Andy 2026-12-15)
+
+### AA-T1 — Three clicks select the line
+- **Description:** every text box: two clicks the word, three the whole line, a wrapped one included.
+- **Steps:** (1) Preferences, Tool Paths, click a path three times, then four. Expect: all of it selected
+  both times; typing replaces it. Cancel. (2) Remux, select a file with saved settings, View Command, narrow
+  the window so a line wraps, three clicks on it. Expect: the whole line selected on every row it covers,
+  and no other line. (3) In the same window two clicks on a word. Expect: the word. (4) Rip mode, right-click
+  a disc, Show Output after Load Disc, shrink the window until it has a scroll bar, and click the bar quickly. Expect: it scrolls and
+  selects nothing.
+- **Result:** PASSED 2026-12-15
+
+## Group AB — The player keys switch (Andy 2026-12-15)
+
+### AB-T1 — M and S in Debug
+- **Description:** a Debug build always takes M and S.
+- **Steps:** Debug build, Rip mode, Backup F:\rips, Load Disc on LEGEND OF DRUNKEN MASTER, choose English,
+  click the player. S while the warning (00005) plays. Expect: it ends and the next clip starts. Start the
+  movie from the menu, then M. Expect: the disc's menu.
+- **Result:** PASSED 2026-12-15
+
+### AB-T2 — M and S off in Release
+- **Description:** a Release build ignores them; the arrows and Enter still work.
+- **Steps:** Visual Studio's Debug box to Release, rebuild, start it. The same disc and steps. Expect: S does
+  nothing to the warning, M does nothing during the movie, and the arrows and Enter work the menu.
+- **Result:** PASSED 2026-12-15
+
+### AB-T3 — Release with --player-keys
+- **Description:** the switch.
+- **Steps:** Close the app. Start the Release exe from a command prompt with --player-keys after it. The same
+  disc and steps. Expect: S and M work as in AB-T1.
+- **Result:** PASSED 2026-12-15
+
+## Group AC — Java for Blu-ray menus (Andy 2026-12-15)
+
+The two .bat files are in C:\temp\Claude\vlc_menu_probe. They start the Debug build with Java hidden from it
+alone; nothing in Windows changes.
+
+### AC-T1 — No Java: the box
+- **Description:** the box on a disc that needs Java, what the disc then does, and no box on one that doesn't.
+- **Steps:** Close the app, run test_java_hidden.bat. Rip mode, Backup F:\rips, Load Disc on LEGEND OF DRUNKEN
+  MASTER. Expect: Java Not Found, soon after. OK. Note what plays (expected: the movie, no menu). Load it
+  again, Get Java. Expect: the box again, and adoptium.net in the browser. Load Disc on STAR TREK PICARD S1
+  D1. Expect: its menu, no box.
+- **Result:** PASSED 2026-12-15 (it played the 1:42:30 movie from the start, no menu)
+
+### AC-T2 — Java on PATH only
+- **Description:** the app finds Java on PATH and passes it to VLC when JAVA_HOME isn't set.
+- **Steps:** Close the app, run test_java_on_path.bat. Load Disc on LEGEND OF DRUNKEN MASTER. Expect: no box,
+  and its language screen and menu as usual.
+- **Result:** PASSED 2026-12-15
+
+### AC-T3 — Java as normal
+- **Description:** nothing changes with JAVA_HOME set.
+- **Steps:** Close the app, start it the usual way. The same disc. Expect: as AC-T2.
+- **Result:** PASSED 2026-12-15
+
+## Group AD — The DVD plugin without libdvdcss (Andy 2026-12-15)
+
+### AD-T1 — DVDs with our own plugin
+- **Description:** menus, playing and picks on the plugin built by tools/dvd_plugin.
+- **Steps:** Rebuild (Debug). Rip mode, Backup F:\rips. Load Disc on THE_CENTENNIAL, SB30NNW1,
+  1SCORPION_KING_2KULL_CONQUEROR and LOONEY_TUNES_GOLDEN_DISC_2 in turn. On each: the menu comes up, the
+  arrows and Enter work it, a title plays, and back on the menu the pick lands on its row.
+- **Result:** PASSED 2026-12-15
+
+### AD-T2 — The plugin and licenses in a publish
+- **Description:** what the release zip will hold.
+- **Steps:** At the release publish. Expect: libdvdnav_plugin.dll and no libdvdread_plugin.dll under
+  libvlc, and licenses\ with README, LICENSE, GPL-2.0 and LGPL-2.1.
+- **Result:** PENDING
+
+## Group AE — The play window (Andy 2026-12-15)
+
+### AE-T1 — The play window's controls
+- **Description:** Play, the controls and the keys; MPV gone.
+- **Steps:** Preferences, Tool Paths. Expect: no MPV. Remux, choose an Input folder, select a file, Play. Expect:
+  a window with picture and sound. Pause and play with the button and Space; click and drag the seek bar; Left
+  and Right; the volume; resize the window. Expect: each works, and the picture fills the window.
+- **Result:** PASSED 2026-12-15
+
+### AE-T2 — Audio and subtitle tracks
+- **Description:** every track, and switching.
+- **Steps:** A file with two or more audio tracks and subtitles. Expect: the lists match the main window's, in
+  its order. Switch audio: the sound changes. Switch subtitles, then Off: they show, then go. Tick a track in
+  the main window while it plays. Expect: it ticks, and the file plays on.
+- **Result:** PASSED 2026-12-15
+
+### AE-T3 — Another file, and closing
+- **Description:** one window; the file let go.
+- **Steps:** With it open, select another file, Play. Expect: the same window plays it. Esc, then rename that file
+  in the app. Expect: it renames. Play again, then close the app with the window open. Expect: both close.
+- **Result:** PASSED 2026-12-15
+
+### AE-T4 — Play first, then a Blu-ray
+- **Description:** Blu-ray picks when the play window used VLC first.
+- **Steps:** Start the app. Remux, Play a file, close the window. Rip mode, Backup F:\rips, Load Disc on LEGEND OF
+  DRUNKEN MASTER, pick a title from its menu, and stop it or let it end. Expect: the pick lands on its row.
+- **Result:** PASSED 2026-12-15
 
 ## Before this document
 

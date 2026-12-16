@@ -15,7 +15,6 @@
 // they follow a light/dark switch.
 // ============================================================
 
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -53,7 +52,7 @@ internal static class Attribution
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin            = new Thickness(0, 0, 0, 4),
         };
-        logo.MouseLeftButtonUp += (_, _) => Open(Lookup.Site(MatchSource.Tmdb));
+        logo.MouseLeftButtonUp += (_, _) => WebLink.Open(Lookup.Site(MatchSource.Tmdb));
 
         var notice = new TextBlock { Text = TmdbNotice, FontSize = 12, TextWrapping = TextWrapping.Wrap };
         notice.SetResourceReference(TextBlock.ForegroundProperty, "SubtleForeground");
@@ -68,23 +67,8 @@ internal static class Attribution
     {
         var link = new Hyperlink(new Run(text)) { ToolTip = url };
         link.SetResourceReference(TextElement.ForegroundProperty, "AccentColor");
-        link.Click += (_, _) => Open(url);
+        link.Click += (_, _) => WebLink.Open(url);
         return link;
-    }
-
-    // Opens the site in the default browser. A failure says so; there is
-    // nothing else to do about it.
-    private static void Open(string url)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch (System.ComponentModel.Win32Exception ex)
-        {
-            MessageDialog.Show(Application.Current.MainWindow, $"{url} could not be opened:\n{ex.Message}",
-                "Open Link", DialogIcon.Warning);
-        }
     }
 }
 

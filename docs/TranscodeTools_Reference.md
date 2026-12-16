@@ -213,6 +213,62 @@ A lossless track must be used as the source when encoding to lossy, even when an
 - Logging tab groups verbose logging settings into two sub-sections under Write Log Files — Remux (mkvmerge Verbose Logging) and Transcode (ffmpeg Verbose Logging + ffmpeg Log Level dropdown) — each gated by the master Write Log Files toggle
 - ThemeResources.xaml adds full TabControl and TabItem ControlTemplate overrides matching the flat Aero2 theme
 
+## Tool Paths
+
+Andy, 2026-12-15 (`ToolPaths.cs`). Nothing is checked at start-up. Each mode asks for its own tools when a folder is set or its work starts. [Z-T1..Z-T9]
+
+| Tool | Rip | Remux | Transcode |
+| --- | --- | --- | --- |
+| MakeMKV | Required | | |
+| mkvmerge | Required (a Blu-ray's chapter check) | Required | |
+| ffprobe | | Required | Required |
+| ffmpeg | | | Required |
+| Subtitle Edit | | Optional (one button) | |
+
+- **When:** Remux and Transcode check when an Input folder is chosen and again at Run; Rip checks for both its tools when a Backup or Output folder is chosen, and again at Backup (mkvmerge only for a Blu-ray) and Rip Disc, in case one has gone since. The check is up front so that no box interrupts work under way
+- **Search:** a missing tool is looked for before anything is asked (`ToolPaths.Search`): Windows' `where` (PATH), then the folder its installer uses, `MakeMKV`, `MKVToolNix` or `Subtitle Edit` under Program Files or Program Files (x86). With no path set, what is found is saved and used without a box. A path to a file that isn't there is never replaced unasked: a box gives both paths, with Cancel, Open Preferences and OK (use the one found)
+- **Where buttons:** the same search, for all five tools. When nothing is found a box says so and the path box keeps what it has
+- **The box when nothing is found:** one box lists what is missing ("no path set", or "not found at <path>": a path to a file that isn't there counts as missing), with Cancel and Open Preferences. It comes back after Preferences until everything is there. Cancel stops what was asked for: the folder isn't loaded and its box goes back to the folder it showed
+- **Preferences:** OK always saves. Each path has a line saying which modes need it
+- **Optional tool:** without Subtitle Edit its button is greyed, with a tooltip saying why
+- MKVPropEdit's and MPV's paths are gone: mkvpropedit was never run, and the play window took MPV's place. An old settings.json's entries are ignored
+- Nothing else needs a path: Java is found as below, and robocopy and PowerShell (DVD backups are mounted with it) come with Windows
+
+## The Play Window
+
+Andy, 2026-12-15 (`PlayWindow.xaml`), in MPV's place. Remux's Play button plays the selected file on the VLC that ships with the app, to hear and see its tracks before ticking them. [AE-T1..AE-T4]
+
+- **Controls:** play/pause, a seek bar (a click seeks at once, a drag when it is let go), volume, and Audio and Subtitles lists with every track in the file, numbered in the file's order under VLC's names for them. Subtitle files lying beside the video are left out. Space plays and pauses, Left and Right skip 10 seconds, Esc closes
+- **One window:** Play on another file reuses it. It stays open beside the main window. While a file is open in it Windows won't let the file be renamed or moved; closing the window lets it go, and closing the app closes it first
+- **VLC starts the same way whoever needs it first** (`VlcStart`): the Blu-ray log, Java and VLC's folder are set before the play window's or Rip's first use, since VLC's Blu-ray library takes its settings when it loads
+- VLC is stopped on a worker thread, as in `DiscPlayer`, and the window asks VLC how things stand four times a second instead of following its events
+
+## The DVD Plugin and Licenses
+
+Andy, 2026-12-15. VideoLAN's LibVLC package has no DVD plugin (it is GPL), so the app brings its own `libdvdnav_plugin.dll`. [AD-T1, AD-T2]
+
+- **Our own build:** made by `tools/dvd_plugin/build.sh` from VLC 3.0.24's source, with libdvdnav 6.1.1, libdvdread 6.1.3 and VLC's fixes to them, without libdvdcss. The backups are already decrypted by MakeMKV. The one before it, from a VLC install, had libdvdcss built in. libdvdread still looks for a `libdvdcss-2.dll` on the PC, as it does everywhere, and carries on without one
+- **One plugin:** VLC's other DVD plugin (`libdvdread_plugin.dll`) was only its fallback, and plays no menus, so it is gone
+- **A new VLC package** needs the plugin built again: set `VLC_VERSION` in `build.sh` to match, and its library versions to that VLC's (`contrib/src/dvdread` and `dvdnav`)
+- **Licenses:** `licenses\` beside the exe has the texts and what each covers. The app's code is MIT; the release as a whole goes out under the GPL because of the plugin. The GPL wants the plugin's source offered wherever the plugin is, so `dvd_plugin_source.tar.gz` (written by `build.sh`) is attached to each release
+
+## Java for Blu-ray Menus
+
+Andy, 2026-12-15 (`Ripping/Player/JavaRuntime.cs`). Some Blu-rays write their menus in Java. [AC-T1..AC-T3]
+
+- **Finding it:** VLC (libbluray) uses `JAVA_HOME`. Adoptium's installer adds Java to PATH by default but sets `JAVA_HOME` only when asked, so with no `JAVA_HOME` the app looks for `java` on PATH before VLC starts and gives VLC that install (its folder holds `bin\server\jvm.dll`), for that run of the app only. A `JAVA_HOME` already set is left alone
+- **Not found:** libbluray's log has "BD-J check: Failed to load JVM library", and only for a disc that needs Java (measured on six discs). A box then says the disc plays without its menus, with Get Java (adoptium.net) and OK. It comes up every time such a disc is loaded until Java is there
+- **Java installed while the app is open** is seen after a restart: a program gets its PATH and `JAVA_HOME` when it starts
+- `CrtEnvironment` sets the variables VLC's plugins read, which must be in their C runtime (msvcrt) before LibVLC is made
+
+## Click Selection in Text Boxes
+
+Andy, 2026-12-15 (`TextBoxClicks.cs`, registered once in `App.xaml.cs` for every TextBox). [AA-T1]
+
+- Two clicks select the word (WPF's own). Three select the whole line; four or more keep it selected
+- The line runs from one line break to the next, not just the row clicked on, so a wrapped command in the Run, Show Output or View Command window is selected whole. In a one-line box it is everything in the box
+- WPF acts on a third click only in a RichTextBox, and the app's boxes are all plain text
+
 ## Test Mode
 
 - Test Mode checkbox in the Run Transcode toolbar
@@ -273,7 +329,7 @@ Plan item 12 (Andy, 2026-12-09). [T-T1..T-T4]
 Blu-ray only unless stated. Group O and P, 2026-12-08 (Andy). Every line below is in player.log.
 
 - **Starting** (both disc types): Load Disc turns the row to Starting at the click (drawn before the player opens, since the first load of Java can hold the window), then Active once VLC lists the disc's titles. The button reads Stop while Starting; Stop then also cancels a Load Disc still on its way to the player [O-T1, O-T2]. A later load is fast because Windows keeps Java's files cached; the slow one returns after a restart
-- **M and S keys:** in the player, M asks the disc for its top menu (VLC title 0, libbluray's menu call) and S skips the playing Blu-ray playlist to 1 s before its end. Not mentioned to users; at publish they go behind a command-line switch (Andy) [P-T1]
+- **M and S keys:** in the player, M asks the disc for its top menu (VLC title 0, libbluray's menu call) and S skips the playing Blu-ray playlist to 1 s before its end. Not mentioned to users (Andy). A Debug build always takes them; a Release build only when started with `--player-keys` (at the end of a shortcut's Target), otherwise they do nothing [P-T1, AB-T1..AB-T3]
 - **Start-up asking:** at each playlist start the player asks for the top menu until the disc takes the call. An Enter no longer ends it (Drunken Master's language Enter did, so its 6-minute trailer reel played): after an Enter it goes on only while non-content plays (time search blocked in the .mpls), and ends at the first content playlist (where a pick lands) or an accepted call [P-T2, P-T3]
 - **Start-up skip, after an Enter:** a non-content playlist that blocks the menu call is skipped to 1 s before its end [P-T4, P-T5, P-T6]
 - **Start-up skip, before the first Enter:** a non-content playlist that blocks the call and has no menu graphics (an IG stream in its .mpls, read by MplsReader: HDMV menus and screens asking for input, e.g. Picard's menus and Drunken Master's language screen) is skipped. If, after it played to its end ("End of title"), the disc does not move on to a different playlist (the same one selected again, or a seek, play mark or play item past 0 before any selection), it is a menu loop and is never skipped again. A Java menu has no menu graphics (Blues Brothers' 00020): it is skipped once (its intro is cut), then seen to loop [P-T10..P-T12]
@@ -348,7 +404,6 @@ Step 5, group M (Andy, 2026-12-04). [M-T1..M-T6, M-T10]
 
 ## Active Backlog
 
-- **Tool paths on a first run — on hold (Andy, 2026-12-15).** With paths empty, start-up says "Please set all tool paths before continuing" and opens Preferences; OK refuses to close (but has saved what was typed), while Cancel lets you into the app with none set. Then FFprobe, MPV, Subtitle Edit and Rip's Backup each say what is missing when used, and Run doesn't check for mkvmerge or ffmpeg first. Choices: A) Cancel with empty paths closes the app; B) Cancel lets you in, the message says it can be finished later, and Run names the missing tool as Backup does (Claude's lean). Related: MPV, Subtitle Edit and MKVPropEdit are all required, and mkvpropedit is never run
 - HDR10+ dynamic metadata passthrough — shelved pending implementation; visual flag (blue cell #3498DB) implemented at probe time for identification
 - Tearing seen playing back a 1080p transcode of A View to a Kill (2026-11-18, RTX 5060 Ti, first run on .NET 10, ~525 fps). Probably the playback, not the file: on 2026-12-15 the same thing on Sergeant York was G-SYNC splitting the picture in full-screen video. That transcode's frames were whole and matched the disc's motion in the scene checked; with Plex set to Fixed Refresh (NVIDIA App, Program Settings, Monitor Technology) it stopped. Close this once A View to a Kill has been played with that setting
 - Post-transcode ffprobe verification — compare duration, resolution, audio track count against source; log pass/fail. Log file infrastructure now in place.
@@ -360,7 +415,7 @@ Step 5, group M (Andy, 2026-12-04). [M-T1..M-T6, M-T10]
 - Run window: a failed file colours its row red (queued 2026-11-29, new behaviour; today a row is coloured only by the move step)
 - View Command's quality flags: it builds with the current Preferences flags (what saving gives), not the record's flags (what a run uses) — a future question Andy wants to return to (2026-11-29)
 - Replace robocopy with a copy done in the app (stream copy with its own progress) — raised by Andy 2026-11-29; kept out of group H to keep that change small
-- Preferences text that doesn't match the code (found 2026-12-01 reading the whole solution): the Logging tab's -FAILED suffix text (fixed in group M); Always Convert to HEVC is saved but never read (Transcode always runs a file without settings from the defaults); MKVMerge Defaults is saved but never put in a command; the MKVPropEdit path is required at startup but mkvpropedit is never run
+- Preferences text that doesn't match the code (found 2026-12-01 reading the whole solution): the Logging tab's -FAILED suffix text (fixed in group M); Always Convert to HEVC is saved but never read (Transcode always runs a file without settings from the defaults); MKVMerge Defaults is saved but never put in a command
 - IsDefault/IsForced checkbox rework (currently read-only)
 - Debug/comparison tool: time definition input for frame captures at same timestamp for source vs transcode
 - CPU encoding (x264/x265) — rough implementation next, followed by design discussion on how to handle encode method selection (NVENC vs QSV vs CPU) in the UI

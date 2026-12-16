@@ -96,52 +96,56 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <!-- MPV -->
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="MPV"              Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="0" Grid.Column="1" x:Name="TbxMPV"         VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="0" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereMPV_Click"/>
-                        <Button    Grid.Row="0" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseMPV_Click"/>
+                        <!-- In the order the work runs, the optional one last. Each
+                             path's hint says which modes need it; a mode asks for
+                             a missing one when a folder is set (ToolPaths.cs). -->
 
-                        <!-- Subtitle Edit -->
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Subtitle Edit"     Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="1" Grid.Column="1" x:Name="TbxSubtitleEdit" VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="1" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereSubtitleEdit_Click"/>
-                        <Button    Grid.Row="1" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseSubtitleEdit_Click"/>
+                        <!-- MakeMKV -->
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="MakeMKV" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxMakeMKV" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Required for Rip (makemkvcon64.exe)." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="0" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereMakeMKV_Click"/>
+                        <Button Grid.Row="0" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseMakeMKV_Click"/>
 
-                        <!-- ffmpeg -->
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="ffmpeg"            Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="2" Grid.Column="1" x:Name="TbxFFmpeg"       VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="2" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereFFmpeg_Click"/>
-                        <Button    Grid.Row="2" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseFFmpeg_Click"/>
+                        <!-- mkvmerge -->
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="mkvmerge" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxMKVMerge" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Required for Rip and Remux. Part of MKVToolNix." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="1" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereMKVMerge_Click"/>
+                        <Button Grid.Row="1" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseMKVMerge_Click"/>
 
                         <!-- ffprobe -->
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="ffprobe"           Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="3" Grid.Column="1" x:Name="TbxFFprobe"      VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="3" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereFFprobe_Click"/>
-                        <Button    Grid.Row="3" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseFFprobe_Click"/>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="ffprobe" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxFFprobe" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Required for Remux and Transcode. Comes with ffmpeg." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="2" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereFFprobe_Click"/>
+                        <Button Grid.Row="2" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseFFprobe_Click"/>
 
-                        <!-- MKVPropEdit -->
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="MKVPropEdit"       Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="4" Grid.Column="1" x:Name="TbxMKVPropEdit"  VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="4" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereMKVPropEdit_Click"/>
-                        <Button    Grid.Row="4" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseMKVPropEdit_Click"/>
+                        <!-- ffmpeg -->
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="ffmpeg" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxFFmpeg" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Required for Transcode." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="3" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereFFmpeg_Click"/>
+                        <Button Grid.Row="3" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseFFmpeg_Click"/>
 
-                        <!-- MKVMerge -->
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="MKVMerge"          Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="5" Grid.Column="1" x:Name="TbxMKVMerge"     VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="5" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereMKVMerge_Click"/>
-                        <Button    Grid.Row="5" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseMKVMerge_Click"/>
-
-                        <!-- MakeMKV: makemkvcon64.exe, used by Rip mode's Backup.
-                             Not required at startup; Backup asks for it when empty. -->
-                        <TextBlock Grid.Row="6" Grid.Column="0" Text="MakeMKV"           Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="6" Grid.Column="1" x:Name="TbxMakeMKV"      VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="6" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereMakeMKV_Click"/>
-                        <Button    Grid.Row="6" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseMakeMKV_Click"/>
+                        <!-- Subtitle Edit -->
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Subtitle Edit" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="4" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxSubtitleEdit" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Optional: Remux's Open in SubtitleEdit button." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="4" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereSubtitleEdit_Click"/>
+                        <Button Grid.Row="4" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseSubtitleEdit_Click"/>
 
                     </Grid>
                 </ScrollViewer>

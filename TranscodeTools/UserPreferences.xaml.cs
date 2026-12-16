@@ -17,7 +17,6 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -33,11 +32,9 @@ public partial class UserPreferences : Window
     // Cancel restores from this rather than from disk, so in-memory
     // state is always consistent with what the user actually saved.
     private record SettingsSnapshot(
-        string MPV_Path,
         string SubtitleEdit_Path,
         string FFmpeg_Path,
         string FFprobe_Path,
-        string MKVPropEdit_Path,
         string MKVMerge_Path,
         string MakeMKV_Path,
         List<string> RipHiddenExtraTypes,
@@ -78,11 +75,9 @@ public partial class UserPreferences : Window
         // the on-disk state, not any default the UI might substitute.
         var s = AppSettings.Instance;
         _snapshot = new SettingsSnapshot(
-            s.MPV_Path,
             s.SubtitleEdit_Path,
             s.FFmpeg_Path,
             s.FFprobe_Path,
-            s.MKVPropEdit_Path,
             s.MKVMerge_Path,
             s.MakeMKV_Path,
             s.RipHiddenExtraTypes.ToList(),
@@ -132,11 +127,9 @@ public partial class UserPreferences : Window
         var s = AppSettings.Instance;
 
         // Tool Paths tab
-        TbxMPV.Text            = s.MPV_Path;
         TbxSubtitleEdit.Text   = s.SubtitleEdit_Path;
         TbxFFmpeg.Text         = s.FFmpeg_Path;
         TbxFFprobe.Text        = s.FFprobe_Path;
-        TbxMKVPropEdit.Text    = s.MKVPropEdit_Path;
         TbxMKVMerge.Text       = s.MKVMerge_Path;
         TbxMakeMKV.Text        = s.MakeMKV_Path;
 
@@ -225,11 +218,9 @@ public partial class UserPreferences : Window
         var s = AppSettings.Instance;
 
         // Tool Paths
-        s.MPV_Path          = TbxMPV.Text;
         s.SubtitleEdit_Path = TbxSubtitleEdit.Text;
         s.FFmpeg_Path       = TbxFFmpeg.Text;
         s.FFprobe_Path      = TbxFFprobe.Text;
-        s.MKVPropEdit_Path  = TbxMKVPropEdit.Text;
         s.MKVMerge_Path     = TbxMKVMerge.Text;
         s.MakeMKV_Path      = TbxMakeMKV.Text;
 
@@ -290,20 +281,11 @@ public partial class UserPreferences : Window
 
     // ── OK / Cancel ──────────────────────────────────────────────────
 
+    // OK always saves. Missing tool paths are asked for when a mode that
+    // needs them starts work (ToolPaths).
     private void BtnOK_Click(object sender, RoutedEventArgs e)
     {
         SaveSettings();
-
-        if (!AppSettings.Instance.AllPathsSet())
-        {
-            MessageBox.Show(
-                "Please set all tool paths before continuing.",
-                "Application Paths Missing",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return;
-        }
-
         DialogResult = true;
         Close();
     }
@@ -313,11 +295,9 @@ public partial class UserPreferences : Window
         // Restore every setting to the snapshot taken at open time.
         // This discards any edits the user made without saving them.
         var s = AppSettings.Instance;
-        s.MPV_Path                = _snapshot.MPV_Path;
         s.SubtitleEdit_Path       = _snapshot.SubtitleEdit_Path;
         s.FFmpeg_Path             = _snapshot.FFmpeg_Path;
         s.FFprobe_Path            = _snapshot.FFprobe_Path;
-        s.MKVPropEdit_Path        = _snapshot.MKVPropEdit_Path;
         s.MKVMerge_Path           = _snapshot.MKVMerge_Path;
         s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
         s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
@@ -585,43 +565,30 @@ public partial class UserPreferences : Window
     }
 
     // ── Where buttons ────────────────────────────────────────────────
-    private void WhereMPV_Click(object sender, RoutedEventArgs e)           => TbxMPV.Text          = RunWhere("mpv");
-    private void WhereSubtitleEdit_Click(object sender, RoutedEventArgs e)  => TbxSubtitleEdit.Text = RunWhere("SubtitleEdit");
-    private void WhereFFmpeg_Click(object sender, RoutedEventArgs e)        => TbxFFmpeg.Text       = RunWhere("ffmpeg");
-    private void WhereFFprobe_Click(object sender, RoutedEventArgs e)       => TbxFFprobe.Text      = RunWhere("ffprobe");
-    private void WhereMKVPropEdit_Click(object sender, RoutedEventArgs e)   => TbxMKVPropEdit.Text  = RunWhere("mkvpropedit");
-    private void WhereMKVMerge_Click(object sender, RoutedEventArgs e)      => TbxMKVMerge.Text     = RunWhere("mkvmerge");
-    private void WhereMakeMKV_Click(object sender, RoutedEventArgs e)       => TbxMakeMKV.Text      = RunWhere("makemkvcon64");
+    private void WhereSubtitleEdit_Click(object sender, RoutedEventArgs e)  => Where(TbxSubtitleEdit, Tool.SubtitleEdit);
+    private void WhereFFmpeg_Click(object sender, RoutedEventArgs e)        => Where(TbxFFmpeg, Tool.FFmpeg);
+    private void WhereFFprobe_Click(object sender, RoutedEventArgs e)       => Where(TbxFFprobe, Tool.FFprobe);
+    private void WhereMKVMerge_Click(object sender, RoutedEventArgs e)      => Where(TbxMKVMerge, Tool.MkvMerge);
+    private void WhereMakeMKV_Click(object sender, RoutedEventArgs e)       => Where(TbxMakeMKV, Tool.MakeMkv);
 
     // ── Browse buttons ───────────────────────────────────────────────
-    private void BrowseMPV_Click(object sender, RoutedEventArgs e)          => TbxMPV.Text          = BrowseForExe() ?? TbxMPV.Text;
     private void BrowseSubtitleEdit_Click(object sender, RoutedEventArgs e) => TbxSubtitleEdit.Text = BrowseForExe() ?? TbxSubtitleEdit.Text;
     private void BrowseFFmpeg_Click(object sender, RoutedEventArgs e)       => TbxFFmpeg.Text       = BrowseForExe() ?? TbxFFmpeg.Text;
     private void BrowseFFprobe_Click(object sender, RoutedEventArgs e)      => TbxFFprobe.Text      = BrowseForExe() ?? TbxFFprobe.Text;
-    private void BrowseMKVPropEdit_Click(object sender, RoutedEventArgs e)  => TbxMKVPropEdit.Text  = BrowseForExe() ?? TbxMKVPropEdit.Text;
     private void BrowseMKVMerge_Click(object sender, RoutedEventArgs e)     => TbxMKVMerge.Text     = BrowseForExe() ?? TbxMKVMerge.Text;
     private void BrowseMakeMKV_Click(object sender, RoutedEventArgs e)      => TbxMakeMKV.Text      = BrowseForExe() ?? TbxMakeMKV.Text;
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    // Runs "where <toolName>" via cmd.exe and returns the first result line,
-    // or an empty string if the tool is not on PATH.
-    private static string RunWhere(string toolName)
+    // Fills in the tool's path when it is found on this PC (ToolPaths.Search);
+    // otherwise says so, and the box keeps what it has.
+    private void Where(TextBox box, Tool tool)
     {
-        try
-        {
-            var startInfo = new ProcessStartInfo("cmd.exe", $"/C where {toolName}")
-            {
-                CreateNoWindow         = true,
-                UseShellExecute        = false,
-                RedirectStandardOutput = true
-            };
-            using var process = Process.Start(startInfo);
-            var result = process?.StandardOutput.ReadLine() ?? "";
-            process?.WaitForExit();
-            return result.Trim();
-        }
-        catch { return ""; }
+        if (ToolPaths.Search(tool) is { } path)
+            box.Text = path;
+        else
+            MessageDialog.Show(this, $"{ToolPaths.Label(tool)} wasn't found on this PC. Use Browse to pick it.",
+                "Where", DialogIcon.Information);
     }
 
     // Opens a file browser dialog and returns the selected path, or null on cancel.

@@ -3,7 +3,7 @@
 // ------------------------------------------------------------
 // Follows libbluray's debug log and raises the events Blu-ray picks
 // are decided from. libbluray reads BD_DEBUG_MASK / BD_DEBUG_FILE
-// when it loads, so this must be created before LibVLC is.
+// when it loads, so TurnOnLog comes before VLC is first used.
 //
 // At a pick the order is: playlist selected -> PSR7 write (none when
 // the start is play item 0) -> the disc's first "Seek to" (a start
@@ -16,19 +16,18 @@
 //   - Anything else (a bug in an event handler) stops the reader and
 //     raises Failed, so the failure is shown, never silent.
 //   - Failed is also raised when the log has not appeared
-//     LogAppearTimeout after Start: libbluray only writes it when
-//     _putenv reaches its C runtime (msvcrt.dll for VLC 3.0.24), and
-//     without it there are no Blu-ray picks.
+//     LogAppearTimeout after Start: libbluray only writes it when the
+//     variables reach its C runtime (CrtEnvironment), and without it
+//     there are no Blu-ray picks.
 //
 // Start and Stop follow one disc at a time; the reader itself lives
 // as long as the player. libbluray writes one log for the whole app
-// session, cleared when the reader is created (at start-up), so
+// session, cleared before VLC is first used (TurnOnLog), so
 // ReadSession hands back the part one disc wrote, for the disc's own
 // bd_debug.log with verbose logging (group M).
 // ============================================================
 
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -43,6 +42,7 @@ internal sealed class BdLogReader : IDisposable
         + @"|(?<masked>bd_menu_call\(\): UO menu call masked)"
         + @"|PSR7\s+\(PLAYITEM\) 0x[0-9a-fA-F]+ -> 0x(?<item>[0-9a-fA-F]+)"
         + @"|(?<ended>End of title)|(?<closed>close playlist)"
+        + @"|(?<nojava>BD-J check: Failed to load JVM library)"
         + @"|(?<position>Seek to \d+|PlayMark \d+ reached)",
         RegexOptions.Compiled);
 
@@ -51,6 +51,7 @@ internal sealed class BdLogReader : IDisposable
     private CancellationTokenSource? _stop; // set while following
     private long _position;
     private long _sessionStart;             // where the log ended when the disc opened
+    private bool _javaReported;             // JavaMissing raised for this disc
 
     public event Action<string>? PlaylistSelected;
     public event Action? MenuCallMasked;
@@ -62,27 +63,27 @@ internal sealed class BdLogReader : IDisposable
     // reset to 0 and the next "Title ... selected".
     public event Action<bool>? PlaylistEnded;
     public event Action? PlayPosition;
+    // The disc's menus need Java and libbluray found none. libbluray looks
+    // for Java only on a disc that needs it (measured on six discs), and can
+    // log the failure more than once; raised once a disc.
+    public event Action? JavaMissing;
     public event Action<Exception>? Failed;
-
-    [DllImport("msvcrt.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
-    private static extern int _putenv(string envString);
-
-    // The log is cleared once per app session. A player made again later
-    // (verbose logging switched, RipView.PlayDiscAsync) must not delete
-    // the file libbluray may still hold open.
-    private static bool _cleared;
 
     public BdLogReader(string path, Action<MessageLevel, string> send)
     {
         _path = path;
         _send = send;
-        if (!_cleared)
-        {
-            File.Delete(_path);
-            _cleared = true;
-        }
-        SetCrtEnvironment("BD_DEBUG_MASK", DebugMask);
-        SetCrtEnvironment("BD_DEBUG_FILE", _path);
+    }
+
+    // Has libbluray write its log to `path`, cleared of the last session's.
+    // Once per app session, before VLC is first used (VlcStart): a player
+    // made again later (verbose logging switched, RipView.PlayDiscAsync)
+    // must not delete the file libbluray may still hold open.
+    public static void TurnOnLog(string path)
+    {
+        File.Delete(path);
+        CrtEnvironment.Set("BD_DEBUG_MASK", DebugMask);
+        CrtEnvironment.Set("BD_DEBUG_FILE", path);
     }
 
     // Call on the UI thread: the reads resume there, so the events are raised on it too. Reading
@@ -91,6 +92,7 @@ internal sealed class BdLogReader : IDisposable
     {
         Stop();
         _sessionStart = File.Exists(_path) ? new FileInfo(_path).Length : 0;
+        _javaReported = false;
         _stop = new CancellationTokenSource();
         _ = FollowAsync(_stop.Token);
         _ = CheckLogAppearsAsync(_stop.Token);
@@ -126,12 +128,6 @@ internal sealed class BdLogReader : IDisposable
             _send(MessageLevel.Info, $"bd log not copied: {ex.Message}");
             return "";
         }
-    }
-
-    private static void SetCrtEnvironment(string name, string value)
-    {
-        if (_putenv($"{name}={value}") != 0)
-            throw new InvalidOperationException($"_putenv failed for {name}");
     }
 
     private async Task CheckLogAppearsAsync(CancellationToken token)
@@ -197,9 +193,18 @@ internal sealed class BdLogReader : IDisposable
                 PlaylistEnded?.Invoke(true);
             else if (match.Groups["closed"].Success)
                 PlaylistEnded?.Invoke(false);
+            else if (match.Groups["nojava"].Success)
+                ReportJavaMissing();
             else
                 PlayPosition?.Invoke();
         }
+    }
+
+    private void ReportJavaMissing()
+    {
+        if (_javaReported) return;
+        _javaReported = true;
+        JavaMissing?.Invoke();
     }
 
     // The complete lines added since the last read, or null when there are none

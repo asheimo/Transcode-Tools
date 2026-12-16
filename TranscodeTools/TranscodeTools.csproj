@@ -30,10 +30,21 @@
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
   </ItemGroup>
 
-  <!-- The DVD access plugins (libdvdnav, libdvdread) the probe added for DVD playback, copied to where libVLC loads its plugins -->
+  <!-- The DVD plugin, which the VLC package leaves out: our own build, without libdvdcss (tools\dvd_plugin), copied to where libVLC loads its plugins -->
   <ItemGroup>
     <None Include="Ripping\Player\vlc_plugins\*.dll"
           Link="libvlc\win-x64\plugins\access\%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <!-- The licenses of what ships with the app, in licenses\ beside the exe -->
+  <ItemGroup>
+    <None Update="licenses\*.txt"
+          CopyToOutputDirectory="PreserveNewest"
+          ExcludeFromSingleFile="true" />
+    <None Include="..\LICENSE"
+          Link="licenses\LICENSE.txt"
           CopyToOutputDirectory="PreserveNewest"
           ExcludeFromSingleFile="true" />
   </ItemGroup>

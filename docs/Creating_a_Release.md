@@ -78,6 +78,7 @@ In the publish folder, you should see roughly:
 
 - `TranscodeTools.exe` — the main file, ~130 MB
 - `libvlc\win-x64\` — VLC for Rip mode's player, ~105 MB. Keep the whole folder
+- `licenses\` — the licenses of what ships with the app. Keep the whole folder
 - Five WPF native DLLs (`D3DCompiler_47_cor3.dll`, `PenImc_cor3.dll`, `PresentationNative_cor3.dll`, `vcruntime140_cor3.dll`, `wpfgfx_cor3.dll`). Keep these
 - `TranscodeTools.pdb` — debug symbols, delete before zipping
 
@@ -114,7 +115,7 @@ If all checks pass, the build is good to ship.
 5. Target: leave on the default branch (main / master) — this only matters if the tag does not yet exist
 6. Release title: `v1.2.0 — Short Description` (e.g. 'v1.2.0 — Sleep fix and single-instance enforcement')
 7. Description: paste the release notes (see next section)
-8. Attach binaries: drag the zip from step 4 into the assets area
+8. Attach binaries: drag the zip from step 4 into the assets area, and `tools\dvd_plugin\out\dvd_plugin_source.tar.gz` with it. That is the DVD plugin's source, which its license (GPL) says must be offered beside it. If it isn't there, run `tools/dvd_plugin/build.sh`
 9. Set as latest release: leave checked
 10. Pre-release: leave unchecked unless this is a beta
 11. Click Publish release

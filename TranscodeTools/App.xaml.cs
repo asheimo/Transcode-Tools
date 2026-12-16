@@ -196,6 +196,9 @@ public partial class App : Application
         // Every window's title bar follows the theme too (DarkTitleBar.cs).
         DarkTitleBar.Register();
 
+        // Three clicks select the line in every text box (TextBoxClicks.cs).
+        TextBoxClicks.Register();
+
         // Subscribe to the Windows system event that fires when the user
         // changes their theme in Windows Settings.
         // += is how you ATTACH an event handler in C#.

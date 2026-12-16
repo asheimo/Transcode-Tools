@@ -55,21 +55,15 @@ public sealed class AppSettings
     //
     // The { get; set; } syntax is an AUTO-PROPERTY — C# generates
     // the backing field automatically. Equivalent to:
-    //   Public Property MPV_Path As String = ""  in VB.NET
-    public string MPV_Path             { get; set; } = "";
+    //   Public Property SubtitleEdit_Path As String = ""  in VB.NET
     public string SubtitleEdit_Path    { get; set; } = "";
     public string FFmpeg_Path          { get; set; } = "";
     public string FFprobe_Path         { get; set; } = "";
-    public string MKVPropEdit_Path     { get; set; } = "";
     public string MKVMerge_Path        { get; set; } = "";
 
-    // MakeMKV's command-line program (makemkvcon64.exe), used by Rip
-    // mode's Backup. Deliberately NOT in AllPathsSet() below: that check
-    // runs at startup for everyone, and someone who only remuxes or
-    // transcodes should not be asked for MakeMKV. Backup refuses with a
-    // message naming this setting when it is empty. When the planned
-    // Rip/Remux/Transcode mode checkboxes land, the requirement moves
-    // there: required only when Rip mode is enabled.
+    // MakeMKV's command-line program (makemkvcon64.exe), used by Rip mode.
+    // Each mode asks only for the tools it uses, when its work starts
+    // (ToolPaths).
     public string MakeMKV_Path         { get; set; } = "";
 
     // ── Default/options strings ──────────────────────────────────────
@@ -464,17 +458,6 @@ public sealed class AppSettings
                 System.Windows.MessageBoxImage.Warning);
         }
     }
-
-    // Helper to check if all required tool paths have been set.
-    // Returns true only if every mandatory path has a value.
-    // Used on startup and when the user clicks OK in UserPreferences.
-    public bool AllPathsSet() =>
-        !string.IsNullOrWhiteSpace(MPV_Path)          &&
-        !string.IsNullOrWhiteSpace(SubtitleEdit_Path) &&
-        !string.IsNullOrWhiteSpace(FFmpeg_Path)       &&
-        !string.IsNullOrWhiteSpace(FFprobe_Path)      &&
-        !string.IsNullOrWhiteSpace(MKVPropEdit_Path)  &&
-        !string.IsNullOrWhiteSpace(MKVMerge_Path);
 }
 
 // One lookup source in Preferences: which, whether Find may search it,
