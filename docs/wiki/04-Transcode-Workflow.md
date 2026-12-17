@@ -292,13 +292,24 @@ When everything finishes, the window says **--- Complete ---**.
 
 ### Live status during the run
 
-When all of a folder's files have finished, its row changes color as they move to `Completed\`: **amber** while they move, **green** when they have moved, **red** if they couldn't be.
+Each file, and the folder it is in, gets a color by how it ended: **green** for done, **purple** if the source file wasn't moved by choice, **yellow** for a short file you kept, **red** if something went wrong. Hover over a file for the details, or over **LEGEND** for the list of colors. After the run, **Start** becomes **Refresh**, which lists the folders again. [Part 9](09-Auto-Move#92-folder-colors-during-a-run) has the details.
 
-A file that fails isn't colored. Read the output on the right to see what happened.
+### Short files
+
+ffmpeg can finish without an error even when a damaged file made it skip most of the picture. So the app compares the frames written with the number the source says it has. If more than one second is missing, the file is **short**.
+
+When the whole run has ended, the app asks about each short file:
+
+- **Keep** — put it in the output directory, replacing one already there
+- **Delete** — remove it. This is the default, and closing the box does the same
+
+The source stays in the input directory either way, so you can rip the disc again and rerun it. A file with no frames at all fails without a question.
+
+Some sources don't say how many frames they have, such as clips cut with other tools. The output then says "Frames not checked".
 
 ### Verbose logging behavior
 
-Transcode has its own verbose-logging mode separate from remux's. With **ffmpeg Verbose Logging** enabled (in Preferences → Logging), ffmpeg runs at a user-selected log level (warning / info / verbose / debug, default verbose) without `-stats`. All output is redirected to the log file, and the Run window shows an animated text ticker:
+Transcode has its own verbose-logging mode separate from remux's. With **ffmpeg Verbose Logging** enabled (in Preferences → Logging), ffmpeg runs at a user-selected log level (warning / info / verbose / debug, default verbose). All output is redirected to the log file, and the Run window shows an animated text ticker:
 
 > Processing… [---- ] Details in log file
 
@@ -310,7 +321,7 @@ Full details on logging are in [Part 8](08-Logging-and-Troubleshooting).
 
 ### Auto-move on success
 
-By default, when a folder's files all process successfully, the files that ran are moved to a `Completed\` subfolder of your input directory, while the next folder is being processed. The opt-out checkbox is **Disable automatic move of completed folders** in [Preferences → File Management](06d-Preferences-File-Management).
+By default, when a folder's files have all run, the ones that succeeded are moved to a `Completed\` subfolder of your input directory, while the next folder is being processed. The opt-out checkbox is **Disable automatic move of completed folders** in [Preferences → File Management](06d-Preferences-File-Management).
 
 Full details (cancel behavior, partial-failure handling, multi-season TV behavior) are in [Part 9](09-Auto-Move).
 

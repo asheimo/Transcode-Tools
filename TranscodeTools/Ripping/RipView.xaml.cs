@@ -694,8 +694,11 @@ public partial class RipView : UserControl
     // it opens centred on the app and stays above it, even when it pops up
     // while another program is in front (a rip finishing in the background)
     // (Andy, 2026-11-26: an owner-less box opened under the app).
-    private void ShowMessage(string text, string caption, DialogIcon icon) =>
-        MessageDialog.Show(Window.GetWindow(this), text, caption, icon);
+    private void ShowMessage(string text, string caption, DialogIcon icon, string? moreInfoUrl = null) =>
+        MessageDialog.Show(Window.GetWindow(this), text, caption, icon, moreInfoUrl);
+
+    // Find's failures link to the keys page only when the key is the trouble.
+    private static string? KeyHelp(LookupException ex) => ex.KeyRefused ? WebLink.LookupKeys : null;
 
     // A failed backup's Log button: the disc's log folder when the backup
     // was logged, as View log on a disc row; otherwise its output.
@@ -1541,7 +1544,7 @@ public partial class RipView : UserControl
         {
             ShowMessage(
                 "No lookup source is set up. In Preferences → Rip, add a key for TMDB (themoviedb.org) or TheTVDB (thetvdb.com) and tick it.",
-                "No Lookup Source", DialogIcon.Warning);
+                "No Lookup Source", DialogIcon.Warning, WebLink.LookupKeys);
             return;
         }
 
@@ -1613,7 +1616,7 @@ public partial class RipView : UserControl
             catch (LookupException ex)
             {
                 StatusText.Text = $"Find failed: {ex.Message}";
-                ShowMessage(ex.Message, "Find", DialogIcon.Warning);
+                ShowMessage(ex.Message, "Find", DialogIcon.Warning, KeyHelp(ex));
                 return;
             }
             finally
@@ -1673,7 +1676,7 @@ public partial class RipView : UserControl
             {
                 StatusText.Text = $"Find failed: {ex.Message}";
                 ShowMessage($"The episodes of {MatchLabel(show)} could not be read, so it was not matched.\n\n{ex.Message}",
-                            "Find", DialogIcon.Warning);
+                            "Find", DialogIcon.Warning, KeyHelp(ex));
                 return;
             }
             finally

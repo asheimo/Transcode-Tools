@@ -992,6 +992,12 @@
         </Style.Triggers>
     </Style>
 
+    <Style TargetType="ToolTip">
+        <Setter Property="Background"  Value="{DynamicResource SurfaceBg}"/>
+        <Setter Property="Foreground"  Value="{DynamicResource ForegroundColor}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/>
+    </Style>
+
     <Style TargetType="Menu">
         <Setter Property="Background" Value="{DynamicResource SurfaceBg}"/>
         <Setter Property="Foreground" Value="{DynamicResource ForegroundColor}"/>

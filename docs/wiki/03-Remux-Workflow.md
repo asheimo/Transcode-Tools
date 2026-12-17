@@ -177,17 +177,11 @@ When everything finishes, the window says **--- Complete ---**.
 
 ### Live status during the run
 
-When all of a folder's files have finished, its row changes color as they move to `Completed\`:
-
-- **Amber** while they move
-- **Green** when they have moved
-- **Red** if they couldn't be moved
-
-A file that fails isn't colored. Read the output on the right to see what happened.
+Each file, and the folder it is in, gets a color by how it ended: **green** for done, **purple** if the source file wasn't moved by choice, **red** if something went wrong. Hover over a file for the details, or over **LEGEND** for the list of colors. After the run, **Start** becomes **Refresh**, which lists the folders again. [Part 9](09-Auto-Move#92-folder-colors-during-a-run) has the details.
 
 ### Auto-move on success
 
-By default, when a folder's files all process successfully, the files that ran are moved to a `Completed\` subfolder of your input directory, while the next folder is being processed.
+By default, when a folder's files have all run, the ones that succeeded are moved to a `Completed\` subfolder of your input directory, while the next folder is being processed.
 
 This is so you can see at a glance what's been processed and what's left. If you'd rather the source files stay where they are, check **Disable automatic move of completed folders** in [Preferences → File Management](06d-Preferences-File-Management).
 

@@ -50,6 +50,12 @@ internal static class ThemedDialog
     // opens centred on the app and stays above it.
     public static Window Build(Window? owner, string title, string message, DialogIcon icon, params Button[] buttons)
     {
+        return Build(owner, title, MessageText(message), icon, buttons);
+    }
+
+    // A box's message.
+    public static TextBlock MessageText(string message)
+    {
         var text = new TextBlock
         {
             Text              = message,
@@ -59,7 +65,7 @@ internal static class ThemedDialog
             VerticalAlignment = VerticalAlignment.Center,
         };
         text.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
-        return Build(owner, title, text, icon, buttons);
+        return text;
     }
 
     // The same layout with any content in the message's place: the About

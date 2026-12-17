@@ -110,7 +110,7 @@ public static class Tmdb
         using (response)
         {
             if (response.StatusCode == HttpStatusCode.Unauthorized)
-                throw new LookupException("TMDB refused the token. Check the TMDB key in Preferences → Rip.", keyRefused: true);
+                throw new LookupException("TMDB refused the key. Check the TMDB key in Preferences → Rip.", keyRefused: true);
             if (!response.IsSuccessStatusCode)
                 throw new LookupException($"TMDB answered {(int)response.StatusCode} {response.ReasonPhrase}.");
 

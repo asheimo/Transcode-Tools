@@ -15,18 +15,24 @@
 //     place only when it finishes cleanly; output files that already
 //     exist are asked about once, at Start
 //   - Stream live process output to the log TextBox
+//   - Check a transcode wrote the whole film, and ask when the run ends
+//     whether to keep one that came out short
+//   - Color each file's and folder's row by how it ended
 //   - Cancel the running process when Cancel is clicked
 // ============================================================
 
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 
 namespace TranscodeTools;
@@ -46,13 +52,8 @@ public partial class RunRemux : Window
     // What the OUTPUT box shows (RunOutput). Any thread may add to it.
     private readonly RunOutput _output;
 
-    // Tracks which folder names had at least one file fail during a run.
-    // Populated by ProcessFileAsync; read by the move worker.
-    // Cleared at the start of each run so stale errors don't carry over.
-    private readonly HashSet<string> _foldersWithErrors = new(StringComparer.OrdinalIgnoreCase);
-
     // ── Parallel move infrastructure ──────────────────────────────────
-    // As each selected folder's files all finish successfully, its name
+    // As each selected folder's files have all run, its name
     // (relative to Input: a movie folder, or "Show\Season 01") is enqueued
     // here and the move worker picks it up immediately — moves run in
     // parallel with ongoing processing of other folders.
@@ -76,11 +77,9 @@ public partial class RunRemux : Window
 
     // Per-folder file lists — built before the loop starts, keyed on the
     // selected folder (movie folder or show season folder).
-    // _folderFiles:    the files queued for that folder — the only files
-    //                  the move worker moves ("only what was run").
+    // _folderFiles:    the files queued for that folder.
     // _folderFileDone: incremented after each ProcessFileAsync completes.
-    // When Done == the folder's file count it is either queued for move
-    // or left in place because one of its files failed.
+    // When Done == the folder's file count, FinishFolder settles its move.
     private readonly Dictionary<string, List<string>> _folderFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int>          _folderFileDone = new(StringComparer.OrdinalIgnoreCase);
 
@@ -103,6 +102,44 @@ public partial class RunRemux : Window
 
     // mkvmerge's exit code for a finished file with warnings.
     private const int MkvMergeWarningsExitCode = 1;
+
+    // How a file ended, least serious first: the most serious one colours its
+    // folder (Andy, 2026-12-17). Each has a brush in RunRemux.xaml, named
+    // <state>Row.
+    private enum RowState
+    {
+        Done,
+        Left,     // done, but the user said No to overwriting in Completed\
+        Kept,     // a short file was kept
+        Failed,
+    }
+
+    // Of the files that ran: how each ended, by folder then file name, and its
+    // row in the tree, by "Folder\File.mkv".
+    private readonly Dictionary<string, Dictionary<string, RowState>> _fileStates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TreeViewItem> _fileItems = new(StringComparer.OrdinalIgnoreCase);
+
+    // Why the file being processed failed, for its row.
+    private string _failure = "";
+
+    // The tree shows a finished run. Start then reads Refresh, which lists the
+    // folders again: what moved is gone from them (Andy, 2026-12-17).
+    private bool _showingResults;
+
+    // Transcodes that came out short, kept in Processing\ until the run ends
+    // and the user is asked about each.
+    private readonly List<ShortFile> _shortFiles = new();
+    private sealed record ShortFile(RunFileNode File, long Written, long Expected)
+    {
+        public string Count => $"{Written:N0} of {Expected:N0} frames written";
+    }
+
+    // A command ready to run. ExpectedFrames: what a whole transcode writes,
+    // null when that isn't known or isn't checked.
+    private sealed record RunCommand(string Command, long? ExpectedFrames = null, double SourceSeconds = 0);
+
+    // The window has closed, so nothing more can be asked.
+    private bool _closed;
 
     // Test Mode, read once at Start so every file of the run agrees.
     private bool _testMode;
@@ -154,6 +191,7 @@ public partial class RunRemux : Window
             // is gone. Release() is idempotent — safe even if no Acquire
             // happened.
             PowerKeepAwake.Release();
+            _closed = true;
             _output.Stop();
             RunCompleted?.Invoke(this, EventArgs.Empty);
         };
@@ -379,6 +417,13 @@ public partial class RunRemux : Window
     private void PopulateFolderTree()
     {
         FolderTree.Items.Clear();
+        _showingResults  = false;
+        StartBtn.Content = "Start";
+
+        // Nothing in the new tree is ticked.
+        _suppressSelectAllSync      = true;
+        SelectAllCheckBox.IsChecked = false;
+        _suppressSelectAllSync      = false;
 
         if (string.IsNullOrWhiteSpace(_inputDirectory) ||
             !Directory.Exists(_inputDirectory)) return;
@@ -785,6 +830,13 @@ public partial class RunRemux : Window
     {
         if (_isRunning) return;
 
+        if (_showingResults)
+        {
+            PopulateFolderTree();
+            SyncTestModeCheckBox();
+            return;
+        }
+
         var filesToProcess = GetCheckedFiles();
         if (filesToProcess.Count == 0)
         {
@@ -826,7 +878,7 @@ public partial class RunRemux : Window
         _runTimestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
         _lastRunLogPaths.Clear();
         ViewLogMenuItem.IsEnabled = false;
-        _foldersWithErrors.Clear();
+        _shortFiles.Clear();
         _moveWorkerTask = null;
 
         // ── Build per-folder file lists and node map ──────────────────
@@ -847,6 +899,7 @@ public partial class RunRemux : Window
 
         // Walk the live tree to populate _folderNodes with TreeItem references.
         BuildFolderNodeMap();
+        PrepareRows();
 
         // ── Start the move worker alongside the processing loop ───────
         // The worker runs independently, draining _moveQueue as folders
@@ -875,22 +928,9 @@ public partial class RunRemux : Window
             }
 
             // ── Check if this folder is now fully processed ───────────
-            // If all files for this folder are done and none had errors,
-            // enqueue it for moving immediately.
-            if (!AppSettings.Instance.DisableMoveCompleted)
-            {
-                var folder = file.FolderName;
-                _folderFileDone[folder]++;
-
-                var allDone   = _folderFileDone[folder] >= _folderFiles[folder].Count;
-                var hasErrors = _foldersWithErrors.Contains(folder);
-
-                if (allDone && !hasErrors)
-                {
-                    Interlocked.Increment(ref _movesPending);
-                    _moveQueue.Enqueue(folder);
-                }
-            }
+            var folder = file.FolderName;
+            if (++_folderFileDone[folder] >= _folderFiles[folder].Count)
+                FinishFolder(folder);
         }
 
         if (!_cancelRequested)
@@ -909,7 +949,9 @@ public partial class RunRemux : Window
 
         // Restore UI state
         _isRunning                  = false;
+        _showingResults             = true;
         StartBtn.IsEnabled          = true;
+        StartBtn.Content            = "Refresh";
         CancelCloseBtn.Content      = "Close";
         CancelCloseBtn.IsEnabled    = true;
         ShowFilesCheckBox.IsEnabled = !_showFilesLocked;
@@ -918,10 +960,39 @@ public partial class RunRemux : Window
         // this method. Windows resumes counting idle time from here.
         PowerKeepAwake.Release();
 
-        // Re-run the output check so folders completed in this run
-        // get their ✓ checkmarks without needing to reopen the window.
-        StartOutputCheck();
+        AskAboutShortFiles();
     }
+
+    // ── Folder finished ───────────────────────────────────────────────
+    // All the folder's files have run. Queues the good ones to move, unless
+    // the user said No to overwriting in Completed\, or Preferences has moves
+    // off, for every folder or for one where a file failed.
+    private void FinishFolder(string folder)
+    {
+        var settings = AppSettings.Instance;
+        var done     = DoneFiles(folder);
+        var problems = _fileStates[folder].Values.Any(state => state > RowState.Left);
+
+        if (done.Count > 0 && _heldFolders.Contains(folder))
+        {
+            AppendLog($"  Move skipped (files already in Completed): {folder}");
+            foreach (var fileName in done)
+                SetFileRow(folder, fileName, RowState.Left, "Source file not moved by choice");
+        }
+        else if (done.Count > 0 && !settings.DisableMoveCompleted &&
+                 !(problems && settings.DisableMoveCompletedFiles))
+        {
+            Interlocked.Increment(ref _movesPending);
+            _moveQueue.Enqueue(folder);
+            return;   // the move worker colours the folder
+        }
+
+        PaintFolderRow(folder);
+    }
+
+    // The folder's good files, in the order they ran.
+    private List<string> DoneFiles(string folder) =>
+        _folderFiles[folder].Where(name => _fileStates[folder].GetValueOrDefault(name, RowState.Failed) == RowState.Done).ToList();
 
     // ── Build folder node map ─────────────────────────────────────────
     // Walks the live TreeView and populates _folderNodes with the
@@ -1001,10 +1072,11 @@ public partial class RunRemux : Window
 
     // ── Move worker ───────────────────────────────────────────────────
     // Runs alongside the processing loop. Drains _moveQueue as folders
-    // complete successfully. Exits when _processingComplete is true and
-    // the queue is empty. Colours the TreeViewItem amber → green/red.
+    // finish. Exits when _processingComplete is true and the queue is empty.
+    // Colours the folder amber while it moves, unless it already shows a
+    // problem, then by its files.
     //
-    // Only the files that ran move, each into the same place under
+    // Only the good files that ran move, each into the same place under
     // Completed\ (folders created as needed), so a later disc of a season
     // joins the folder an earlier one left there. A file move on the same
     // drive is a rename. The source folder, and a show folder left with no
@@ -1020,21 +1092,23 @@ public partial class RunRemux : Window
         {
             if (_moveQueue.TryDequeue(out var folder))
             {
-                // ── Amber: move in progress ───────────────────────────
-                await SetFolderColourAsync(folder, "#FFE08A");
+                var files = DoneFiles(folder);
+                if (files.Count == _folderFiles[folder].Count)
+                    PaintFolderRow(folder, "MovingRow");
 
-                var sw      = Stopwatch.StartNew();
-                var success = _heldFolders.Contains(folder)
-                    ? LogHeldFolder(folder)
-                    : await Task.Run(() => MoveFolderFiles(folder, completedRoot));
+                var sw = Stopwatch.StartNew();
+                var (moved, problem) = await Task.Run(() => MoveFolderFiles(folder, files, completedRoot));
 
                 // Hold amber for at least AmberMinMs so it's always visible
                 var elapsed = (int)sw.ElapsedMilliseconds;
                 if (elapsed < AmberMinMs)
                     await Task.Delay(AmberMinMs - elapsed);
 
-                // ── Green on success, red on failure ──────────────────
-                await SetFolderColourAsync(folder, success ? "#4CAF50" : "#E53935");
+                foreach (var fileName in files.Take(moved))
+                    SetFileRow(folder, fileName, RowState.Done, "Done, source file moved");
+                if (problem != null)
+                    SetFileRow(folder, files[moved], RowState.Failed, $"Source file not moved: {problem}");
+                PaintFolderRow(folder);
                 Interlocked.Decrement(ref _movesPending);
             }
             else
@@ -1046,21 +1120,13 @@ public partial class RunRemux : Window
         }
     }
 
-    // A folder the user chose to leave in Input at the clash prompt.
-    private bool LogHeldFolder(string folder)
-    {
-        AppendLogFromWorker($"  Move skipped (files already in Completed): {folder}");
-        return false;
-    }
-
-    // Moves the folder's files that ran into Completed\. Stops at the first
-    // file that fails; the files already moved stay moved and the log says
-    // how far it got. Runs on a worker thread.
-    private bool MoveFolderFiles(string folder, string completedRoot)
+    // Moves the files into Completed\. Stops at the first one that fails; the
+    // files already moved stay moved. Returns how many moved and, if it
+    // stopped, what went wrong. Runs on a worker thread.
+    private (int Moved, string? Problem) MoveFolderFiles(string folder, List<string> files, string completedRoot)
     {
         var source = Path.Combine(_inputDirectory, folder);
         var dest   = Path.Combine(completedRoot, folder);
-        var files  = _folderFiles[folder];
         var moved  = 0;
 
         try
@@ -1077,12 +1143,12 @@ public partial class RunRemux : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             AppendLogFromWorker($"  Error moving {folder} ({moved} of {files.Count} moved): {ex.Message}");
-            return false;
+            return (moved, ex.Message);
         }
 
         AppendLogFromWorker($"  Moved: {folder} ({moved} file{(moved == 1 ? "" : "s")})");
         RemoveEmptyFolders(source, _inputDirectory);
-        return true;
+        return (moved, null);
     }
 
     // Removes a folder once it is empty, then its parents up to (not
@@ -1113,19 +1179,152 @@ public partial class RunRemux : Window
     // For the move worker: its lines go above the running tool's progress.
     private void AppendLogFromWorker(string message) => _output.AddAboveProgress(message);
 
-    // Sets the Background of the TreeViewItem for the given selected folder.
-    // Must be called from any thread — marshals to the UI dispatcher internally.
-    private Task SetFolderColourAsync(string folder, string hex)
+    // ── Rows after a run ──────────────────────────────────────────────
+    // Each file that ran gets a row under its folder, coloured by how it
+    // ended, with the details on hover and its log on right-click. The folder
+    // takes the colour of its most serious file. All on the UI thread: the
+    // run and the move worker both return to it after each await.
+
+    // Readies the rows of the folders about to run. Check marks come off,
+    // since a colour takes their place: a mark says an output exists, maybe
+    // from an earlier run, a colour says how this run went.
+    private void PrepareRows()
     {
-        return Dispatcher.InvokeAsync(() =>
+        _outputCheckCts?.Cancel();
+        _fileStates.Clear();
+        _fileItems.Clear();
+
+        foreach (var (folder, files) in _folderFiles)
         {
-            if (_folderNodes.TryGetValue(folder, out var node) &&
-                node.TreeItem != null)
+            _fileStates[folder] = new(StringComparer.OrdinalIgnoreCase);
+            if (!_folderNodes.TryGetValue(folder, out var node) || node.TreeItem is not { } folderItem) continue;
+
+            SetFolderCheckmark(folderItem, false);
+            foreach (var fileName in files)
             {
-                node.TreeItem.Background = new SolidColorBrush(
-                    (Color)ColorConverter.ConvertFromString(hex));
+                var item = folderItem.Items.OfType<TreeViewItem>()
+                    .FirstOrDefault(i => i.Tag is RunFileNode shown && shown.FileName == fileName);
+                if (item == null)
+                {
+                    // Show Files is off, so the file has no row yet.
+                    item = new TreeViewItem
+                    {
+                        Header = new TextBlock { Text = Path.GetFileNameWithoutExtension(fileName), FontSize = 12 }
+                    };
+                    folderItem.Items.Add(item);
+                }
+                SetFileCheckmark(item, false);
+                _fileItems[Path.Combine(folder, fileName)] = item;
             }
-        }).Task;
+        }
+    }
+
+    // Colours a file's row. One that needs attention colours its folder at
+    // once, and opens the folder and its show so it can be seen.
+    private void SetFileRow(string folder, string fileName, RowState state, string text)
+    {
+        _fileStates[folder][fileName] = state;
+        if (_fileItems.TryGetValue(Path.Combine(folder, fileName), out var item))
+        {
+            PaintRow(item, $"{state}Row");
+            item.ToolTip = text;
+            if (_lastRunLogPaths.TryGetValue($"{folder}\\{fileName}", out var logPath))
+                item.ContextMenu ??= LogMenu(logPath);
+        }
+
+        if (state < RowState.Kept) return;
+        PaintFolderRow(folder);
+        if (_folderNodes.TryGetValue(folder, out var node) && node.TreeItem is { } folderItem)
+        {
+            folderItem.IsExpanded = true;
+            if (folderItem.Parent is TreeViewItem show) show.IsExpanded = true;
+        }
+    }
+
+    private void SetFileRow(RunFileNode file, RowState state, string text) =>
+        SetFileRow(file.FolderName, file.FileName, state, text);
+
+    private void PaintFolderRow(string folder) =>
+        PaintFolderRow(folder, $"{_fileStates[folder].Values.Max()}Row");
+
+    private void PaintFolderRow(string folder, string key)
+    {
+        if (_folderNodes.TryGetValue(folder, out var node) && node.TreeItem is { } item)
+            PaintRow(item, key);
+    }
+
+    // key: one of the row brushes in RunRemux.xaml. The text is black on the
+    // two yellows, where the dark theme's light text can't be read.
+    private void PaintRow(TreeViewItem item, string key)
+    {
+        item.Background = (Brush)FindResource(key);
+        ((FrameworkElement)item.Header).SetValue(TextElement.ForegroundProperty,
+            key is "KeptRow" or "MovingRow" ? Brushes.Black : (Brush)FindResource("ForegroundColor"));
+    }
+
+    // The right-click menu that opens a file's own log.
+    private ContextMenu LogMenu(string logPath)
+    {
+        var view = new MenuItem { Header = "View Log" };
+        view.Click += (_, _) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(logPath) { UseShellExecute = true });
+            }
+            catch (Exception ex) when (ex is Win32Exception or IOException)
+            {
+                MessageDialog.Show(this, $"Could not open the log:\n{logPath}\n\n{ex.Message}", "View Log", DialogIcon.Warning);
+            }
+        };
+        return new ContextMenu { Items = { view } };
+    }
+
+    // ── Short files ───────────────────────────────────────────────────
+    // Asks about each transcode that came out short, once the run is over so
+    // a batch left running never waits on an answer (Andy, 2026-12-17). Keep
+    // puts it in Output; Delete, the default, removes it. The source stays in
+    // Input either way. With the window closed there is no one to ask: the
+    // files stay in Processing\, where running them again replaces them.
+    private void AskAboutShortFiles()
+    {
+        if (_closed) return;
+
+        foreach (var shortFile in _shortFiles)
+        {
+            var file      = shortFile.File;
+            var stagePath = StagingPath(file);
+            var finalPath = FinalOutputPath(file);
+
+            var replaces = File.Exists(finalPath) ? ", replacing the file already there" : "";
+            var keep = ConfirmDialog.Show(this,
+                $"{FileListing.DisplayName(file.FolderName, file.FileName)}\n\n" +
+                $"Only {shortFile.Written:N0} of {shortFile.Expected:N0} frames were written, so part of the picture is missing.\n\n" +
+                $"Keep: put it in Output{replaces}.\n" +
+                "Delete: remove it.\n\n" +
+                "The source stays in Input either way.",
+                "Short File", "Keep", cancelIsDefault: true, cancelLabel: "Delete");
+
+            if (!keep)
+            {
+                DeleteStaged(stagePath, AppendLog);
+                AppendLog($"  Short file deleted: {file.FolderName}\\{file.FileName}");
+                SetFileRow(file, RowState.Failed, $"Deleted, {shortFile.Count}");
+            }
+            else if (PlaceOutput(stagePath, finalPath, AppendLog, out _))
+            {
+                AppendLog($"  Short file kept: {finalPath}");
+                SetFileRow(file, RowState.Kept, $"Only {shortFile.Count}");
+            }
+            else
+            {
+                SetFileRow(file, RowState.Failed, "Could not be put in Output, see the output");
+            }
+
+            var stageFolder = Path.GetDirectoryName(stagePath)!;
+            if (Directory.Exists(stageFolder))
+                RemoveEmptyFolders(stageFolder, _outputDirectory);
+        }
     }
 
     // ── Cancel / Close button ─────────────────────────────────────────
@@ -1231,6 +1430,7 @@ public partial class RunRemux : Window
 
         var succeeded  = false;
         var keepStaged = false;
+        _failure       = writeLog ? "Failed, see the log" : "Failed, see the output";
 
         try
         {
@@ -1242,15 +1442,15 @@ public partial class RunRemux : Window
             if (File.Exists(settingsFile) || encodeFromDefaults)
             {
                 if (await BuildCommandAsync(settingsFile, inputFile, stagePath,
-                                            ffmpegVerboseLogging, mkvMergeVerbose, LogLine) is not { } command)
+                                            ffmpegVerboseLogging, mkvMergeVerbose, LogLine) is not { } run)
                     return;
 
-                LogCommand(command);
+                LogCommand(run.Command);
                 if (_isTranscodeMode)
-                    await LogTranscodeSummaryAsync(command, logWriter);
+                    await LogTranscodeSummaryAsync(run.Command, logWriter);
 
-                var (exe, args) = SplitCommand(command);
-                var exitCode = await RunProcessAsync(exe, args, logWriter: logWriter,
+                var (exe, args) = SplitCommand(run.Command);
+                var (exitCode, framesWritten) = await RunProcessAsync(exe, args, logWriter: logWriter,
                                    verboseLogging: _isTranscodeMode && ffmpegVerboseLogging);
 
                 // mkvmerge exits 1 when it finished with warnings: the file is
@@ -1260,6 +1460,11 @@ public partial class RunRemux : Window
                 if (mkvMergeWarnings)
                     LogLine("  mkvmerge finished with warnings (see above).");
                 succeeded = exitCode == 0 || mkvMergeWarnings;
+
+                // ffmpeg ends with 0 even when a damaged file lost most of
+                // its frames, or all of them (measured 2026-12-16).
+                if (succeeded && _isTranscodeMode && !_testMode)
+                    succeeded = IsWhole(file, run, framesWritten, LogLine, out keepStaged);
             }
             else
             {
@@ -1271,7 +1476,7 @@ public partial class RunRemux : Window
 
                 LogCommand($"robocopy {robocopyArgs}");
 
-                var exitCode = await RunProcessAsync("robocopy", robocopyArgs, logWriter: logWriter,
+                var (exitCode, _) = await RunProcessAsync("robocopy", robocopyArgs, logWriter: logWriter,
                                    verboseLogging: false);
                 // Robocopy uses a bitmask exit code — values 0–7 are all success
                 // (bits indicate files copied/skipped/extras, not errors).
@@ -1284,9 +1489,14 @@ public partial class RunRemux : Window
         }
         finally
         {
-            if (!succeeded)
+            if (succeeded)
             {
-                _foldersWithErrors.Add(file.FolderName);
+                SetFileRow(file, RowState.Done, "Done, source file not moved");
+            }
+            else
+            {
+                if (!_cancelRequested)
+                    SetFileRow(file, RowState.Failed, _failure);
                 if (!keepStaged)
                     DeleteStaged(stagePath, LogLine);
             }
@@ -1308,6 +1518,43 @@ public partial class RunRemux : Window
         }
     }
 
+    // ── Frame check ───────────────────────────────────────────────────
+    // Whether a finished transcode has the whole film. More than a second of
+    // frames missing makes it short: it stays in Processing\ to be asked about
+    // when the run ends. None at all is a failure. The good files compared
+    // missed by 2 frames at most (2026-12-17).
+    private bool IsWhole(RunFileNode file, RunCommand run, long? written, Action<string> log,
+                         out bool keepStaged)
+    {
+        keepStaged = false;
+        if (written == 0)
+        {
+            log("  Failed: no frames were written.");
+            _failure = "Failed, no frames written";
+            return false;
+        }
+        if (written is not { } frames)
+        {
+            log("  Frames not checked: ffmpeg didn't say how many it wrote.");
+            return true;
+        }
+        if (run.ExpectedFrames is not { } expected)
+        {
+            log("  Frames not checked: the source doesn't say how many it has.");
+            return true;
+        }
+
+        var oneSecond = expected / Math.Max(run.SourceSeconds, 1);
+        if (expected - frames <= oneSecond) return true;
+
+        var shortFile = new ShortFile(file, frames, expected);
+        _shortFiles.Add(shortFile);
+        log($"  Short: only {shortFile.Count}. Kept in {StagingFolderName}\\ until the run ends.");
+        _failure   = "Short, waiting for the batch run to complete";
+        keepStaged = true;
+        return false;
+    }
+
     // ── Command from the settings record ──────────────────────────────
     // Builds the file's command from its settings record (or, for
     // Transcode with no record, from defaults), writing to stagePath. The
@@ -1315,7 +1562,7 @@ public partial class RunRemux : Window
     // tracks. A record saved for the other GPU, one that can't be read,
     // or one naming tracks the file doesn't have stops the file, logged.
     // Returns null when the file can't run.
-    private async Task<string?> BuildCommandAsync(string settingsFile, string inputFile, string stagePath,
+    private async Task<RunCommand?> BuildCommandAsync(string settingsFile, string inputFile, string stagePath,
         bool ffmpegVerbose, bool mkvMergeVerbose, Action<string> log)
     {
         FfprobeService.ProbeResult probe;
@@ -1327,6 +1574,7 @@ public partial class RunRemux : Window
         {
             // FfprobeService reports a failed probe as a plain Exception.
             log($"  Could not read the file's tracks: {ex.Message}");
+            _failure = "The file could not be read";
             return null;
         }
 
@@ -1357,7 +1605,11 @@ public partial class RunRemux : Window
 
                 var command = CommandBuilder.BuildTranscodeCommand(
                     stagePath, inputFile, video, audio, subtitles, ffmpegVerbose, qualityFlags);
-                return _testMode ? ApplyTestMode(command) : command;
+                if (_testMode) return new RunCommand(ApplyTestMode(command));
+
+                return video.FirstOrDefault() is { } track
+                    ? new RunCommand(command, CommandBuilder.ExpectedFrames(track), track.SourceSeconds)
+                    : new RunCommand(command);
             }
 
             if (FileSettings.Read<RemuxSettings>(settingsFile) is not { } remux)
@@ -1372,7 +1624,7 @@ public partial class RunRemux : Window
                 return null;
 
             var remuxCommand = CommandBuilder.BuildRemuxCommand(stagePath, inputFile, remuxAudio, remuxSubtitles);
-            return mkvMergeVerbose ? InjectMkvMergeVerbose(remuxCommand) : remuxCommand;
+            return new RunCommand(mkvMergeVerbose ? InjectMkvMergeVerbose(remuxCommand) : remuxCommand);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -1669,16 +1921,19 @@ public partial class RunRemux : Window
     // Uses async/await so the UI stays responsive throughout. The tool's
     // lines are taken as they are read, on background threads: to the log
     // file, and to the window's output unless verbose logging is on.
+    // Returns the exit code, and the frames written by ffmpeg's last progress
+    // line (null for the other tools).
     //
     // workingDirectory is optional — only needed for Transcode mode,
     // where other-transcode writes its output .mkv to the current
     // working directory rather than using an explicit --output flag.
-    private async Task<int> RunProcessAsync(string exe, string args,
+    private async Task<(int ExitCode, long? FramesWritten)> RunProcessAsync(string exe, string args,
                                             string? workingDirectory = null,
                                             TextWriter? logWriter = null,
                                             bool verboseLogging = false)
     {
-        int exitCode = -1;
+        int   exitCode      = -1;
+        long? framesWritten = null;
         var psi = new ProcessStartInfo
         {
             FileName               = exe,
@@ -1711,6 +1966,9 @@ public partial class RunRemux : Window
         void OnLine(object sender, DataReceivedEventArgs e)
         {
             if (e.Data == null) return;
+            if (FrameCount.Match(e.Data) is { Success: true } count)
+                framesWritten = long.Parse(count.Groups[1].Value);
+
             if (verboseLogging)
             {
                 logWriter?.WriteLine(e.Data);
@@ -1760,8 +2018,11 @@ public partial class RunRemux : Window
             }
         }
 
-        return exitCode;
+        return (exitCode, framesWritten);
     }
+
+    // The count in ffmpeg's progress line: "frame= 1234 fps=...".
+    private static readonly Regex FrameCount = new(@"^\s*frame=\s*(\d+)", RegexOptions.Compiled);
 
     // ── Animated text ticker ──────────────────────────────────────────
     // Writes a bouncing [----      ] indicator to the output log while

@@ -47,7 +47,7 @@ It also gives you a clear audit trail. The `Completed\` folder is a record of wh
 
 ### When the move happens
 
-A folder's files move when **all of its checked files have processed successfully**. So:
+A folder's files move when **all of its checked files have run**. So:
 
 - Single movie folder, one file → move runs after that file completes
 - Movie folder with extras (main + featurette + deleted scenes) → move runs after every selected extra completes
@@ -65,17 +65,22 @@ If `Completed\` already has a file of the same name, the app asks before the run
 
 ## 9.2 Folder Colors During a Run
 
-In the Run window, a folder's row changes color as its files move to `Completed\`:
+In the Run window, each file gets a color by how it ended, under the folder it is in:
 
-- **Amber** — moving
-- **Green** — moved
-- **Red** — not moved. Either something went wrong, which the output explains, or you chose to leave the folder where it is
+- **Green** — done
+- **Purple** — done, but the source file wasn't moved because you answered **No** to replacing files in `Completed\`
+- **Yellow** — you kept a [short file](04-Transcode-Workflow#short-files), so part of the picture is missing (Transcode only)
+- **Red** — something went wrong: the file failed, its move failed, or you deleted a short file
 
-For TV shows, each season has its own color. With auto-move turned off, nothing is colored.
+The folder takes the color of its most serious file: red, then yellow, then purple, then green. It is **amber** for a moment while its files move. A folder with a red or yellow file opens by itself.
 
-A file that **fails to process** isn't colored. Its folder doesn't move, and the output says what went wrong.
+- **Hover over a file** for the details.
+- **Right-click a file** and choose **View Log** to open its log, if [log files](06e-Preferences-Logging) are on.
+- **Hover over LEGEND**, at the top right of the window, for the list of colors.
 
-The colors last until the Run window closes or its list is refreshed. The [output verification](#94-output-verification-scan) checkmarks show what's done after that.
+A cancelled file isn't colored. The colors replace the [checkmarks](#94-output-verification-scan) of the files that ran: a checkmark says an output file exists, maybe from an earlier run, and a color says how this run went.
+
+After a run, **Start** becomes **Refresh**. Click it to list the folders again. What moved is gone from the list, the checkmarks are back, and the button is **Start** again.
 
 ## 9.3 Auto-Move Edge Cases
 
@@ -83,9 +88,9 @@ The common case (run completes successfully, folders move to `Completed\`) is wh
 
 ### Partial failures within a folder
 
-If a folder has multiple files and some succeed while others fail, **none of them move**. Auto-move requires every selected file in the folder to succeed. They stay in place, ready to run again.
+If a folder has several files and some fail, the good ones move and the failed ones stay. What is left in the input directory is what still needs work. When you run those again, they join the rest in `Completed\`. A short file counts as failed, even if you keep it.
 
-This is deliberate — moving a folder with partial failures would hide unfinished work and make resumability harder.
+To keep a folder together until every file in it succeeds, check **Disable automatic move of completed files when another in the folder fails** in [Preferences → File Management](06d-Preferences-File-Management).
 
 ### Cancelling mid-run
 
@@ -99,15 +104,16 @@ If a folder is still being moved, you'll see "Job cancelled. Waiting for folder 
 
 ### Multi-season TV shows
 
-For TV shows, each **season** is treated as a unit. When a season's selected episodes have all succeeded, they move. If you process Seasons 1-3 of a show and Season 2 has a failure:
+For TV shows, each **season** is treated as a unit. When a season's selected episodes have all run, the good ones move. If you process Seasons 1-3 of a show and episode 4 of Season 2 fails:
 
 ```
 D:\MyRips\
   Breaking Bad\
-    Season 02\                    ← stays here (had a failure)
+    Season 02\                    ← only episode 4 is still here
   Completed\
     Breaking Bad\
       Season 01\                  ← moved
+      Season 02\                  ← the other episodes
       Season 03\                  ← moved
 ```
 
@@ -129,13 +135,13 @@ This is independent of auto-move. The checkmark just indicates "an output file e
 
 ### When the scan runs
 
-The scan runs in the background when the Run window opens, when you check or uncheck **Show individual files**, and after each run. You may see checkmarks appear one after another as it goes through the list.
+The scan runs in the background when the Run window opens, when you check or uncheck **Show individual files**, and when you click **Refresh** after a run. You may see checkmarks appear one after another as it goes through the list.
 
 ### What it actually checks
 
 For each file in the input list, the scan looks for a corresponding file in the output directory at the expected output path. If it's there, the file gets a checkmark. A folder gets one when all of its files are there.
 
-The scan doesn't compare file contents, sizes, or timestamps — it's a pure existence check. The app itself never leaves half-written files there, but a damaged file from somewhere else would still get a checkmark.
+The scan doesn't compare file contents, sizes, or timestamps — it's a pure existence check. The app itself never leaves half-written files there unless you keep a short one, but a damaged file from somewhere else would still get a checkmark.
 
 ### Practical use
 
@@ -171,7 +177,7 @@ The app keeps a few folders of its own in your input and output directories. The
 | `Transcode\` | Saved Transcode settings files |
 | `Completed\` | Source files moved here after successful processing |
 | `Logs\` | Log files for each run (in the **output** directory) |
-| `Processing\` | The file being written right now (in the **output** directory). Removed when the run ends |
+| `Processing\` | The file being written right now, and any short files you haven't been asked about yet (in the **output** directory). Removed when the run ends |
 | `Ripping\` | The same, for Rip |
 | `ISO\`, `Rip\` | Rip's backups and disc records (in the **Backup Directory**) |
 

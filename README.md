@@ -1,6 +1,6 @@
 # Transcode Tools
 
-GUI to rip, remux and transcode videos based on the teachings and tools of [Lisa Melton](https://lisamelton.net)
+GUI to rip, remux and transcode videos based on the teachings and mentoring of [Lisa Melton](https://lisamelton.net) and the Hive Mind of Video Transcoding.
 
 ## About
 

@@ -242,12 +242,12 @@ public static class CommandBuilder
             video.OutputFormat.Equals("copy (DoVi)", StringComparison.OrdinalIgnoreCase);
 
         // Build the loglevel/stats flags once — used in both paths below.
-        // Verbose mode: use the user-selected log level, no -stats (output
-        // goes to log file; Run window shows progress bar instead).
-        // Normal mode: -loglevel error -stats (current behaviour).
-        var logFlags = verboseLogging
-            ? $"-loglevel {AppSettings.Instance.FfmpegLogLevel}"
-            : "-loglevel error -stats";
+        // Verbose mode: the user-selected log level (output goes to the log
+        // file; the Run window shows a ticker instead). Normal mode: errors only.
+        // -stats in both: its last line has the frames written, which the Run
+        // window checks.
+        var logLevel = verboseLogging ? AppSettings.Instance.FfmpegLogLevel : "error";
+        var logFlags = $"-loglevel {logLevel} -stats";
 
         if (isDoVi)
         {
@@ -611,6 +611,20 @@ public static class CommandBuilder
         sb.Append($" \"{outputFile}\"");
 
         return sb.ToString();
+    }
+
+    // ── ExpectedFrames ────────────────────────────────────────────────
+    // The frames a whole transcode of this track writes, or null when the
+    // source names no count. NVIDIA's deinterlacing makes one picture of each
+    // half (yadif_cuda=mode=1), so it writes two for every interlaced picture.
+    public static long? ExpectedFrames(TranscodeVideoTrack video)
+    {
+        if (video.SourceFrames <= 0)  return null;
+        if (video.HasDoVi)            return video.SourceFrames;   // copied as it is
+
+        var pictures = video.StoredAsFields ? video.SourceFrames / 2 : video.SourceFrames;
+        var useIntel = AppSettings.Instance.GpuVendor.Equals("Intel", StringComparison.OrdinalIgnoreCase);
+        return video.IsInterlaced && !useIntel ? pictures * 2 : pictures;
     }
 
     // ── BurnCrop ──────────────────────────────────────────────────────

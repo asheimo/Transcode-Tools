@@ -38,7 +38,7 @@ When to leave off: most operations. Standard mkvmerge logs already capture every
 
 A checkbox under the Transcode sub-section. Default is **off**.
 
-When enabled, ffmpeg runs without `-stats` (the constantly-updating progress line in the terminal) and writes much more detail to the log file. The Run window shows an animated text ticker while encoding so you have visual feedback that something's happening:
+When enabled, ffmpeg writes much more detail to the log file. The Run window shows an animated text ticker while encoding so you have visual feedback that something's happening:
 
 > Processing… [---- ] Details in log file
 

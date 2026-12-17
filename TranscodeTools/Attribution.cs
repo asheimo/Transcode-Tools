@@ -17,7 +17,6 @@
 
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Media;
 
 namespace TranscodeTools;
@@ -38,7 +37,7 @@ internal static class Attribution
             var line = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
             line.SetResourceReference(TextBlock.ForegroundProperty, "SubtleForeground");
             line.Inlines.Add(TvdbCredit + ": ");
-            line.Inlines.Add(Link("TheTVDB.com", Lookup.Site(MatchSource.Tvdb)));
+            line.Inlines.Add(WebLink.Make("TheTVDB.com", Lookup.Site(MatchSource.Tvdb)));
             return line;
         }
 
@@ -61,14 +60,6 @@ internal static class Attribution
         panel.Children.Add(logo);
         panel.Children.Add(notice);
         return panel;
-    }
-
-    private static Hyperlink Link(string text, string url)
-    {
-        var link = new Hyperlink(new Run(text)) { ToolTip = url };
-        link.SetResourceReference(TextElement.ForegroundProperty, "AccentColor");
-        link.Click += (_, _) => WebLink.Open(url);
-        return link;
     }
 }
 

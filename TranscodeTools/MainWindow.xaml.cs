@@ -2843,17 +2843,15 @@ public partial class MainWindow : Window
     }
 
     // Help -> User Guide: the wiki on GitHub, in the browser (Andy, 2026-12-04).
-    private const string UserGuideUrl = "https://github.com/asheimo/Transcode-Tools/wiki";
-
     private void UserGuide_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(UserGuideUrl) { UseShellExecute = true });
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(WebLink.UserGuide) { UseShellExecute = true });
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
-            MessageBox.Show(this, $"The user guide could not be opened:\n{ex.Message}\n\n{UserGuideUrl}",
+            MessageBox.Show(this, $"The user guide could not be opened:\n{ex.Message}\n\n{WebLink.UserGuide}",
                 "User Guide", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

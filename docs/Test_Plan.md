@@ -166,7 +166,7 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | T-T3 | A type with no name is refused | PASSED | 2026-12-15 |
 | T-T4 | Multiple Titles row | PASSED | 2026-12-15 |
 | U-T1 | Title metadata in View Command | PASSED | 2026-12-15 |
-| U-T2 | Title metadata, whole chain | PENDING | |
+| U-T2 | Title metadata, whole chain | PASSED | 2026-12-17 |
 | V-T1 | Cancel, then finish a DVD | PASSED on rerun | 2026-12-15 |
 | V-T2 | A Blu-ray and a DVD at once | PASSED | 2026-12-15 |
 | V-T3 | MakeMKV refuses the connection | PASSED | 2026-12-15 |
@@ -214,6 +214,14 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AG-T4 | The cancel message | PASSED | 2026-12-16 |
 | AH-T1 | ffmpeg 9.1: four test files | PASSED | 2026-12-16 |
 | AH-T2 | ffmpeg 9.1: a whole Blu-ray burn | PASSED | 2026-12-16 |
+| AI-T1 | Row colors and short files | PASSED on rerun | 2026-12-17 |
+| AI-T6 | Files under their folders | PASSED | 2026-12-17 |
+| AI-T2 | Refresh, and Cancel adds no color | PASSED | 2026-12-17 |
+| AI-T3 | Short file in verbose logging | PASSED | 2026-12-17 |
+| AI-T4 | The move settings | PASSED | 2026-12-17 |
+| AI-T5 | Purple in Remux | PASSED | 2026-12-17 |
+| AJ-T1 | More information: Preferences | PASSED | 2026-12-17 |
+| AJ-T2 | More information: no lookup source | PASSED | 2026-12-17 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2035,7 +2043,10 @@ resolution or an extras type; any other dash stays. File and folder names are no
   Transcode.
 - **Steps:** Rip, Remux (settings saved for the movie) and Transcode a disc as usual. Claude reads the
   title from the Remux and the Transcoded file. Expect: the movie's name and year, nothing cut off.
-- **Result:** PENDING
+- **Changed steps (Andy, 2026-12-17):** no new disc; Transcode the Porky's Poppa file the fixed Remux wrote on 2026-12-15
+  (Input F:\rips\remux_out_test, Output F:\rips\transcode_out_test).
+- **Result:** PASSED 2026-12-17: the Remux and the Transcoded file both hold "Looney Tunes (1929) - s1938e02 - Porky's Poppa";
+  10,939 frames in, 10,939 out.
 
 ## Group V — The backup opened once for all its titles (plan item 11, Andy 2026-12-15)
 
@@ -2345,7 +2356,7 @@ Test files: F:\rips\af_test (Input) and F:\rips\af_out, af_out2 (Outputs), remov
 ### AF-T4 — Publishing the wiki
 - **Description:** `tools\publish_wiki.bat` puts the repo's pages on the wiki.
 - **Steps:** At the release: run it, check the list of changes, press Y. Expect: Help, User Guide opens the new
-  pages, and their links work.
+  pages, and their links work. Preferences, Rip, a source's More information opens the Lookup Keys page.
 - **Result:** PENDING
 
 ### AF-T5 — Burning: text greyed out, deinterlacing
@@ -2470,6 +2481,93 @@ download the README names. The April outputs are in F:\rips\af_out2_april; the o
   the subtitles in samples through the film.
 - **Result:** PASSED 2026-12-16. Finished by itself in 6:19 at 360 fps: 136,416 frames, 1:34:49.7, 1920x1080, 10-bit.
   Andy: subtitles solid. The folder's row turned red though the burn worked: see Active Backlog in the reference doc.
+
+## Group AI — Short files and row colors (Andy 2026-12-17)
+
+A transcode with more than a second of frames missing is asked about when the run ends (Keep or Delete), and a folder's row is
+colored by how it ended. Test files in F:\rips\ai_test. Run in order: each test uses what the one before left.
+
+### AI-T1 — Row colors and short files
+- **Description:** every color, the box, and no false alarm on interlaced files or a cut clip.
+- **Steps:** Close the app, rebuild, run. Transcode, Input F:\rips\ai_test, Output F:\rips\ai_out. Run Transcode, leave Color
+  Show closed, Select All, Start. No to "Files Already in Completed". Expect, during the run: Color Show opens by itself; no box
+  until everything has run. Then two Short File boxes: Short Keep Test, click Keep; Short Test, click Delete. Expect at the end:
+  Green: Cut Clip, Good, Half Frames, Interlaced, Season 03. Purple: Season 01, Short Keep Test. Red: Broken Test, Season 02,
+  Short Test. Hovering over a purple or red name gives the reason. Claude checks the files and the logs.
+- **Result:** FAILED 2026-12-17, the test file's fault: Half Frames came out short, 2,876 of 3,598. The app was right: the output
+  has 722 gaps. Cutting the clip with ffmpeg had damaged its timestamps (1,440 frames shared one); the same minute of the source has none.
+- **Remediation:** Half Frames Test is now the whole, uncut Harry Saltzman featurette (From Russia With Love, 26:42, 96,076 frames).
+- **Changed steps:** Run Transcode, tick Half Frames Test alone, Start. Expect: no box, and green.
+- **Rerun result:** PASSED by the files 2026-12-17: 96,076 frames, moved to Completed. The other folders' files and Keep/Delete were
+  right in the first run.
+- **Changed after it (Andy):** purple meant two unrelated things, so a kept short file is now yellow; COLOR CODE added.
+- **Second rerun steps:** Close the app, rebuild, run. Run Transcode, hover over COLOR CODE. Expect: five colors explained. Leave
+  Color Show closed, Select All, Start. Continue, then No. Short Keep Test: Keep. Short Test: Delete. Expect: Color Show opens by
+  itself. Yellow with black text: Short Keep Test. Purple: Season 01. Red: Broken Test, Season 02, Short Test. Each gives its reason
+  on hover.
+- **Second rerun result:** PASSED 2026-12-17.
+- **Changed after it (Andy):** every file gets its own row, color, hover text and View Log; the folder only a color; good files move
+  when another fails; LEGEND, with the check mark; Refresh after a run; checks and colors never on one row. AI-T6 tests that.
+
+### AI-T6 — Files under their folders
+- **Description:** what changed after AI-T1. Run it before AI-T2.
+- **Steps:** Close the app, rebuild, run. Transcode, Input F:\rips\ai_test, Output F:\rips\ai_out. Run Transcode, leave Color Show
+  closed. Hover over LEGEND. Expect: dark, five colors, the check mark. Select All, Start. Continue, then No. Short File boxes: Keep
+  for Color Show s04e03 and Short Keep Test, Delete for Short Test. Expect, when done: the button reads Refresh. Open by
+  themselves: Color Show, Season 02, Season 04, Broken, Short Keep, Short Test. Closed: Season 01 (purple).
+  Season 04 red: e01 and e04 green "Done, source file moved"; e02 red "The file could not be read"; e03 yellow "Only N of 7,200
+  frames written". Short Test's file: "Deleted, N of 7,200 frames written". Season 01's file: "Source file not moved by choice".
+  No hover on a folder, no check mark on a colored row. Right-click a file, View Log. Expect: its own log opens.
+  Claude checks that e01 and e04 are in Completed, e02 and e03 in Input.
+- **Result:** PASSED 2026-12-17
+
+### AI-T2 — Refresh, and Cancel adds no color
+- **Description:** Refresh lists what is left; a cancelled file gets no color.
+- **Steps:** In the same window: Refresh. Expect: no colors, nothing ticked, check marks back on Season 01 and Short Keep Test,
+  Season 04 without e01 and e04 (Show individual files), the button reads Start. Tick Short Test, Start, then Cancel within a few
+  seconds. Expect: "Job cancelled.", no box, Short Test uncolored, Refresh.
+- **Result:** PASSED 2026-12-17. The first try gave a red row and the Short File box: the clip takes 4 seconds and had
+  finished before Cancel (its log is as long as a whole run's, 14,122 lines). The next two, cancelled at 3 seconds, were as expected
+
+### AI-T3 — Short file in verbose logging
+- **Description:** the count is read in verbose logging too, and Delete leaves an earlier output alone.
+- **Steps:** Preferences, Logging, tick ffmpeg Verbose Logging, level warning. Run Transcode, tick Short Keep Test, Start,
+  Continue to "already exists". Expect: the box, its Keep line ending "replacing the file already there". Click Delete. Expect: red.
+  Claude checks that the copy kept in AI-T6 is untouched. Untick the setting.
+- **Result:** PASSED 2026-12-17
+
+### AI-T4 — The move settings
+- **Description:** both opt-outs, and colors with nothing moving.
+- **Steps:** Input F:\rips\ai_test_prefs, the same Output. Preferences, File Management, tick Disable automatic move of completed
+  files when another in the folder fails. Run Transcode, tick Pref Show's Season 01, Start. Expect: e01 green "Done, source file
+  not moved", e02 red. Then Preferences: tick Disable automatic move of completed folders. Expect: the other box greys out. Run
+  Pref Movie. Expect: green, its file "Done, source file not moved". Untick both. Claude checks that nothing moved.
+- **Result:** PASSED 2026-12-17. Changed after it (Andy): greying out the files setting also clears it
+
+### AI-T5 — Purple in Remux
+- **Description:** Remux uses the same colors.
+- **Steps:** Remux, Input F:\rips\ai_test, Output F:\rips\ai_out_remux. Run Remux, tick Color Show's Season 01, Start, No. Expect:
+  purple, its file "Source file not moved by choice". LEGEND has no yellow.
+- **Result:** PASSED 2026-12-17. Changed after it (Andy): LEGEND is the same in both modes, yellow marked Transcode only
+
+## Group AJ — More information links (Andy 2026-12-17)
+
+The boxes about a missing or refused lookup key, and the key hint in Preferences, link to the user guide's Lookup Keys page. The page
+itself goes up with AF-T4; until then the browser opens its address. Not tested: Find with a saved key the site has since turned
+down, which needs settings.json edited by hand; it uses the same box.
+
+### AJ-T1 — Preferences
+- **Description:** the hint's link, and the one for a refused key.
+- **Steps:** Close the app, rebuild, run. Preferences, Rip. Click the TMDB row, then TheTVDB's. Expect: each hint ends with More
+  information; clicking it opens github.com/asheimo/Transcode-Tools/wiki/02c-Lookup-Keys. On the TMDB row: Remove, type abc, Set.
+  Expect: "TMDB refused the key, so it was not set." with the link. Cancel Preferences. Open it again. Expect: the key is back.
+- **Result:** PASSED 2026-12-17
+
+### AJ-T2 — No lookup source
+- **Description:** Find with no source ticked.
+- **Steps:** Preferences, Rip, untick both sources, OK. Rip mode, Load Disc on THE_CENTENNIAL, Find. Expect: No Lookup Source, with
+  the link. Tick both again.
+- **Result:** PASSED 2026-12-17
 
 ## Before this document
 

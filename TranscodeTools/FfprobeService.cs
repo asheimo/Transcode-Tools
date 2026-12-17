@@ -136,6 +136,8 @@ public static class FfprobeService
             transcodeVideo, transcodeAudio, transcodeSubtitle,
             "");
 
+        var seconds = DurationSeconds(root);
+
         foreach (var stream in streams)
         {
             if (stream == null) continue;
@@ -150,7 +152,7 @@ public static class FfprobeService
             {
                 case "video":
                     remuxVideo.Add(ParseRemuxVideo(stream, streamIndex));
-                    transcodeVideo.Add(ParseTranscodeVideo(stream, streamIndex));
+                    transcodeVideo.Add(ParseTranscodeVideo(stream, streamIndex, seconds));
                     break;
 
                 case "audio":
@@ -170,7 +172,7 @@ public static class FfprobeService
         return new ProbeResult(
             remuxVideo, remuxAudio, remuxSubtitle,
             transcodeVideo, transcodeAudio, transcodeSubtitle,
-            ParseDuration(root));
+            DurationLabel(seconds));
     }
 
     // ── Per-track parsers ─────────────────────────────────────────────
@@ -192,7 +194,7 @@ public static class FfprobeService
         };
     }
 
-    private static TranscodeVideoTrack ParseTranscodeVideo(JsonNode s, int index)
+    private static TranscodeVideoTrack ParseTranscodeVideo(JsonNode s, int index, double seconds)
     {
         var codec      = s["codec_name"]?.GetValue<string>() ?? "";
         var pixFmt     = s["pix_fmt"]?.GetValue<string>()    ?? "";
@@ -259,6 +261,17 @@ public static class FfprobeService
             }
         }
 
+        // ── Frame count ───────────────────────────────────────────────
+        // Set against the frames the file's length and rate call for. A few
+        // interlaced files store each half of a picture on its own, which
+        // counts about double. A count that fits neither was left by a longer
+        // film this clip was cut from, and is not used; nor is any count when
+        // the length or rate is unknown.
+        long.TryParse(GetNumberOfFrames(s), out var frames);
+        var ratio          = frames / (seconds * FramesPerSecond(s));
+        var storedAsFields = ratio is > 1.5 and < 2.1;
+        if (!storedAsFields && !(ratio < 1.05)) frames = 0;
+
         // TrackInfo label — append [DoVi] so the user can see it in the table.
         // Interlaced is indicated via the dedicated Interlaced column, not TrackInfo.
         var trackInfo = hasDoVi
@@ -276,6 +289,9 @@ public static class FfprobeService
             PixelFormat    = pixFmt,
             SourceWidth    = s["width"]?.GetValue<int>() ?? 0,
             SourceHeight   = height,
+            SourceFrames   = frames,
+            StoredAsFields = storedAsFields,
+            SourceSeconds  = seconds,
             ColorPrimaries = colorPrimaries,
             ColorTransfer  = colorTransfer,
             ColorSpace     = colorSpace,
@@ -409,7 +425,7 @@ public static class FfprobeService
 
     // ── Field builder helpers ─────────────────────────────────────────
 
-    // Reads the subtitle frame count from MakeMKV tags.
+    // Reads a track's frame count from the tags MakeMKV and mkvmerge write.
     // Tries "NUMBER_OF_FRAMES-eng" first, then "NUMBER_OF_FRAMES" without
     // the language suffix, matching the original VB.NET app's behaviour.
     // If neither is present, returns an empty string.
@@ -458,6 +474,17 @@ public static class FfprobeService
         return raw;
     }
 
+    // avg_frame_rate as a number; 0 when there is none.
+    private static double FramesPerSecond(JsonNode s)
+    {
+        var parts = (s["avg_frame_rate"]?.GetValue<string>() ?? "").Split('/');
+        return parts.Length == 2 &&
+               int.TryParse(parts[0], out var num) &&
+               int.TryParse(parts[1], out var den) && den != 0
+            ? (double)num / den
+            : 0;
+    }
+
     // Builds the audio format label. For DTS variants, ffprobe reports
     // "dts" as codec_name and the profile (DTS-HD MA, DTS:X) in
     // "profile". We combine them to match what the original app showed.
@@ -496,19 +523,23 @@ public static class FfprobeService
         return "";
     }
 
-    // Reads the container duration from the format node and returns it as
-    // h:mm:ss (e.g. "1:54:23"). ffprobe stores it as a decimal seconds string
-    // in root["format"]["duration"]. Returns an empty string if not present.
-    private static string ParseDuration(JsonNode root)
+    // The container's length in seconds, 0 when it names none. ffprobe stores
+    // it as a decimal string in root["format"]["duration"].
+    private static double DurationSeconds(JsonNode root)
     {
         var raw = root["format"]?["duration"]?.GetValue<string>() ?? "";
-        if (string.IsNullOrEmpty(raw)) return "";
+        return double.TryParse(raw, System.Globalization.NumberStyles.Any,
+                   System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+            ? seconds
+            : 0;
+    }
 
-        if (!double.TryParse(raw, System.Globalization.NumberStyles.Any,
-                System.Globalization.CultureInfo.InvariantCulture, out var totalSeconds))
-            return "";
+    // A length as h:mm:ss (e.g. "1:54:23"); empty for none.
+    private static string DurationLabel(double seconds)
+    {
+        if (seconds <= 0) return "";
 
-        var ts = TimeSpan.FromSeconds(totalSeconds);
+        var ts = TimeSpan.FromSeconds(seconds);
         // Format as h:mm:ss — hours are not zero-padded, minutes and seconds are.
         return $"{(int)ts.TotalHours}:{ts.Minutes:D2}:{ts.Seconds:D2}";
     }

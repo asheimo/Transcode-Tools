@@ -157,7 +157,7 @@ public sealed class AppSettings
     // is the useful one for remux troubleshooting. Applies to Remux only.
     //
     // FfmpegVerboseLogging: only active when WriteLogFiles is on. When
-    // true, ffmpeg runs at FfmpegLogLevel (without -stats) and all
+    // true, ffmpeg runs at FfmpegLogLevel and all
     // output goes to the log file; the Run window shows an
     // indeterminate progress bar. When false, ffmpeg runs with
     // -loglevel error -stats as normal and the log file captures the
@@ -177,12 +177,14 @@ public sealed class AppSettings
     public bool   RipVerboseLogging    { get; set; } = false;
 
     // ── Auto-move completed folders ──────────────────────────────────
-    // When false (default), each output folder whose files all completed
-    // without errors is moved to <OutputDirectory>\Completed\<FolderName>
-    // at the end of a run. Set to true to disable this behaviour.
-    // Uses Directory.Move — fast but requires source and destination to be
-    // on the same drive.
+    // When false (default), the source files that ran without errors move to
+    // <Input>\Completed\<folder> once their folder is finished, and a finished
+    // disc's ISO to <Backup>\Completed. Set to true to disable this behaviour.
     public bool DisableMoveCompleted { get; set; } = false;
+
+    // When true, a folder with a failed or short file keeps its good files in
+    // Input too. Does nothing when DisableMoveCompleted is true.
+    public bool DisableMoveCompletedFiles { get; set; } = false;
 
     // ── Recent folder history ────────────────────────────────────────
     // Stores the most recently used input and output folder paths so the

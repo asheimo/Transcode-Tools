@@ -43,6 +43,12 @@ Default **off**, which means finished files are moved:
 
 When to turn it on: if you want your source files to stay where they are.
 
+### Disable automatic move of completed files when another in the folder fails
+
+Default **off**, which means that when a file fails in Remux or Transcode, the good files in its folder still move and only the failed one stays.
+
+When to turn it on: if you want a season or a movie's extras to stay together until every file has succeeded. The setting above turns off every move, so it also clears this one and greys it out.
+
 ## What's Next
 
 - **[Logging Preferences](06e-Preferences-Logging)**

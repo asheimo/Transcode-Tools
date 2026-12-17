@@ -19,11 +19,13 @@ internal static class ConfirmDialog
     // takes the accent colour, since the accented button reads as the
     // default (Andy, 2026-11-29). Used on the boxes asked before a job
     // runs or overwrites.
+    // cancelLabel: for a question with two real answers; Esc and closing
+    // the box give this one.
     public static bool Show(Window? owner, string message, string title, string confirmLabel = "Confirm",
-                            bool cancelIsDefault = false)
+                            bool cancelIsDefault = false, string cancelLabel = "Cancel")
     {
         // IsCancel closes the dialog with no result on click or Esc.
-        var cancel  = ThemedDialog.MakeButton("Cancel", accent: cancelIsDefault);
+        var cancel  = ThemedDialog.MakeButton(cancelLabel, accent: cancelIsDefault);
         cancel.IsCancel  = true;
         cancel.IsDefault = cancelIsDefault;
 

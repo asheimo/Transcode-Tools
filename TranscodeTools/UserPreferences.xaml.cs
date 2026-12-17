@@ -60,7 +60,8 @@ public partial class UserPreferences : Window
         bool   FfmpegVerboseLogging,
         string FfmpegLogLevel,
         bool   RipVerboseLogging,
-        bool   DisableMoveCompleted
+        bool   DisableMoveCompleted,
+        bool   DisableMoveCompletedFiles
     );
 
     private readonly SettingsSnapshot _snapshot;
@@ -102,7 +103,8 @@ public partial class UserPreferences : Window
             s.FfmpegVerboseLogging,
             s.FfmpegLogLevel,
             s.RipVerboseLogging,
-            s.DisableMoveCompleted
+            s.DisableMoveCompleted,
+            s.DisableMoveCompletedFiles
         );
 
         LoadSettings();
@@ -205,6 +207,8 @@ public partial class UserPreferences : Window
         ChkRipVerboseLogging.IsChecked      = s.RipVerboseLogging;
         ChkRipVerboseLogging.IsEnabled      = s.WriteLogFiles;
         ChkAutoMoveCompleted.IsChecked      = s.DisableMoveCompleted;
+        ChkAutoMoveCompletedFiles.IsChecked = s.DisableMoveCompletedFiles;
+        ChkAutoMoveCompletedFiles.IsEnabled = !s.DisableMoveCompleted;
         TbxHistorySize.Text                 = s.RecentFolderHistorySize.ToString();
     }
 
@@ -269,6 +273,7 @@ public partial class UserPreferences : Window
         s.RipVerboseLogging    = ChkRipVerboseLogging.IsChecked == true;
         s.FfmpegLogLevel       = CbxFfmpegLogLevel.SelectedItem as string ?? "verbose";
         s.DisableMoveCompleted = ChkAutoMoveCompleted.IsChecked == true;
+        s.DisableMoveCompletedFiles = ChkAutoMoveCompletedFiles.IsChecked == true;
         if (int.TryParse(TbxHistorySize.Text, out var histSize) && histSize > 0)
             s.RecentFolderHistorySize = histSize;
 
@@ -321,6 +326,7 @@ public partial class UserPreferences : Window
         s.RipVerboseLogging       = _snapshot.RipVerboseLogging;
         s.FfmpegLogLevel          = _snapshot.FfmpegLogLevel;
         s.DisableMoveCompleted    = _snapshot.DisableMoveCompleted;
+        s.DisableMoveCompletedFiles = _snapshot.DisableMoveCompletedFiles;
 
         DialogResult = false;
         Close();
@@ -348,6 +354,11 @@ public partial class UserPreferences : Window
             MatchSource.Tvdb => "TheTVDB key: your own TheTVDB API key, from the API Keys page of your account on thetvdb.com.",
             _                => "",
         };
+        if (row != null)
+        {
+            SourceKeyHint.Inlines.Add(" ");
+            SourceKeyHint.Inlines.Add(WebLink.Make("More information", WebLink.LookupKeys));
+        }
         UpdateMoveButtons();
     }
 
@@ -398,6 +409,7 @@ public partial class UserPreferences : Window
         IsEnabled = false;
         string message;
         DialogIcon icon;
+        string? help = null;
         try
         {
             await Lookup.VerifyAsync(row.Setting.Source, key);
@@ -409,13 +421,14 @@ public partial class UserPreferences : Window
             (message, icon) = ex.KeyRefused
                 ? ($"{row.Label} refused the key, so it was not set.", DialogIcon.Error)
                 : ($"The key could not be checked, so it was not set.\n\n{ex.Message}", DialogIcon.Warning);
+            if (ex.KeyRefused) help = WebLink.LookupKeys;
         }
         finally
         {
             IsEnabled = true;
         }
         if (IsVisible)
-            MessageDialog.Show(this, message, "Set Key", icon);
+            MessageDialog.Show(this, message, "Set Key", icon, help);
     }
 
     private void SourceUp_Click(object sender, RoutedEventArgs e)   => MoveSource(-1);
@@ -506,6 +519,16 @@ public partial class UserPreferences : Window
         var isIntel = CbxGpuVendor.SelectedItem as string == "Intel";
         PnlNvidia.Visibility = isIntel ? Visibility.Collapsed : Visibility.Visible;
         PnlIntel.Visibility  = isIntel ? Visibility.Visible   : Visibility.Collapsed;
+    }
+
+    // ── File Management tab — auto-move ──────────────────────────────
+    // With nothing moving, the setting for part of a folder has nothing to do.
+    private void ChkAutoMoveCompleted_Changed(object sender, RoutedEventArgs e)
+    {
+        var movesOff = ChkAutoMoveCompleted.IsChecked == true;
+        ChkAutoMoveCompletedFiles.IsEnabled = !movesOff;
+        if (movesOff)
+            ChkAutoMoveCompletedFiles.IsChecked = false;
     }
 
     // ── Run tab — logging enable/disable chain ───────────────────────

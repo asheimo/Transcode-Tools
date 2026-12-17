@@ -227,6 +227,15 @@ public class TranscodeVideoTrack : ObservableBase
     public int SourceWidth  { get; set; } = 0;
     public int SourceHeight { get; set; } = 0;
 
+    // SourceFrames is the frame count the file carries, 0 when it names none
+    // or one that does not fit its length.
+    // Each half of a picture counts as a frame when StoredAsFields is true.
+    // SourceSeconds is the file's length. Used to tell whether a transcode
+    // wrote the whole film (CommandBuilder.ExpectedFrames). Not shown in the UI.
+    public long   SourceFrames   { get; set; }
+    public bool   StoredAsFields { get; set; }
+    public double SourceSeconds  { get; set; }
+
     // HDR color metadata — read from ffprobe stream fields.
     // Passed through verbatim to ffmpeg color flags when the source is HDR.
     // e.g. ColorPrimaries = "bt2020", ColorTransfer = "smpte2084", ColorSpace = "bt2020nc"
