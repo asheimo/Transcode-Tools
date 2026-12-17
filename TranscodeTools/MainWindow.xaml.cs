@@ -3,8 +3,8 @@
 // ============================================================
 
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Reflection;
 using System.Windows;
@@ -56,20 +56,31 @@ public partial class MainWindow : Window
     // Which list is being dragged (so MouseMove knows which list to act on)
     private ListView? _dragSourceList;
 
-    private bool _isTranscodeMode = false;
+    // ── User mode ────────────────────────────────────────────────────
+    // One enum value is the single source of truth for which mode is showing.
+    // _isTranscodeMode used to be a bool field of its own; it is now a
+    // read-only view over _mode, so the existing call sites that ask
+    // "is this Transcode?" keep working unchanged. It keeps its field-style
+    // name for that reason. "!_isTranscodeMode" in those call sites means
+    // Remux: their code only runs from the Remux/Transcode layout, which is
+    // hidden in Rip mode.
+    private UserMode _mode = UserMode.Remux;
+    private bool _isTranscodeMode => _mode == UserMode.Transcode;
+
+    // Remux and Transcode always open at the size set in MainWindow.xaml,
+    // read back in the constructor so the XAML stays the one place it is
+    // set. Rip has its own, remembered size (AppSettings.RipWindow*).
+    private Size _fileModeSize;
 
     // Known extras category suffixes — split on the LAST dash in the filename,
     // then check if what follows is one of these known types.
     // This fixes the original bug where filenames containing dashes
     // (e.g. "Ian Fleming - Secret Road To Paradise-featurette") were
     // misidentified because the code split on the first dash instead of the last.
-    private static readonly HashSet<string> KnownCategories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        // HashSet<string> gives O(1) lookup — faster than checking a list one by one.
-        // StringComparer.OrdinalIgnoreCase makes the comparison case-insensitive.
-        "featurette", "trailer", "behindthescenes", "deleted",
-        "interview", "other", "scene", "short"
-    };
+    // The suffixes are Plex's extras types, kept in one place
+    // (TitleType.Extras) for Remux and Rip mode's naming alike.
+    private static readonly HashSet<string> KnownCategories =
+        TitleType.Extras.Select(t => t.Suffix).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     // ── Constructor ──────────────────────────────────────────────────
     public MainWindow()
@@ -82,24 +93,74 @@ public partial class MainWindow : Window
         TranscodeVideoList.ItemsSource    = TranscodeVideoTracks;
         TranscodeAudioList.ItemsSource    = TranscodeAudioTracks;
         TranscodeSubtitleList.ItemsSource = TranscodeSubtitleTracks;
+
+        _fileModeSize = new Size(Width, Height);
+        SelectStartupMode();
+    }
+
+    // Checks the leftmost mode button that is showing. Done here rather than
+    // with IsChecked in the XAML: a Checked event raised from XAML fires while
+    // the window is still being built, before the controls ModeChanged touches
+    // exist. Once the Rip/Remux/Transcode preferences exist, an unchosen mode's
+    // button is collapsed and this picks the leftmost one left.
+    private void SelectStartupMode()
+    {
+        var first = ModeBar.Children
+            .OfType<RadioButton>()
+            .FirstOrDefault(rb => rb.Visibility == Visibility.Visible);
+        if (first != null)
+            first.IsChecked = true;
     }
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         RefreshHistoryDropdowns();
-        ValidatePathsOnStartup();
+
+        UpdateSubtitleEditButton();
+
+        if (AppSettings.Recovery is { } recovery)
+            ShowSettingsRecovery(recovery);
+    }
+
+    // Says what could not be read from settings.json, then opens
+    // Preferences so the settings that went back to defaults can be
+    // confirmed or fixed.
+    private void ShowSettingsRecovery(SettingsRecovery recovery)
+    {
+        var text = recovery.Defaulted is { } defaulted
+            ? "settings.json could not be read in full. " +
+              (defaulted.Count == 0
+                  ? "Every setting was recovered."
+                  : $"These settings went back to their defaults:\n\n{string.Join("\n", defaulted)}") +
+              (recovery.KeptAs is { } keptAs
+                  ? $"\n\nThe damaged file was kept as {keptAs}."
+                  : $"\n\nThe damaged file could not be kept aside: {recovery.Problem}")
+            : $"settings.json could not be read: {recovery.Problem}\n\nEvery setting is at its default.";
+
+        MessageBox.Show(this, text + "\n\nPreferences will open so you can check them.",
+            "Settings Recovered", MessageBoxButton.OK, MessageBoxImage.Warning);
+        OpenPreferences();
     }
 
     // ── Mode switch ──────────────────────────────────────────────────
+    // All three mode buttons share this handler. WPF only raises Checked on
+    // the button that became checked, so "sender" is the new mode.
     private void ModeChanged(object sender, RoutedEventArgs e)
     {
-        if (TranscodeRadio is null) return;
-        _isTranscodeMode = TranscodeRadio.IsChecked == true;
+        if (sender is not RadioButton { IsChecked: true } radio) return;
+
+        var previous = _mode;
+        _mode = radio == RipRadio       ? UserMode.Rip
+              : radio == TranscodeRadio ? UserMode.Transcode
+              :                           UserMode.Remux;
+
+        ApplyModeLayout();
+        ApplyModeWindowSize(previous);
 
         RemuxPanel.Visibility     = _isTranscodeMode ? Visibility.Collapsed : Visibility.Visible;
         TranscodePanel.Visibility = _isTranscodeMode ? Visibility.Visible   : Visibility.Collapsed;
 
-        var btnRemux = new[] { OpenInMPVBtn, OpenInSubtitleEditBtn, OpenFolderBtn };
+        var btnRemux = new[] { PlayBtn, OpenInSubtitleEditBtn, OpenFolderBtn };
         if (SaveTranscodeBtn == null) return;
 
         SaveRemuxBtn.Visibility            = _isTranscodeMode ? Visibility.Collapsed : Visibility.Visible;
@@ -124,15 +185,117 @@ public partial class MainWindow : Window
         _selectedMovieFolder = "";
         InputDirectoryBox.Text  = "";
         OutputDirectoryBox.Text = "";
+        // Rip mode adds to the Input history list (its Output shares it), so
+        // the lists are reloaded on every switch.
+        RefreshHistoryDropdowns();
         FolderList.Items.Clear();
         FileTree.Items.Clear();
         ClearTrackTables();
         HideSelectedFileBar();
     }
 
+    // Swaps between the Rip view and the shared Remux/Transcode layout.
+    // Rip has no Run window, so Run and its separator are hidden there.
+    private void ApplyModeLayout()
+    {
+        bool rip = _mode == UserMode.Rip;
+        var ripOnly  = rip ? Visibility.Visible   : Visibility.Collapsed;
+        var fileOnly = rip ? Visibility.Collapsed : Visibility.Visible;
+
+        RipContent.Visibility      = ripOnly;
+        FileModeContent.Visibility = fileOnly;
+        BottomButtonBar.Visibility = fileOnly;
+
+        RunMenuItem.Visibility  = fileOnly;
+        RunSeparator.Visibility = fileOnly;
+        WindowMenu.Visibility   = ripOnly;
+
+        // Rip's Input is where new backups are written, so it is named Backup.
+        OpenInputMenuItem.Header         = rip ? "Open Backup Directory" : "Open Input Directory";
+        ClearInputHistoryMenuItem.Header = rip ? "Clear Backup History"  : "Clear Input History";
+    }
+
+    // Rip mode has its own window size, remembered between runs; Remux and
+    // Transcode share the fixed size from the XAML. Only a switch into or
+    // out of Rip changes the size.
+    private void ApplyModeWindowSize(UserMode previous)
+    {
+        bool wasRip = previous == UserMode.Rip;
+        bool isRip  = _mode    == UserMode.Rip;
+        if (wasRip == isRip) return;
+
+        if (wasRip)
+        {
+            SaveRipWindowSize();
+            SetWindowSize(_fileModeSize);
+        }
+        else
+        {
+            SetWindowSize(new Size(AppSettings.Instance.RipWindowWidth, AppSettings.Instance.RipWindowHeight));
+        }
+    }
+
+    // A maximized or minimized window's own Width/Height is not the size it
+    // returns to, so RestoreBounds is saved instead.
+    private void SaveRipWindowSize()
+    {
+        var size = WindowState == WindowState.Normal ? new Size(Width, Height) : RestoreBounds.Size;
+        AppSettings.Instance.RipWindowWidth  = size.Width;
+        AppSettings.Instance.RipWindowHeight = size.Height;
+        AppSettings.Instance.Save();
+    }
+
+    // Shrinks the size to fit the usable area of the screen the window is
+    // on, and once the window is showing moves it up or left as needed so
+    // the whole window stays on that screen. Before it shows, CenterScreen
+    // places it.
+    private void SetWindowSize(Size size)
+    {
+        var area = MonitorWorkArea.For(this);
+        Width  = Math.Min(size.Width,  area.Width);
+        Height = Math.Min(size.Height, area.Height);
+
+        if (!IsLoaded) return;
+        Left = Math.Max(area.Left, Math.Min(Left, area.Right  - Width));
+        Top  = Math.Max(area.Top,  Math.Min(Top,  area.Bottom - Height));
+    }
+
+    // While the Rip view still holds VLC the close waits: the player is
+    // released first (RipView.ReleasePlayerAsync stops it off the UI thread),
+    // then the window closes again. A second click on X while that runs is
+    // ignored. On an app-wide shutdown (App's error handler) the close can't
+    // be held and the process ends without the release.
+    private bool _releasingPlayer;
+
+    protected override async void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (RipContent.HasPlayer || PlayWindow.IsOpen)
+        {
+            e.Cancel = true;
+            if (_releasingPlayer) return;
+            _releasingPlayer = true;
+            await PlayWindow.CloseOpenAsync();
+            await RipContent.ReleasePlayerAsync();
+            Close();
+            return;
+        }
+
+        if (_mode == UserMode.Rip)
+            SaveRipWindowSize();
+        base.OnClosing(e);
+    }
+
     // ── Directory selection ──────────────────────────────────────────
+    // The File menu's Open/Clear items are shared by every mode; in Rip mode
+    // they act on Rip's own pickers.
     private void OpenInputDirectory_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == UserMode.Rip)
+        {
+            RipContent.BrowseBackup();
+            return;
+        }
+
         var path = BrowseFolder("Select Input Directory");
         if (path == null) return;
 
@@ -141,6 +304,12 @@ public partial class MainWindow : Window
 
     private void OpenOutputDirectory_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == UserMode.Rip)
+        {
+            RipContent.BrowseOutput();
+            return;
+        }
+
         var path = BrowseFolder("Select Output Directory");
         if (path == null) return;
 
@@ -173,6 +342,15 @@ public partial class MainWindow : Window
 
     private void LoadInputDirectory(string folder)
     {
+        // Without the mode's tools the folder isn't loaded, and the box goes
+        // back to the folder it showed. That waits until the box has finished
+        // with the pick that brought us here.
+        if (!ToolPaths.Ready(this, _mode))
+        {
+            Dispatcher.BeginInvoke(() => RefreshHistoryDropdowns(inputText: _inputDirectory));
+            return;
+        }
+
         _inputDirectory = folder;
         AppSettings.Instance.AddRecentInput(folder);
         AppSettings.Instance.Save();
@@ -184,6 +362,53 @@ public partial class MainWindow : Window
         FileTree.Items.Clear();
         ClearTrackTables();
         HideSelectedFileBar();
+
+        OfferToDeleteOldSettings(folder);
+    }
+
+    // Settings .txt files (a saved command line) are no longer read: a
+    // file's settings are now a JSON record. Old ones found under the
+    // Input folder's Remux\ and Transcode\ are offered for deletion, with
+    // Delete as the default (Andy, 2026-11-29). Cancel leaves them, and
+    // they are offered again the next time the folder is loaded.
+    private void OfferToDeleteOldSettings(string inputDirectory)
+    {
+        List<string> oldFiles;
+        try
+        {
+            oldFiles = FileSettings.OldTextFiles(inputDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, $"Could not look for old settings files:\n{ex.Message}",
+                "Old Settings Files", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (oldFiles.Count == 0) return;
+
+        var count = oldFiles.Count == 1 ? "1 old settings file (.txt) found. It is" : $"{oldFiles.Count} old settings files (.txt) found. They are";
+        if (!ConfirmDialog.Show(this,
+                $"{count} no longer used: settings are now saved as .json files, " +
+                "so files that had settings need them saved again.\n\nDelete them?",
+                "Old Settings Files", "Delete"))
+            return;
+
+        var failed = new List<string>();
+        foreach (var path in oldFiles)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                failed.Add($"{path}: {ex.Message}");
+            }
+        }
+
+        if (failed.Count > 0)
+            MessageBox.Show(this, $"These could not be deleted:\n\n{string.Join("\n", failed.Take(20))}",
+                "Old Settings Files", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     private void LoadOutputDirectory(string folder)
@@ -224,19 +449,22 @@ public partial class MainWindow : Window
     }
 
     // ── Load movie folders into the left list ────────────────────────
-    // Scans the input directory for subfolders, skipping "Remux" and
-    // "Transcode" which are used for settings files, not source material.
+    // Scans the input directory for subfolders, skipping the app's own
+    // folders (ExcludedFolders), which hold settings and logs, not source
+    // material.
     // Regex to detect a (YYYY) year pattern anywhere in a folder name.
-    private static readonly Regex YearPattern = new(@"\(\d{4}\)", RegexOptions.Compiled);
+    internal static readonly Regex YearPattern = new(@"\(\d{4}\)", RegexOptions.Compiled);
 
     // Regex to detect an existing resolution suffix e.g. -1080p, -2160p, -480p, -720p, -4K
-    private static readonly Regex ResolutionSuffix =
+    internal static readonly Regex ResolutionSuffix =
         new(@"-(4K|2160p|1080p|720p|480p|576p)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    // Regex to detect TV episode naming: S01E01, S01E01E02, etc.
+    // Regex to detect TV episode naming: S01E01, S01E01E02, etc. Episodes
+    // take two or three digits (three when the season has 100 or more;
+    // Andy, 2026-11-27) and seasons two to four (year-numbered seasons).
     // Used to skip episode files from title case correction.
-    private static readonly Regex EpisodePattern =
-        new(@"\bS\d{2}E\d{2}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    internal static readonly Regex EpisodePattern =
+        new(@"\bS\d{2,4}E\d{2,3}(?:E\d{2,3})*\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private void LoadMovieFolders(string rootPath)
     {
@@ -250,11 +478,7 @@ public partial class MainWindow : Window
         {
             var folders = Directory.GetDirectories(rootPath)
                 .Select(Path.GetFileName)
-                .Where(name => name != null &&
-                               !name.Equals("Remux",     StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Transcode", StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Logs",      StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Completed", StringComparison.OrdinalIgnoreCase))
+                .Where(name => name != null && !ExcludedFolders.Contains(name))
                 .OrderBy(name => name);
 
             foreach (var folderName in folders)
@@ -287,6 +511,13 @@ public partial class MainWindow : Window
                             FolderPath  = Path.Combine(folderName, seasonName)
                         });
                     }
+
+                    if (ShowFolder.HasOwnFiles(folderPath))
+                        showNode.Children.Add(new SeasonNode
+                        {
+                            DisplayName = ShowFolder.OwnFilesLabel,
+                            FolderPath  = folderName,
+                        });
 
                     FolderList.Items.Add(showNode);
                 }
@@ -327,13 +558,11 @@ public partial class MainWindow : Window
     }
 
     // ── Title Case Correction ─────────────────────────────────────────
-    // Applies ToTitleCase to the title portion of each movie folder name
-    // (split on last dash, title case the left side, preserve the right).
-    // Acronyms in the user-defined list are restored after ToTitleCase.
+    // Proposes the title-cased name (TitleCase) of each movie folder whose
+    // name differs from it.
     // A summary dialog lets the user review and selectively apply renames.
     private void ApplyTitleCaseCorrections(string rootPath, List<FolderNode> movieNodes)
     {
-        var ti       = new CultureInfo("en-US").TextInfo;
         var acronyms = AppSettings.Instance.TitleCaseAcronyms;
 
         // Build list of proposed renames
@@ -342,7 +571,7 @@ public partial class MainWindow : Window
         foreach (var node in movieNodes)
         {
             var folderName = node.FolderPath; // FolderPath == folder name for movies
-            var corrected  = ApplyTitleCaseToFolderName(folderName, ti, acronyms);
+            var corrected  = TitleCase.Apply(folderName, acronyms);
 
             if (!corrected.Equals(folderName, StringComparison.Ordinal))
                 proposals.Add((node, folderName, corrected));
@@ -357,23 +586,14 @@ public partial class MainWindow : Window
     // Silently applies title case to all subfolders under any top-level folder
     // that has subfolders (movie extras, featurettes, etc.).
     // Also renames the .mkv file inside each subfolder if it matches the old
-    // subfolder name, and updates any matching .txt settings files.
+    // subfolder name, and updates any matching settings records.
     // No dialog — runs automatically on folder load.
     private void ApplySubfolderTitleCase(string rootPath)
     {
-        var ti       = new CultureInfo("en-US").TextInfo;
         var acronyms = AppSettings.Instance.TitleCaseAcronyms;
 
         var topFolders = Directory.GetDirectories(rootPath)
-            .Where(p =>
-            {
-                var n = Path.GetFileName(p);
-                return n != null &&
-                       !n.Equals("Remux",     StringComparison.OrdinalIgnoreCase) &&
-                       !n.Equals("Transcode", StringComparison.OrdinalIgnoreCase) &&
-                       !n.Equals("Logs",      StringComparison.OrdinalIgnoreCase) &&
-                       !n.Equals("Completed", StringComparison.OrdinalIgnoreCase);
-            });
+            .Where(p => !ExcludedFolders.Contains(Path.GetFileName(p)));
 
         foreach (var topPath in topFolders)
         {
@@ -388,7 +608,7 @@ public partial class MainWindow : Window
                 var oldName = Path.GetFileName(subPath);
                 if (oldName == null) continue;
 
-                var newName = ApplyTitleCaseToFolderName(oldName, ti, acronyms);
+                var newName = TitleCase.Apply(oldName, acronyms);
                 if (newName.Equals(oldName, StringComparison.Ordinal)) continue;
 
                 var oldPath = subPath;
@@ -438,7 +658,7 @@ public partial class MainWindow : Window
                             File.Move(oldMkv, newMkv);
                         }
 
-                        // Also rename matching .txt settings files
+                        // Also rename matching settings records
                         RenameSettingsFiles(rootPath,
                             Path.Combine(topName, newName),
                             oldNameNoExt + ".mkv",
@@ -451,13 +671,11 @@ public partial class MainWindow : Window
     }
 
     // Silently applies title case to .mkv filenames within a folder on selection.
-    // Skips:
-    //   - The main title file (no category suffix) in movie folders
-    //   - Episode files matching S##E## pattern
-    // Renames matching .txt settings files via RenameSettingsFiles.
+    // A movie folder's main title file takes the folder's spelling
+    // (TitleCase.ApplyToMovieFile). Skips episode files (S##E## pattern).
+    // Renames matching settings records via RenameSettingsFiles.
     private void ApplyFileTitleCase(string fullFolderPath, string folderPath, bool isTvSeason)
     {
-        var ti       = new CultureInfo("en-US").TextInfo;
         var acronyms = AppSettings.Instance.TitleCaseAcronyms;
         var rootPath = _inputDirectory;
 
@@ -475,13 +693,15 @@ public partial class MainWindow : Window
             var hasCategory = lastDash > 0 &&
                               KnownCategories.Contains(nameNoExt.Substring(lastDash + 1));
 
-            // Skip main title files in movie folders (no category = main title)
-            if (!isTvSeason && !hasCategory) continue;
+            // In a movie folder, no category = main title
+            var isMainTitle = !isTvSeason && !hasCategory;
 
             // Skip TV episode files (S01E01 pattern)
             if (EpisodePattern.IsMatch(nameNoExt)) continue;
 
-            var newNameNoExt = ApplyTitleCaseToFolderName(nameNoExt, ti, acronyms);
+            var newNameNoExt = isMainTitle
+                ? TitleCase.ApplyToMovieFile(nameNoExt, folderPath, acronyms)
+                : TitleCase.Apply(nameNoExt, acronyms);
             if (newNameNoExt.Equals(nameNoExt, StringComparison.Ordinal)) continue;
 
             var newFileName = newNameNoExt + ".mkv";
@@ -508,43 +728,6 @@ public partial class MainWindow : Window
             }
             catch { /* Best effort — skip files we can't rename */ }
         }
-    }
-
-    // Applies ToTitleCase to the title portion of a folder name.
-    // Splits on the last dash to preserve category labels (e.g. "-featurette").
-    // Restores acronyms that ToTitleCase would mangle.
-    private static string ApplyTitleCaseToFolderName(
-        string name, TextInfo ti, List<string> acronyms)
-    {
-        // Split on last dash — preserve label if it's a known category
-        // For folder names we don't strip categories, but we do preserve
-        // anything after the last dash as-is.
-        var lastDash = name.LastIndexOf('-');
-        string titlePart, labelPart;
-
-        if (lastDash > 0)
-        {
-            titlePart = name.Substring(0, lastDash);
-            labelPart = name.Substring(lastDash); // includes the dash
-        }
-        else
-        {
-            titlePart = name;
-            labelPart = "";
-        }
-
-        var corrected = ti.ToTitleCase(titlePart.ToLower());
-
-        // Restore acronyms — ToTitleCase will have title-cased them
-        foreach (var acronym in acronyms)
-        {
-            // Replace title-cased version back with the correct form
-            var titleCased = ti.ToTitleCase(acronym.ToLower());
-            corrected = Regex.Replace(corrected, Regex.Escape(titleCased),
-                acronym, RegexOptions.IgnoreCase);
-        }
-
-        return corrected + labelPart;
     }
 
     // Shows the title case summary dialog with per-item checkboxes.
@@ -762,12 +945,7 @@ public partial class MainWindow : Window
                     var video = probe.RemuxVideo.FirstOrDefault();
                     if (video == null) continue;
 
-                    // Parse height from resolution string e.g. "1920x1080"
-                    var resParts = video.Resolution.Split('x');
-                    if (resParts.Length < 2 ||
-                        !int.TryParse(resParts[1], out var height)) continue;
-
-                    var label = DeriveResolutionLabel(height);
+                    var label = DeriveResolutionLabel(video.Resolution);
                     if (string.IsNullOrEmpty(label)) continue;
 
                     // If verifying always and resolution already matches, skip
@@ -852,16 +1030,28 @@ public partial class MainWindow : Window
         }
     }
 
-    // Maps ffprobe pixel height to a resolution label string.
-    private static string DeriveResolutionLabel(int height) => height switch
+    // The label for an ffprobe resolution ("1920x1080"), or "" for none.
+    // Width counts as well as height, since a film stored without its black
+    // bars has fewer lines than its disc: 1920x800 is 1080p (Andy,
+    // 2026-12-15). The widths are a little under 3840, 1920 and 1280, for
+    // one trimmed at the sides. DVD sizes share a width, so go by height.
+    private static string DeriveResolutionLabel(string resolution)
     {
-        >= 2160 => "2160p",
-        >= 1080 => "1080p",
-        >= 720  => "720p",
-        >= 576  => "576p",
-        >= 480  => "480p",
-        _       => ""
-    };
+        var parts = resolution.Split('x');
+        if (parts.Length != 2 ||
+            !int.TryParse(parts[0], out var width) ||
+            !int.TryParse(parts[1], out var height)) return "";
+
+        return (width, height) switch
+        {
+            ( >= 3000, _) or (_, >= 2160) => "2160p",
+            ( >= 1800, _) or (_, >= 1080) => "1080p",
+            ( >= 1200, _) or (_, >= 720)  => "720p",
+            (_, >= 576)                   => "576p",
+            (_, >= 480)                   => "480p",
+            _                             => "",
+        };
+    }
 
     // Searches FileTree.Items for a FileLeafNode matching the given filename.
     // Checks root-level leaves first, then children of FileGroupNodes.
@@ -881,36 +1071,36 @@ public partial class MainWindow : Window
         return null;
     }
 
-    // Renames matching .txt settings files in both Remux and Transcode
+    // Renames matching settings records in both Remux and Transcode
     // folders when a .mkv file is renamed. Shared by title case and
     // resolution append rename operations.
     private void RenameSettingsFiles(
         string rootPath, string folderName,
         string oldFileName, string newFileName)
     {
-        var oldTxt = Path.GetFileNameWithoutExtension(oldFileName) + ".txt";
-        var newTxt = Path.GetFileNameWithoutExtension(newFileName) + ".txt";
+        var oldRecord = Path.GetFileNameWithoutExtension(oldFileName) + FileSettings.Extension;
+        var newRecord = Path.GetFileNameWithoutExtension(newFileName) + FileSettings.Extension;
 
         foreach (var mode in new[] { "Remux", "Transcode" })
         {
             var settingsDir = Path.Combine(rootPath, mode, folderName);
-            var oldTxtPath  = Path.Combine(settingsDir, oldTxt);
-            var newTxtPath  = Path.Combine(settingsDir, newTxt);
+            var oldRecordPath  = Path.Combine(settingsDir, oldRecord);
+            var newRecordPath  = Path.Combine(settingsDir, newRecord);
 
-            if (!File.Exists(oldTxtPath)) continue;
+            if (!File.Exists(oldRecordPath)) continue;
 
             try
             {
                 // Windows is case-insensitive — two-step rename needed for case-only changes.
-                if (newTxt.Equals(oldTxt, StringComparison.OrdinalIgnoreCase))
+                if (newRecord.Equals(oldRecord, StringComparison.OrdinalIgnoreCase))
                 {
-                    var tempPath = oldTxtPath + "_tmp_rename_";
-                    File.Move(oldTxtPath, tempPath);
-                    File.Move(tempPath, newTxtPath);
+                    var tempPath = oldRecordPath + "_tmp_rename_";
+                    File.Move(oldRecordPath, tempPath);
+                    File.Move(tempPath, newRecordPath);
                 }
                 else
                 {
-                    File.Move(oldTxtPath, newTxtPath);
+                    File.Move(oldRecordPath, newRecordPath);
                 }
             }
             catch { /* Best effort — don't block the rename */ }
@@ -944,8 +1134,7 @@ public partial class MainWindow : Window
 
         var fullFolderPath = Path.Combine(_inputDirectory, folderPath);
 
-        // Silently apply title case to extra/featurette/deleted .mkv files
-        // before building the tree so the corrected names are displayed.
+        // Silently apply title case to the folder's .mkv files before building the tree so the corrected names are displayed.
         if (!_isTranscodeMode && AppSettings.Instance.TitleCaseEnabled)
             ApplyFileTitleCase(fullFolderPath, folderPath, isTvSeason);
 
@@ -966,9 +1155,6 @@ public partial class MainWindow : Window
                 .Where(f => f != null)
                 .OrderBy(f => f)
                 .ToList();
-
-            // Determine the mode string for checking settings files
-            var modeFolder = _isTranscodeMode ? "Transcode" : "Remux";
 
             foreach (var fileName in files)
             {
@@ -993,26 +1179,27 @@ public partial class MainWindow : Window
                     }
                 }
 
-                // Check if a settings file already exists for this file.
+                // Check if a settings record already exists for this file.
                 // For TV: folderPath is "Show\Season 01" so the settings path
                 // mirrors that structure under the Remux/Transcode folder.
-                var settingsPath = Path.Combine(_inputDirectory, modeFolder,
-                    folderPath, nameNoExt + ".txt");
-                var hasSettings = File.Exists(settingsPath);
+                // A record saved for the other GPU, or one that can't be
+                // read, shows the file red (FileSettings.Problem reads the
+                // record only, no ffprobe).
+                var settingsPath = FileSettings.PathFor(_inputDirectory, _isTranscodeMode, folderPath, fileName);
+                var hasSettings  = File.Exists(settingsPath);
 
                 var leaf = new FileLeafNode
                 {
                     DisplayName    = displayName,
                     FileName       = fileName,
                     GroupKey       = category,
-                    Background     = hasSettings
-                        ? System.Windows.Media.Brushes.Green
-                        : System.Windows.Media.Brushes.Transparent,
+                    HasSettings    = hasSettings,
                     // Only flag year warning on movie main-title files (no category suffix).
                     // TV episode files under a SeasonNode are exempt — they don't follow
                     // the "Title (YYYY)" movie naming convention.
                     HasYearWarning = !isTvSeason && category == null && !YearPattern.IsMatch(nameNoExt)
                 };
+                MarkSettingsProblem(leaf, hasSettings ? FileSettings.Problem(settingsPath, _isTranscodeMode) : null);
 
                 if (category == null)
                 {
@@ -1108,12 +1295,8 @@ public partial class MainWindow : Window
         // Only respond to leaf nodes (actual files)
         if (e.NewValue is not FileLeafNode leaf) return;
 
-        // The leaf's Background is Green when a settings file exists (set during
-        // tree population and after a successful save). Drive the Remux View Command
-        // button enabled state from this — it should only be clickable when there
-        // is actually a saved command to read.
-        ViewRemuxCommandBtn.IsEnabled =
-            leaf.Background == System.Windows.Media.Brushes.Green;
+        // Remux View Command is only offered when the file has saved settings.
+        ViewRemuxCommandBtn.IsEnabled = leaf.HasSettings;
 
         var fullPath = Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.FileName);
         ShowSelectedFileBar(Path.GetFileNameWithoutExtension(leaf.FileName));
@@ -1174,10 +1357,13 @@ public partial class MainWindow : Window
             var burnEnabled = !(TranscodeVideoTracks.FirstOrDefault()?.HasDoVi == true) &&
                               !AppSettings.Instance.GpuVendor.Equals(
                                   "Intel", StringComparison.OrdinalIgnoreCase);
-            foreach (var t in TranscodeSubtitleTracks)
+            if (!burnEnabled)
             {
-                t.BurnEnabled = burnEnabled;
-                if (!burnEnabled) t.Burn = false;
+                foreach (var t in TranscodeSubtitleTracks)
+                {
+                    t.BurnEnabled = false;
+                    t.Burn        = false;
+                }
             }
 
             RefreshVideoWarningColumn();
@@ -1218,367 +1404,84 @@ public partial class MainWindow : Window
     }
 
     // ── Load saved settings for a file ───────────────────────────────
-    // If a settings .txt file exists for the selected file, reads it and
-    // restores the previously saved track state.
-    //
-    // For Remux, the command contains:
-    //   --audio-tracks 1,3,2    which tracks are selected AND their order
-    //   --subtitle-tracks 30,31 which subtitle tracks are selected
-    //
-    // For Transcode, the command is a direct ffmpeg invocation:
-    //   -c:v hevc_nvenc         video encode codec (after -i)
-    //   -preset p5              encode preset
-    //   -c:a:N copy/eac3/ac3   per-track audio codec
-    //   -b:a:N 640k             per-track audio bitrate when encoding
+    // Reads the file's settings record (FileSettings) and sets the track
+    // tables from it. A record saved for the other GPU, one that can't be
+    // read, or one naming tracks the file doesn't have leaves the file red
+    // with the reason as its tooltip; it won't run until saved again
+    // (Andy, 2026-11-29). The tracks that do match are applied.
     private void LoadSettingsForFile(FileLeafNode leaf)
     {
-        var modeFolder   = _isTranscodeMode ? "Transcode" : "Remux";
-        var nameNoExt    = Path.GetFileNameWithoutExtension(leaf.FileName);
-        var settingsFile = Path.Combine(_inputDirectory, modeFolder,
-                               _selectedMovieFolder, nameNoExt + ".txt");
+        var path = FileSettings.PathFor(_inputDirectory, _isTranscodeMode, _selectedMovieFolder, leaf.FileName);
+        List<string> missing;
+        string? problem = null;
 
-        if (!File.Exists(settingsFile)) return;
-
-        var command = File.ReadAllText(settingsFile);
-
-        if (_isTranscodeMode)
-            LoadTranscodeSettings(command);
-        else
-            LoadRemuxSettings(command);
-    }
-
-    // ── Restore Remux track state from a saved command string ─────────
-    // Parses --audio-tracks and --subtitle-tracks from the mkvmerge command,
-    // restores IsSelected on each track, and re-applies any saved audio order.
-    private void LoadRemuxSettings(string command)
-    {
-        // ── Parse --audio-tracks ──────────────────────────────────────
-        // Extract the comma-separated index list from "--audio-tracks 1,3,2"
-        var audioIndexes    = ParseTrackIndexes(command, "--audio-tracks");
-        var subtitleIndexes = ParseTrackIndexes(command, "--subtitle-tracks");
-
-        if (audioIndexes.Count == 0 && subtitleIndexes.Count == 0) return;
-
-        // ── Apply audio selections and order ──────────────────────────
-        if (audioIndexes.Count > 0)
+        try
         {
-            // First mark IsSelected on all matching tracks
-            foreach (var track in RemuxAudioTracks)
-                track.IsSelected = audioIndexes.Contains(track.OriginalTrackIndex);
-
-            // Only reorder if there are 2+ selected tracks AND they are not in
-            // ascending order. A single selected track can never be reordered,
-            // and IsAscendingOrder would return true trivially for one element
-            // anyway — this guard makes that intent explicit.
-            // e.g. "1,2,8" — tracks are in natural order, no reorder needed.
-            // e.g. "2,1,8" — tracks 1 and 2 were swapped by the user, restore it.
-            if (audioIndexes.Count >= 2 && !CommandBuilder.IsAscendingOrder(audioIndexes))
+            if (_isTranscodeMode)
             {
-                // Find the current collection indexes (slots) occupied by the
-                // selected tracks, in ascending order.
-                // e.g. for selected tracks 1, 2, 8 in a 9-track list:
-                // slots = [0, 1, 7]
-                var slots = audioIndexes
-                    .Select(idx => RemuxAudioTracks.IndexOf(
-                        RemuxAudioTracks.First(t => t.OriginalTrackIndex == idx)))
-                    .OrderBy(i => i)
-                    .ToList();
-
-                // Build the desired track order from the saved sequence.
-                // e.g. saved order "2,1,8" → [track2, track1, track8]
-                var savedOrder = audioIndexes
-                    .Select(idx => RemuxAudioTracks.First(t => t.OriginalTrackIndex == idx))
-                    .ToList();
-
-                // Place each track into its assigned slot.
-                // Track 2 goes to slot 0, track 1 to slot 1, track 8 to slot 7.
-                // Unselected tracks (slots not in our list) are never touched.
-                for (int i = 0; i < slots.Count; i++)
-                {
-                    var targetSlot  = slots[i];
-                    var currentSlot = RemuxAudioTracks.IndexOf(savedOrder[i]);
-                    if (currentSlot != targetSlot)
-                        RemuxAudioTracks.Move(currentSlot, targetSlot);
-                }
-            }
-        }
-
-        // ── Apply subtitle selections ─────────────────────────────────
-        // Subtitles don't support drag reorder so we only set IsSelected.
-        if (subtitleIndexes.Count > 0)
-        {
-            foreach (var track in RemuxSubtitleTracks)
-                track.IsSelected = subtitleIndexes.Contains(track.OriginalTrackIndex);
-        }
-
-        // ── Restore subtitle titles ───────────────────────────────────
-        // Saved commands emit --track-name TID:"value" for each subtitle
-        // track with a non-empty Title. We match by OriginalTrackIndex.
-        //
-        // Semantics: if the saved command has --track-name for a track
-        // we overwrite the ffprobe-seeded title. If it doesn't, we leave
-        // the ffprobe value in place — this matches mkvmerge's behavior
-        // (without --track-name, the source Matroska Name is preserved
-        // unchanged in the output).
-        //
-        // Audio --track-name is not currently emitted by CommandBuilder,
-        // so this loop only affects subtitles. We defensively guard
-        // against a future audio --track-name addition by only assigning
-        // to RemuxSubtitleTracks.
-        var titleMatches = System.Text.RegularExpressions.Regex.Matches(
-            command, "--track-name\\s+(\\d+):\"([^\"]*)\"");
-        foreach (System.Text.RegularExpressions.Match m in titleMatches)
-        {
-            if (!int.TryParse(m.Groups[1].Value, out var tid)) continue;
-            var title = m.Groups[2].Value;
-            var sub = RemuxSubtitleTracks.FirstOrDefault(t => t.OriginalTrackIndex == tid);
-            if (sub != null) sub.Title = title;
-        }
-    }
-
-    // ── Restore Transcode track state from a saved ffmpeg command ─────
-    // Parses the ffmpeg command and restores:
-    //   - Video OutputFormat  (-c:v after -i: hevc_nvenc → "hevc (default)", else "h.264")
-    //   - Video Preset        (-preset pN)
-    //   - Audio Format        (-c:a:N copy → "Keep", eac3/ac3 → that value)
-    //   - Audio BitRate       (-b:a:N value, stripped of 'k' suffix)
-    private void LoadTranscodeSettings(string command)
-    {
-        var tokens = command.Split(' ');
-
-        // ── Video: OutputFormat and Preset ────────────────────────────
-        // The command has two -c:v tokens: one before -i (the hardware decoder)
-        // and one after -i (the encoder). We find -i first then search after it.
-        var video = TranscodeVideoTracks.FirstOrDefault();
-        if (video != null)
-        {
-            var inputIndex = Array.IndexOf(tokens, "-i");
-            if (inputIndex >= 0)
-            {
-                for (int i = inputIndex + 1; i < tokens.Length - 1; i++)
-                {
-                    if (tokens[i] == "-c:v")
-                    {
-                        video.OutputFormat = tokens[i + 1].Equals(
-                            "hevc_nvenc", StringComparison.OrdinalIgnoreCase)
-                            ? "hevc (default)"
-                            : "h.264";
-                        break;
-                    }
-                }
-            }
-
-            var presetIndex = Array.IndexOf(tokens, "-preset");
-            if (presetIndex >= 0 && presetIndex + 1 < tokens.Length)
-                video.Preset = tokens[presetIndex + 1];
-        }
-
-        // ── Audio: Format, BitRate, Width, and sub-row restore ────────
-        // Scan for -map 0:a:N, -c:a:N, -b:a:N, and -ac:a:N tokens.
-        // mapSourceIndexes records the source audio index for each output
-        // slot in order — used below to detect and restore derived sub-rows.
-        var audioFormats      = new Dictionary<int, string>();
-        var audioBitrates     = new Dictionary<int, string>();
-        var audioWidths       = new Dictionary<int, string>();
-        var mapSourceIndexes  = new List<int>();   // source index per output slot
-
-        for (int i = 0; i < tokens.Length - 1; i++)
-        {
-            // -map 0:a:N  — record source index for this output slot
-            if (tokens[i] == "-map" &&
-                tokens[i + 1].StartsWith("0:a:") &&
-                int.TryParse(tokens[i + 1].Substring(4), out var mapIdx))
-            {
-                mapSourceIndexes.Add(mapIdx);
-            }
-
-            // -c:a:N <codec>
-            if (tokens[i].StartsWith("-c:a:") &&
-                int.TryParse(tokens[i].Substring(5), out var caIdx))
-            {
-                audioFormats[caIdx] = tokens[i + 1].Equals(
-                    "copy", StringComparison.OrdinalIgnoreCase)
-                    ? "Keep"
-                    : tokens[i + 1];
-            }
-
-            // -b:a:N <value>  e.g. "640k"
-            if (tokens[i].StartsWith("-b:a:") &&
-                int.TryParse(tokens[i].Substring(5), out var baIdx))
-            {
-                audioBitrates[baIdx] = tokens[i + 1].TrimEnd('k', 'K');
-            }
-
-            // -ac:a:N <count>  — channel count set by Width selection
-            // 2 → Stereo, 6 → 5.1. Any other value is left as "Keep".
-            if (tokens[i].StartsWith("-ac:a:") &&
-                int.TryParse(tokens[i].Substring(6), out var acIdx))
-            {
-                audioWidths[acIdx] = tokens[i + 1] switch
-                {
-                    "2" => "Stereo",
-                    "6" => "5.1",
-                    _   => "Keep"
-                };
-            }
-        }
-
-        // ── Sub-row restore and track state apply ─────────────────────
-        // Rebuild the same sourceIndexMap CommandBuilder uses so we can
-        // reverse-map a saved source audio index back to its parent track.
-        // e.g. sourceIndexMap[OriginalTrackIndex] = audio-relative index
-        var sourceIndexMap = new Dictionary<int, int>();
-        int audioRelIdx = 0;
-        foreach (var t in TranscodeAudioTracks.Where(t => !t.IsSubRow))
-            sourceIndexMap[t.OriginalTrackIndex] = audioRelIdx++;
-
-        // Invert the map: audio-relative index → parent TranscodeAudioTrack
-        var indexToParent = sourceIndexMap
-            .ToDictionary(kv => kv.Value,
-                          kv => TranscodeAudioTracks.First(
-                              t => !t.IsSubRow && t.OriginalTrackIndex == kv.Key));
-
-        // Track which lossless parents had a sub-row synthesised so we can
-        // deselect them at the end if they never appeared as a copy slot.
-        var parentsWithSubRows  = new HashSet<TranscodeAudioTrack>();
-        var parentsAlsoSelected = new HashSet<TranscodeAudioTrack>();
-
-        // Walk each output slot in the saved command.
-        // The format token (copy vs encode) drives every decision:
-        //
-        //   Non-lossless parent, any format  → apply Format/BitRate/Width directly
-        //   Lossless parent, format = Keep   → parent was selected; set IsSelected,
-        //                                      restore Format explicitly to Keep
-        //   Lossless parent, format = encode → derive a sub-row with that
-        //                                      Format/BitRate/Width; parent selection
-        //                                      determined after the loop
-        for (int outIdx = 0; outIdx < mapSourceIndexes.Count; outIdx++)
-        {
-            var srcIdx = mapSourceIndexes[outIdx];
-
-            if (!indexToParent.TryGetValue(srcIdx, out var parent)) continue;
-
-            var fmt    = audioFormats.TryGetValue(outIdx, out var f) ? f : "Keep";
-            var isKeep = fmt.Equals("Keep", StringComparison.OrdinalIgnoreCase);
-
-            if (!parent.IsLossless)
-            {
-                // Normal (non-lossless) track — apply settings directly.
-                parent.Format = fmt;
-
-                if (audioBitrates.TryGetValue(outIdx, out var br))
-                    parent.BitRate = br;
-
-                // Restore Width after Format so AvailableWidths is already
-                // populated with the correct options when Width is set.
-                if (audioWidths.TryGetValue(outIdx, out var w))
-                    parent.Width = w;
-            }
-            else if (isKeep)
-            {
-                // Lossless parent mapped as copy — it was selected.
-                // Set explicitly rather than relying on the default.
-                parent.IsSelected = true;
-                parent.Format     = "Keep";
-                parentsAlsoSelected.Add(parent);
+                if (FileSettings.Read<TranscodeSettings>(path) is not { } record) return;
+                missing = FileSettings.ApplyTranscode(
+                    record, TranscodeVideoTracks.FirstOrDefault(), TranscodeAudioTracks, TranscodeSubtitleTracks);
+                problem = FileSettings.VendorProblem(record);
+                ShowSettingsDifferences(record);
             }
             else
             {
-                // Lossless parent with an encode format — this is a derived
-                // sub-row. Synthesise it and insert after the parent.
-                var subRow = new TranscodeAudioTrack
-                {
-                    OriginalTrackIndex = parent.OriginalTrackIndex,
-                    IsSubRow           = true,
-                    IsLossless         = false,
-                    ParentTrackIndex   = parent.OriginalTrackIndex,
-                    SourceChannels     = parent.SourceChannels,
-                    SourceBitRateKbps  = 0,   // lossless source — no bitrate ceiling
-                    IsSelected         = true,
-                    TrackInfo          = $"  \u21b3 derived from {parent.TrackInfo}",
-                    Format             = fmt,
-                    Width              = audioWidths.TryGetValue(outIdx, out var w) ? w : "Keep",
-                    BitRate            = audioBitrates.TryGetValue(outIdx, out var br) ? br : AppSettings.Instance.SubRowDefaultBitRate
-                };
-
-                // Insert immediately after the last existing sub-row for this
-                // parent, or directly after the parent if it has none yet.
-                var parentIdx = TranscodeAudioTracks.IndexOf(parent);
-                var insertAt  = parentIdx + 1;
-                while (insertAt < TranscodeAudioTracks.Count &&
-                       TranscodeAudioTracks[insertAt].IsSubRow &&
-                       TranscodeAudioTracks[insertAt].ParentTrackIndex == parent.OriginalTrackIndex)
-                {
-                    insertAt++;
-                }
-
-                TranscodeAudioTracks.Insert(insertAt, subRow);
-                parentsWithSubRows.Add(parent);
+                if (FileSettings.Read<RemuxSettings>(path) is not { } record) return;
+                missing = FileSettings.ApplyRemux(record, RemuxAudioTracks, RemuxSubtitleTracks);
             }
         }
-
-        // Deselect lossless parents whose only appearance in the saved command
-        // was as a sub-row source — i.e. they never had a copy slot.
-        foreach (var parent in parentsWithSubRows)
-            if (!parentsAlsoSelected.Contains(parent))
-                parent.IsSelected = false;
-
-        // ── Subtitle: Burn restore ────────────────────────────────────
-        // TranscodeSubtitleTrack has no IsSelected — subtitle inclusion is
-        // determined by the command (burned or mapped). We only need to
-        // restore the Burn checkbox state here.
-        //
-        // Burn detection: the burned track appears as [0:s:N] inside
-        // filter_complex — it is NOT mapped via -map 0:s:N in the output.
-        //
-        // Note: command.Split(' ') collapses the whole quoted
-        // -filter_complex value into one token that starts with "[0:v]…,
-        // so a StartsWith("[0:s:") scan never matches. We instead regex
-        // the raw command string. This is unambiguous — bracketed
-        // [0:s:N] only ever appears inside filter_complex; mapped
-        // subtitle tracks use the un-bracketed form -map 0:s:N.
-        int savedBurnIndex = -1;
-        var burnMatch = System.Text.RegularExpressions.Regex.Match(
-            command, @"\[0:s:(\d+)\]");
-        if (burnMatch.Success &&
-            int.TryParse(burnMatch.Groups[1].Value, out var burnIdx))
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            savedBurnIndex = burnIdx;
+            MarkSettingsProblem(leaf, $"The settings file could not be read: {ex.Message}");
+            return;
         }
 
-        for (int i = 0; i < TranscodeSubtitleTracks.Count; i++)
-            TranscodeSubtitleTracks[i].Burn = (i == savedBurnIndex);
+        if (missing.Count > 0)
+        {
+            var text = "The saved settings name tracks this file doesn't have:\n" +
+                       string.Join("\n", missing) +
+                       "\n\nThe tracks that match were applied. Save the settings again to run it.";
+            problem = problem == null ? text : problem + "\n\n" + text;
+            MessageBox.Show(this, text, "Settings Don't Match", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
 
-        // ── Settings mismatch detection ───────────────────────────────
-        // Compare the saved command against current app preferences.
-        // DoVi streams are exempt — preset and quality flags don't apply
-        // to the copy-only path.
+        MarkSettingsProblem(leaf, problem);
+    }
+
+    // Colours a file by its settings: red with the reason as its tooltip
+    // when they can't be used as they stand, green when it has settings,
+    // plain when it has none.
+    private static void MarkSettingsProblem(FileLeafNode leaf, string? problem)
+    {
+        leaf.SettingsProblem = problem ?? "";
+        leaf.Background = problem != null ? SettingsProblemBrush
+                        : leaf.HasSettings ? System.Windows.Media.Brushes.Green
+                        : System.Windows.Media.Brushes.Transparent;
+    }
+
+    private static readonly System.Windows.Media.Brush SettingsProblemBrush =
+        new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE5, 0x39, 0x35));
+
+    // ── Settings mismatch detection ───────────────────────────────────
+    // Compares a Transcode record with Preferences: the Preset field turns
+    // amber when the saved preset differs from the default, and the Warning
+    // column appears when the saved quality flags differ from the active
+    // vendor's flags (compared as "-flag value" pairs, in any order).
+    // DoVi streams are exempt — preset and quality flags don't apply to the
+    // copy-only path.
+    private void ShowSettingsDifferences(TranscodeSettings record)
+    {
+        var video = TranscodeVideoTracks.FirstOrDefault();
         if (video != null && !video.HasDoVi)
         {
-            // Preset mismatch: saved preset vs current default
             var defaultPreset = AppSettings.Instance.DefaultPreset ?? "";
             video.PresetMismatch = !string.IsNullOrWhiteSpace(defaultPreset) &&
                 !video.Preset.Equals(defaultPreset, StringComparison.OrdinalIgnoreCase);
 
-            // Quality flags mismatch: parse app flags into "-flag value" pairs
-            // and check each pair exists as a substring in the saved command.
-            // e.g. ["-cq 19", "-spatial-aq 1", "-aq-strength 10"]
-            var appFlags = AppSettings.Instance.NvencQualityFlags ?? "";
-            video.QualityFlagsMismatch = false;
-
-            if (!string.IsNullOrWhiteSpace(appFlags))
-            {
-                var flagPairs = ParseFlagPairs(appFlags);
-                var commandLower = command.ToLowerInvariant();
-                foreach (var pair in flagPairs)
-                {
-                    if (!commandLower.Contains(pair.ToLowerInvariant()))
-                    {
-                        video.QualityFlagsMismatch = true;
-                        break;
-                    }
-                }
-            }
+            video.QualityFlagsMismatch = !ParseFlagPairs(record.QualityFlags)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+                .SetEquals(ParseFlagPairs(FileSettings.CurrentQualityFlags()));
         }
 
         RefreshVideoWarningColumn();
@@ -1708,39 +1611,6 @@ public partial class MainWindow : Window
         {
             gv.Columns.Remove(existing);
         }
-    }
-
-    // Parses a track index list from a command string.
-    // e.g. given "--audio-tracks 1,3,2" returns [1, 3, 2]
-    // Returns an empty list if the flag is not found.
-    private static List<int> ParseTrackIndexes(string command, string flag)
-    {
-        var result = new List<int>();
-
-        var pos = command.IndexOf(flag, StringComparison.OrdinalIgnoreCase);
-        if (pos < 0) return result;
-
-        // Move past the flag name to the value
-        var valueStart = pos + flag.Length;
-
-        // Skip any whitespace between the flag and the value
-        while (valueStart < command.Length && command[valueStart] == ' ')
-            valueStart++;
-
-        // Read characters until we hit a space or end of string
-        var valueEnd = valueStart;
-        while (valueEnd < command.Length && command[valueEnd] != ' ')
-            valueEnd++;
-
-        var value = command.Substring(valueStart, valueEnd - valueStart);
-
-        foreach (var part in value.Split(','))
-        {
-            if (int.TryParse(part.Trim(), out var idx))
-                result.Add(idx);
-        }
-
-        return result;
     }
 
     private void ClearTrackTables()
@@ -1964,11 +1834,11 @@ public partial class MainWindow : Window
     }
 
     // ── Bottom button handlers ───────────────────────────────────────
-    private void OpenInMPV_Click(object sender, RoutedEventArgs e)
+    private void Play_Click(object sender, RoutedEventArgs e)
     {
         var path = GetSelectedFilePath();
         if (path == null) return;
-        TryLaunch(AppSettings.Instance.MPV_Path, path);
+        PlayWindow.Play(this, path);
     }
 
     private void OpenInSubtitleEdit_Click(object sender, RoutedEventArgs e)
@@ -2120,23 +1990,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        // ── Rename matching .txt settings files ───────────────────────
+        // ── Rename matching settings records ──────────────────────────
         // Check both Remux and Transcode settings folders regardless of
         // current mode — the file may have settings saved in both.
-        var oldTxtName = oldNameNoExt + ".txt";
-        var newTxtName = Path.GetFileNameWithoutExtension(newFileName) + ".txt";
+        var oldRecordName = oldNameNoExt + FileSettings.Extension;
+        var newRecordName = Path.GetFileNameWithoutExtension(newFileName) + FileSettings.Extension;
 
         foreach (var modeFolder in new[] { "Remux", "Transcode" })
         {
             var settingsDir = Path.Combine(_inputDirectory, modeFolder, _selectedMovieFolder);
-            var oldTxtPath  = Path.Combine(settingsDir, oldTxtName);
-            var newTxtPath  = Path.Combine(settingsDir, newTxtName);
+            var oldRecordPath  = Path.Combine(settingsDir, oldRecordName);
+            var newRecordPath  = Path.Combine(settingsDir, newRecordName);
 
-            if (File.Exists(oldTxtPath))
+            if (File.Exists(oldRecordPath))
             {
                 try
                 {
-                    File.Move(oldTxtPath, newTxtPath);
+                    File.Move(oldRecordPath, newRecordPath);
                 }
                 catch (Exception ex)
                 {
@@ -2313,10 +2183,7 @@ public partial class MainWindow : Window
             var video = probe.RemuxVideo.FirstOrDefault();
             if (video == null) return;
 
-            var resParts = video.Resolution.Split('x');
-            if (resParts.Length < 2 || !int.TryParse(resParts[1], out var height)) return;
-
-            var label = DeriveResolutionLabel(height);
+            var label = DeriveResolutionLabel(video.Resolution);
             if (string.IsNullOrEmpty(label)) return;
 
             var nameNoExt    = Path.GetFileNameWithoutExtension(leaf.FileName);
@@ -2350,7 +2217,7 @@ public partial class MainWindow : Window
     }
 
     // ── Right-click Delete Settings File (file leaf context menu) ────
-    // Deletes the .txt settings file for the current mode (Remux or Transcode).
+    // Deletes the settings record for the current mode (Remux or Transcode).
     // Prompts for confirmation first. Clears the green leaf background and
     // disables View Command after a successful delete.
     private void DeleteSettingsFile_Click(object sender, RoutedEventArgs e)
@@ -2369,10 +2236,9 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(_inputDirectory) ||
             string.IsNullOrWhiteSpace(_selectedMovieFolder)) return;
 
-        var modeFolder   = _isTranscodeMode ? "Transcode" : "Remux";
         var nameNoExt    = Path.GetFileNameWithoutExtension(leaf.FileName);
-        var settingsPath = Path.Combine(_inputDirectory, modeFolder,
-                               _selectedMovieFolder, nameNoExt + ".txt");
+        var settingsPath = FileSettings.PathFor(_inputDirectory, _isTranscodeMode,
+                                                _selectedMovieFolder, leaf.FileName);
 
         if (!File.Exists(settingsPath))
         {
@@ -2390,8 +2256,9 @@ public partial class MainWindow : Window
         try
         {
             File.Delete(settingsPath);
-            // Clear the green highlight — no settings file any more.
-            leaf.Background = System.Windows.Media.Brushes.Transparent;
+            // Clear the green (or red) highlight — no settings any more.
+            leaf.HasSettings = false;
+            MarkSettingsProblem(leaf, null);
             // Disable View Command — no settings file to view.
             if (!_isTranscodeMode)
                 ViewRemuxCommandBtn.IsEnabled = false;
@@ -2622,10 +2489,11 @@ public partial class MainWindow : Window
         return result;
     }
 
+    // Saves the file's choices as its settings record (FileSettings). No
+    // command and no paths are saved: the command is built each time the
+    // file runs, so an Output Directory isn't needed to save.
     private void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
-        // ── Validate prerequisites ────────────────────────────────────
-        // Must have a file selected, an output directory, and an input directory.
         if (FileTree.SelectedItem is not FileLeafNode leaf)
         {
             MessageBox.Show("No file selected. Please select a file from the tree.",
@@ -2633,61 +2501,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(OutputDirectoryBox.Text))
+        if (ChoicesProblem() is { } problem)
         {
-            MessageBox.Show("No output directory chosen. Save cancelled.",
-                "Save Cancelled", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(problem, "Save Cancelled", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
-        // ── Build the command string ──────────────────────────────────
-        string command;
-        try
-        {
-            if (_isTranscodeMode)
-            {
-                command = CommandBuilder.BuildTranscodeCommand(
-                    OutputDirectoryBox.Text,
-                    _selectedMovieFolder,
-                    leaf.FileName,
-                    _inputDirectory,
-                    TranscodeVideoTracks,
-                    TranscodeAudioTracks,
-                    TranscodeSubtitleTracks);
-            }
-            else
-            {
-                command = CommandBuilder.BuildRemuxCommand(
-                    OutputDirectoryBox.Text,
-                    _selectedMovieFolder,
-                    leaf.FileName,
-                    _inputDirectory,
-                    RemuxAudioTracks,
-                    RemuxSubtitleTracks);
-            }
-        }
-        catch (InvalidOperationException ex)
-        {
-            // e.g. no audio tracks selected
-            MessageBox.Show(ex.Message, "Save Cancelled",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        // ── Build the settings file path ──────────────────────────────
         // Mirrors the input folder structure under a "Remux" or "Transcode"
-        // subfolder in the input directory.
-        // e.g. H:\Video\Remux\Casino Royale (2006)\Casino Royale (2006).txt
-        //
-        // For extras (leaf nodes with a GroupKey), the filename includes the
-        // category suffix, matching the original app's behaviour.
-        // e.g. "Gettler Raises Bond's Suspicions-deleted.txt"
-        var modeFolder   = _isTranscodeMode ? "Transcode" : "Remux";
-        var nameNoExt    = Path.GetFileNameWithoutExtension(leaf.FileName);
-        var settingsDir  = Path.Combine(_inputDirectory, modeFolder, _selectedMovieFolder);
-        var settingsFile = Path.Combine(settingsDir, nameNoExt + ".txt");
+        // subfolder in the input directory, named after the file
+        // (category suffix included for extras).
+        // e.g. H:\Video\Remux\Casino Royale (2006)\Casino Royale (2006).json
+        var modeFolder   = FileSettings.ModeFolder(_isTranscodeMode);
+        var settingsFile = FileSettings.PathFor(_inputDirectory, _isTranscodeMode,
+                                                _selectedMovieFolder, leaf.FileName);
 
-        // ── Confirm overwrite if file already exists ──────────────────
         if (File.Exists(settingsFile))
         {
             var result = MessageBox.Show(
@@ -2699,45 +2526,60 @@ public partial class MainWindow : Window
             if (result != MessageBoxResult.Yes) return;
         }
 
-        // ── Write the file ────────────────────────────────────────────
         try
         {
-            // Create the folder structure if it doesn't exist yet.
-            // CreateDirectory does nothing if the folder already exists.
-            Directory.CreateDirectory(settingsDir);
-
-            // Write the command as UTF-8 text.
-            // File.WriteAllText handles creating or overwriting the file.
-            File.WriteAllText(settingsFile, command, System.Text.Encoding.UTF8);
-
-            // Update the TreeView node to green to show settings exist.
-            // This matches the original app's visual feedback.
-            leaf.Background = System.Windows.Media.Brushes.Green;
-
-            // A settings file now exists — enable the Remux View Command button.
-            if (!_isTranscodeMode)
-                ViewRemuxCommandBtn.IsEnabled = true;
+            if (_isTranscodeMode)
+                FileSettings.Write(settingsFile, FileSettings.FromTranscode(
+                    TranscodeVideoTracks.FirstOrDefault(), TranscodeAudioTracks, TranscodeSubtitleTracks));
+            else
+                FileSettings.Write(settingsFile, FileSettings.FromRemux(RemuxAudioTracks, RemuxSubtitleTracks));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             MessageBox.Show($"Could not save settings file:\n{ex.Message}",
                 "Save Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        // Saved settings are current, so any problem the old ones had is gone.
+        leaf.HasSettings = true;
+        MarkSettingsProblem(leaf, null);
+        if (_isTranscodeMode)
+        {
+            if (TranscodeVideoTracks.FirstOrDefault() is { } video)
+                video.QualityFlagsMismatch = false;
+            RefreshVideoWarningColumn();
+        }
+        else
+        {
+            ViewRemuxCommandBtn.IsEnabled = true;
         }
     }
 
+    // Why the on-screen choices can't be saved or run, or null.
+    private string? ChoicesProblem()
+    {
+        if (!_isTranscodeMode)
+            return RemuxAudioTracks.Any(t => t.IsSelected)
+                ? null
+                : "No audio tracks selected. Please select at least one audio track.";
+
+        if (TranscodeAudioTracks.Count == 0)
+            return "No audio tracks found. The source file may be invalid.";
+        return TranscodeAudioTracks.Any(t => t.IsSelected)
+            ? null
+            : "No audio tracks are selected. Please select at least one audio track.";
+    }
+
     // ── View Command ──────────────────────────────────────────────────
-    // Remux: reads the saved .txt settings file (button is disabled when
-    //        no file exists, so we can assume it's there).
-    // Transcode: reads the saved .txt file if one exists, otherwise
-    //            builds the command from current UI state.
+    // Shows the command built from the on-screen choices, as saving them
+    // and running would give (the Output Directory box stands in for the
+    // run's Output). When the file has saved settings and the on-screen
+    // choices differ from them, an amber warning says so.
     private void ViewCommand_Click(object sender, RoutedEventArgs e)
     {
         if (FileTree.SelectedItem is not FileLeafNode leaf) return;
 
-        // ── Always build from current UI state ────────────────────────
-        // View Command always shows what would be generated right now.
-        // Blocking conditions (no output directory, no audio selected)
-        // fire normally — same UX as Save Transcode Settings.
         if (string.IsNullOrWhiteSpace(OutputDirectoryBox.Text))
         {
             MessageBox.Show("No output directory chosen.",
@@ -2745,17 +2587,17 @@ public partial class MainWindow : Window
             return;
         }
 
+        var inputFile  = Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.FileName);
+        var outputFile = Path.Combine(OutputDirectoryBox.Text, _selectedMovieFolder, leaf.FileName);
+
         string command;
         try
         {
             command = _isTranscodeMode
                 ? CommandBuilder.BuildTranscodeCommand(
-                    OutputDirectoryBox.Text, _selectedMovieFolder, leaf.FileName,
-                    _inputDirectory, TranscodeVideoTracks, TranscodeAudioTracks,
-                    TranscodeSubtitleTracks)
+                    outputFile, inputFile, TranscodeVideoTracks, TranscodeAudioTracks, TranscodeSubtitleTracks)
                 : CommandBuilder.BuildRemuxCommand(
-                    OutputDirectoryBox.Text, _selectedMovieFolder, leaf.FileName,
-                    _inputDirectory, RemuxAudioTracks, RemuxSubtitleTracks);
+                    outputFile, inputFile, RemuxAudioTracks, RemuxSubtitleTracks);
         }
         catch (InvalidOperationException ex)
         {
@@ -2764,24 +2606,35 @@ public partial class MainWindow : Window
             return;
         }
 
-        // ── Compare to saved settings file if one exists ──────────────
-        // If the current command differs from what's saved, warn the user
-        // so they know the saved file is out of date.
-        var showStaleWarning = false;
-        var modeFolder   = _isTranscodeMode ? "Transcode" : "Remux";
-        var nameNoExt    = Path.GetFileNameWithoutExtension(leaf.FileName);
-        var settingsFile = Path.Combine(_inputDirectory, modeFolder,
-                               _selectedMovieFolder, nameNoExt + ".txt");
+        ShowCommandPreview(command, leaf.FileName, ChoicesDifferFromSaved(leaf));
+    }
 
-        if (File.Exists(settingsFile))
+    // True when the file has saved settings and the on-screen choices
+    // differ from them. The GPU vendor and quality flags are left out: they
+    // aren't chosen on screen (the Warning column reports flags that differ
+    // from Preferences). A record that can't be read counts as differing.
+    private bool ChoicesDifferFromSaved(FileLeafNode leaf)
+    {
+        var path = FileSettings.PathFor(_inputDirectory, _isTranscodeMode, _selectedMovieFolder, leaf.FileName);
+        try
         {
-            var savedCommand = File.ReadAllText(settingsFile, System.Text.Encoding.UTF8);
-            showStaleWarning = !string.Equals(
-                command.Trim(), savedCommand.Trim(),
-                StringComparison.Ordinal);
-        }
+            if (_isTranscodeMode)
+            {
+                if (FileSettings.Read<TranscodeSettings>(path) is not { } saved) return false;
+                var current = FileSettings.FromTranscode(
+                    TranscodeVideoTracks.FirstOrDefault(), TranscodeAudioTracks, TranscodeSubtitleTracks);
+                current.GpuVendor    = saved.GpuVendor;
+                current.QualityFlags = saved.QualityFlags;
+                return !FileSettings.SameChoices(current, saved);
+            }
 
-        ShowCommandPreview(command, leaf.FileName, showStaleWarning);
+            return FileSettings.Read<RemuxSettings>(path) is { } savedRemux &&
+                   !FileSettings.SameChoices(FileSettings.FromRemux(RemuxAudioTracks, RemuxSubtitleTracks), savedRemux);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return true;
+        }
     }
 
     // Opens a small owned window showing the full command string in a
@@ -2820,8 +2673,8 @@ public partial class MainWindow : Window
             var warning = new TextBlock
             {
                 Text         = "⚠ The current selections differ from the saved settings file. " +
-                               "This command shows what will be executed. " +
-                               "Use Save Transcode Settings to update it.",
+                               "This command shows the current selections. " +
+                               "Save the settings to update them.",
                 TextWrapping = TextWrapping.Wrap,
                 Foreground   = new System.Windows.Media.SolidColorBrush(
                                    System.Windows.Media.Color.FromRgb(0xFF, 0xC1, 0x07)),
@@ -2891,24 +2744,28 @@ public partial class MainWindow : Window
         return Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.FileName);
     }
 
-    // ── Preferences / startup ────────────────────────────────────────
-    private void ValidatePathsOnStartup()
-    {
-        if (!AppSettings.Instance.AllPathsSet())
-        {
-            MessageBox.Show(
-                "Please set all tool paths before continuing.",
-                "Application Paths Missing",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            OpenPreferences();
-        }
-    }
-
-    private void OpenPreferences()
+    // ── Preferences ──────────────────────────────────────────────────
+    // Internal: ToolPaths opens it when a mode's tools are missing.
+    internal void OpenPreferences()
     {
         var prefs = new UserPreferences { Owner = this };
         prefs.ShowDialog();
+
+        UpdateSubtitleEditButton();
+
+        // A raised Discs ripped at once starts discs queued behind the old limit.
+        RipContent.StartQueuedRips();
+    }
+
+    // Subtitle Edit is optional: without it its button is greyed, with a
+    // tooltip saying why.
+    private void UpdateSubtitleEditButton()
+    {
+        var path = AppSettings.Instance.SubtitleEdit_Path;
+        OpenInSubtitleEditBtn.IsEnabled = ToolPaths.Found(path);
+        OpenInSubtitleEditBtn.ToolTip   = OpenInSubtitleEditBtn.IsEnabled ? null
+            : string.IsNullOrWhiteSpace(path) ? "Subtitle Edit isn't set up. Set its path in Preferences → Tool Paths."
+            : $"Subtitle Edit was not found at {path}. Check its path in Preferences → Tool Paths.";
     }
 
     // ── Menu handlers ────────────────────────────────────────────────
@@ -2916,6 +2773,12 @@ public partial class MainWindow : Window
 
     private void ClearInputHistory_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == UserMode.Rip)
+        {
+            RipContent.ClearBackupHistory();
+            return;
+        }
+
         var result = MessageBox.Show(
             "Clear the input directory history?",
             "Clear Input History",
@@ -2929,8 +2792,16 @@ public partial class MainWindow : Window
         RefreshHistoryDropdowns();
     }
 
+    // In Rip mode this clears Rip's Output history, which is the list
+    // Remux's Input uses (RipView.ClearOutputHistory).
     private void ClearOutputHistory_Click(object sender, RoutedEventArgs e)
     {
+        if (_mode == UserMode.Rip)
+        {
+            RipContent.ClearOutputHistory();
+            return;
+        }
+
         var result = MessageBox.Show(
             "Clear the output directory history?",
             "Clear Output History",
@@ -2946,13 +2817,44 @@ public partial class MainWindow : Window
 
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
 
-    private void About_Click(object sender, RoutedEventArgs e)
-    {
-        MessageBox.Show("Transcode Tools\nModern WPF Edition", "About",
-            MessageBoxButton.OK, MessageBoxImage.Information);
-    }
+    // The lookup sources' credits are required by their terms (AboutDialog).
+    private void About_Click(object sender, RoutedEventArgs e) => AboutDialog.Show(this);
 
     private void Preferences_Click(object sender, RoutedEventArgs e) => OpenPreferences();
+
+    // Window menu (Rip mode): one Show Output item per disc with output,
+    // listed afresh each time the menu opens (group M).
+    private void WindowMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, WindowMenu)) return;
+        WindowMenu.Items.Clear();
+        var sources = RipContent.OutputSources();
+        if (sources.Count == 0)
+        {
+            WindowMenu.Items.Add(new MenuItem { Header = "No output yet", IsEnabled = false });
+            return;
+        }
+        foreach (var output in sources)
+        {
+            var item = new MenuItem { Header = $"Output - {output.Name}" };
+            item.Click += (_, _) => RipContent.ShowOutput(output);
+            WindowMenu.Items.Add(item);
+        }
+    }
+
+    // Help -> User Guide: the wiki on GitHub, in the browser (Andy, 2026-12-04).
+    private void UserGuide_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(WebLink.UserGuide) { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            MessageBox.Show(this, $"The user guide could not be opened:\n{ex.Message}\n\n{WebLink.UserGuide}",
+                "User Guide", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     private void Run_Click(object sender, RoutedEventArgs e)
     {
@@ -2968,6 +2870,8 @@ public partial class MainWindow : Window
                 "No Output Directory", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+
+        if (!ToolPaths.Ready(this, _mode)) return;
 
         var runWindow = new RunRemux(_inputDirectory, OutputDirectoryBox.Text, _isTranscodeMode);
         runWindow.Owner = this;
@@ -2995,37 +2899,9 @@ public partial class MainWindow : Window
         if (sender is not FrameworkElement fe || fe.Tag is not TranscodeAudioTrack parent)
             return;
 
-        var subRow = new TranscodeAudioTrack
-        {
-            OriginalTrackIndex = parent.OriginalTrackIndex,
-            IsSubRow           = true,
-            IsLossless         = false,
-            ParentTrackIndex   = parent.OriginalTrackIndex,
-            // Sub-rows inherit source channel count and bitrate from the lossless
-            // parent so AvailableWidths and AvailableBitRates work correctly.
-            // Lossless parents have SourceBitRateKbps = 0, which means uncapped —
-            // correct, since we are encoding from a lossless source.
-            SourceChannels     = parent.SourceChannels,
-            SourceBitRateKbps  = 0,   // lossless source — no bitrate ceiling
-            IsSelected         = true,
-            TrackInfo          = $"  ↳ derived from {parent.TrackInfo}",
-            Format             = "eac3",
-            Width              = "Keep",
-            BitRate            = AppSettings.Instance.SubRowDefaultBitRate
-        };
-
-        // Insert immediately after the last existing sub-row for this parent,
-        // or directly after the parent if it has none yet.
-        var parentIdx = TranscodeAudioTracks.IndexOf(parent);
-        var insertAt  = parentIdx + 1;
-        while (insertAt < TranscodeAudioTracks.Count &&
-               TranscodeAudioTracks[insertAt].IsSubRow &&
-               TranscodeAudioTracks[insertAt].ParentTrackIndex == parent.OriginalTrackIndex)
-        {
-            insertAt++;
-        }
-
-        TranscodeAudioTracks.Insert(insertAt, subRow);
+        // Defaults to eac3 at the Preferences sub-row bitrate; both changeable.
+        var subRow = FileSettings.NewSubRow(parent, "eac3", "Keep", AppSettings.Instance.SubRowDefaultBitRate);
+        FileSettings.InsertSubRow(TranscodeAudioTracks, parent, subRow);
     }
 
     // Called when the user clicks — on a sub-row.
@@ -3039,7 +2915,7 @@ public partial class MainWindow : Window
     }
 
     // ── Helpers ──────────────────────────────────────────────────────
-    private static void TryLaunch(string exe, string arg)
+    internal static void TryLaunch(string exe, string arg)
     {
         try
         {

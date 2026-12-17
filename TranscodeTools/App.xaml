@@ -8,6 +8,8 @@
                 <!-- LightTheme loaded first as design-time fallback; App.xaml.cs swaps it at runtime -->
                 <ResourceDictionary Source="Themes/LightTheme.xaml"/>
                 <ResourceDictionary Source="Themes/ThemeResources.xaml"/>
+                <!-- TMDB's logo, required by its API terms (Logos.xaml) -->
+                <ResourceDictionary Source="Themes/Logos.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

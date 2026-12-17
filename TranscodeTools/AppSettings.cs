@@ -10,12 +10,16 @@
 //
 // We use a simple JSON file approach here which is more
 // modern and portable than the old .settings XML format.
-// The settings file is saved in the user's AppData folder.
+// The settings file is saved beside the exe (App.DataFolder), since
+// the app is portable.
 // ============================================================
 
 using System.IO;
+using System.Reflection;
 using System.Text.Json;          // Built-in JSON support in .NET 8
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace TranscodeTools;
 
@@ -39,13 +43,11 @@ public sealed class AppSettings
     //   Equivalent to: If _instance Is Nothing Then _instance = Load()
 
     // ── File path ────────────────────────────────────────────────────
-    // Where we store the settings JSON file on disk.
-    // Environment.GetFolderPath gets the user's AppData\Roaming folder.
-    // Path.Combine safely joins path segments with the right separator.
-    private static string SettingsPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "TranscodeTools",
-        "settings.json");
+    // Where we store the settings JSON file on disk: beside the exe
+    // (App.DataFolder; group M, the app is portable). A settings.json left
+    // in AppData\Roaming by an older version is not read; the update notes
+    // say to delete it.
+    private static string SettingsPath => Path.Combine(App.DataFolder, "settings.json");
 
     // ── Tool path settings ───────────────────────────────────────────
     // Each property maps directly to a My.Settings entry from the
@@ -53,34 +55,35 @@ public sealed class AppSettings
     //
     // The { get; set; } syntax is an AUTO-PROPERTY — C# generates
     // the backing field automatically. Equivalent to:
-    //   Public Property MPV_Path As String = ""  in VB.NET
-    public string MPV_Path             { get; set; } = "";
+    //   Public Property SubtitleEdit_Path As String = ""  in VB.NET
     public string SubtitleEdit_Path    { get; set; } = "";
     public string FFmpeg_Path          { get; set; } = "";
     public string FFprobe_Path         { get; set; } = "";
-    public string MKVPropEdit_Path     { get; set; } = "";
     public string MKVMerge_Path        { get; set; } = "";
+
+    // MakeMKV's command-line program (makemkvcon64.exe), used by Rip mode.
+    // Each mode asks only for the tools it uses, when its work starts
+    // (ToolPaths).
+    public string MakeMKV_Path         { get; set; } = "";
 
     // ── Default/options strings ──────────────────────────────────────
     // These match the original My.Settings defaults exactly.
-    public string MKVMerge_Defaults       { get; set; } = "";
     public string MKVMerge_Options        { get; set; } = "--no-buttons --no-attachments";
     public string RoboCopy_Defaults       { get; set; } = "/is /njs /ndl /nc /ns";
 
     // ── Transcode behaviour ──────────────────────────────────────────
     // When true, files without a settings file in Transcode mode are
     // automatically built from defaults and run. When false, they are
-    // robocopied, requiring the user to explicitly save settings first.
+    // copied as they are (RunRemux.ProcessFileAsync).
     public bool AlwaysConvertToHevc { get; set; } = true;
 
     // ── GPU vendor selection ─────────────────────────────────────────
     // Controls which hardware acceleration pipeline CommandBuilder emits.
     // "NVIDIA" → CUDA/NVENC/CUVID (existing pipeline).
     // "Intel"  → QSV pipeline (Intel Quick Sync Video).
-    // Changing this does not invalidate saved settings files — the saved
-    // command is stored verbatim and is not rebuilt from the vendor setting.
-    // Only new builds (View Command / Save Settings / run without settings)
-    // pick up the active vendor.
+    // A file's settings record keeps the vendor and quality flags it was
+    // saved with (FileSettings); after this changes, a file saved for the
+    // other vendor won't run until its settings are saved again.
     public string GpuVendor { get; set; } = "NVIDIA";
 
     // ── NVENC defaults ───────────────────────────────────────────────
@@ -154,7 +157,7 @@ public sealed class AppSettings
     // is the useful one for remux troubleshooting. Applies to Remux only.
     //
     // FfmpegVerboseLogging: only active when WriteLogFiles is on. When
-    // true, ffmpeg runs at FfmpegLogLevel (without -stats) and all
+    // true, ffmpeg runs at FfmpegLogLevel and all
     // output goes to the log file; the Run window shows an
     // indeterminate progress bar. When false, ffmpeg runs with
     // -loglevel error -stats as normal and the log file captures the
@@ -162,18 +165,26 @@ public sealed class AppSettings
     //
     // FfmpegLogLevel: the -loglevel value used when
     // FfmpegVerboseLogging is on.
+    //
+    // RipVerboseLogging: only active when WriteLogFiles is on. Rip mode's
+    // logs (RipLog) then also keep MakeMKV's raw data lines, the player's
+    // Debug lines, and the disc's bd_debug.log and vlc.log. Rip mode writes
+    // its logs to <Backup>\Logs\<disc>\ when WriteLogFiles is on.
     public bool   WriteLogFiles        { get; set; } = false;
     public bool   MkvMergeVerbose      { get; set; } = false;
     public bool   FfmpegVerboseLogging { get; set; } = false;
     public string FfmpegLogLevel       { get; set; } = "verbose";
+    public bool   RipVerboseLogging    { get; set; } = false;
 
     // ── Auto-move completed folders ──────────────────────────────────
-    // When false (default), each output folder whose files all completed
-    // without errors is moved to <OutputDirectory>\Completed\<FolderName>
-    // at the end of a run. Set to true to disable this behaviour.
-    // Uses Directory.Move — fast but requires source and destination to be
-    // on the same drive.
+    // When false (default), the source files that ran without errors move to
+    // <Input>\Completed\<folder> once their folder is finished, and a finished
+    // disc's ISO to <Backup>\Completed. Set to true to disable this behaviour.
     public bool DisableMoveCompleted { get; set; } = false;
+
+    // When true, a folder with a failed or short file keeps its good files in
+    // Input too. Does nothing when DisableMoveCompleted is true.
+    public bool DisableMoveCompletedFiles { get; set; } = false;
 
     // ── Recent folder history ────────────────────────────────────────
     // Stores the most recently used input and output folder paths so the
@@ -181,12 +192,87 @@ public sealed class AppSettings
     // Both lists share a single max size setting.
     public List<string> RecentInputFolders  { get; set; } = new();
     public List<string> RecentOutputFolders { get; set; } = new();
+    // Rip mode's Backup folder history, its own list. Rip's Output shares
+    // RecentInputFolders, since the folder Rip writes to is the folder
+    // Remux reads. Shares the same max size.
+    public List<string> RecentRipBackupFolders { get; set; } = new();
     public int RecentFolderHistorySize      { get; set; } = 6;
 
-    // Prepends a path to the recent input/output list, deduplicates, and
-    // trims to RecentFolderHistorySize. Call after a successful selection.
-    public void AddRecentInput(string folder)  => AddRecent(RecentInputFolders,  folder);
-    public void AddRecentOutput(string folder) => AddRecent(RecentOutputFolders, folder);
+    // ── Rip mode window ──────────────────────────────────────────────
+    // Rip mode remembers its window size; Remux and Transcode always open
+    // at the size set in MainWindow.xaml. The default is taller than those
+    // so the player can fill the width with the title list below it.
+    // MainWindow shrinks it to fit the screen it is shown on.
+    public double RipWindowWidth  { get; set; } = 1000;
+    public double RipWindowHeight { get; set; } = 1150;
+
+    // The Plex extras types left out of the naming list's Type dropdown,
+    // by suffix ("trailer"). Main title is always offered. Set on the Rip
+    // tab of Preferences.
+    public List<string> RipHiddenExtraTypes { get; set; } = new();
+
+    // How many discs Rip Disc rips at once; one over this is queued until
+    // another finishes (RipQueue). Each disc rips its titles one at a time
+    // (Andy, 2026-12-01). Set on the Rip tab of Preferences.
+    public int RipDiscsAtOnce { get; set; } = 1;
+
+    // The lookup sources Rip mode's Find searches (Lookup.cs), in search
+    // order, each with whether it is ticked and the user's own key (TMDB's
+    // API Read Access Token, TheTVDB's API key). Each user brings their
+    // own keys; they are kept here in settings.json, never in the repo. Set
+    // on the Rip tab of Preferences (Andy, 2026-12-08). Every source is
+    // always listed once (EnsureSources). Saved by name ("Tmdb").
+    public List<LookupSourceSetting> LookupSources { get; set; } = new();
+
+    // TV shows whose discs hold episodes from more than one season (Looney
+    // Tunes' year-seasons, grouped by character): Preferences' "Discs that
+    // span multiple seasons" (Andy, 2026-12-08). Added and taken off by
+    // the box in Find's list, which comes up ticked for a show listed here;
+    // removed in Preferences. Keyed by source and id; the title and year
+    // are kept to show the entry without asking the source.
+    public List<MultiSeasonShow> MultiSeasonShows { get; set; } = new();
+
+    // Whether the show matched as `match` is on the list.
+    public bool SpansSeasons(MediaMatch match) =>
+        MultiSeasonShows.Any(s => s.Source == match.Source && s.Id == match.Id);
+
+    // Puts the show on the list or takes it off. True when that changed
+    // the list.
+    public bool SetSpansSeasons(MediaMatch match, bool spans)
+    {
+        if (spans == SpansSeasons(match)) return false;
+        if (spans)
+            MultiSeasonShows.Add(new MultiSeasonShow { Source = match.Source, Id = match.Id, Title = match.Title, Year = match.Year });
+        else
+            MultiSeasonShows.RemoveAll(s => s.Source == match.Source && s.Id == match.Id);
+        return true;
+    }
+
+    // The sources Find may search, in order: ticked and with a key.
+    public List<LookupSourceSetting> ActiveSources() =>
+        LookupSources.Where(s => s.Active && s.Key.Trim().Length > 0).ToList();
+
+    // Every source exactly once, in the saved order, any missing one added
+    // at the end unticked. A source not ticked or without a key is never
+    // active.
+    private void EnsureSources()
+    {
+        var kept = LookupSources
+            .Where(s => Enum.IsDefined(s.Source))
+            .GroupBy(s => s.Source)
+            .Select(g => g.First())
+            .ToList();
+        foreach (var source in Enum.GetValues<MatchSource>().Where(m => kept.All(s => s.Source != m)))
+            kept.Add(new LookupSourceSetting { Source = source });
+        LookupSources = kept;
+    }
+
+    // Prepends a path to one of the recent folder lists,
+    // deduplicates, and trims to RecentFolderHistorySize. Call after a
+    // successful selection.
+    public void AddRecentInput(string folder)     => AddRecent(RecentInputFolders,     folder);
+    public void AddRecentOutput(string folder)    => AddRecent(RecentOutputFolders,    folder);
+    public void AddRecentRipBackup(string folder) => AddRecent(RecentRipBackupFolders, folder);
 
     private void AddRecent(List<string> list, string folder)
     {
@@ -200,46 +286,171 @@ public sealed class AppSettings
             list.RemoveAt(list.Count - 1);
     }
 
+    // ── Damaged settings file ────────────────────────────────────────
+    // What Load could not read, for MainWindow to show once the window is
+    // up, then open Preferences to confirm or fix (Andy, 2026-11-27). Null
+    // when the file read cleanly or did not exist.
+    public static SettingsRecovery? Recovery { get; private set; }
+
+    private static readonly JsonSerializerOptions ReadOptions = new() { Converters = { new JsonStringEnumConverter() } };
+    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
+
+    // Save writes one setting per line, so a file cut off part way still
+    // holds whole lines: a single-line value (text, switch, number, null)...
+    private static readonly Regex ScalarLine = new(
+        @"^\s*""(?<name>\w+)"":\s*(?<value>""(?:[^""\\]|\\.)*""|true|false|null|-?\d+(?:\.\d+)?)\s*,?\s*$",
+        RegexOptions.Multiline | RegexOptions.Compiled);
+
+    // ...or a list, kept only when its closing bracket is there too.
+    private static readonly Regex ListBlock = new(
+        @"""(?<name>\w+)"":\s*(?<value>\[[^\[\]]*\])",
+        RegexOptions.Compiled);
+
     // Load() reads the JSON file from disk and deserialises it into
     // an AppSettings object. If the file doesn't exist yet (first run)
     // it returns a new AppSettings with all the default values above.
-    // "static" — called on the class, not an instance.
+    // A file that can't be read whole is recovered setting by setting
+    // (Recover), and kept aside as settings.json.bad-<date> so the next
+    // Save does not overwrite it.
     private static AppSettings Load()
     {
+        var settings = ReadFile();
+        settings.EnsureSources();
+        return settings;
+    }
+
+    private static AppSettings ReadFile()
+    {
+        if (!File.Exists(SettingsPath)) return new AppSettings();
+
+        string json;
         try
         {
-            if (File.Exists(SettingsPath))
-            {
-                var json = File.ReadAllText(SettingsPath);
-                // JsonSerializer.Deserialize converts JSON text back into
-                // a C# object. The ?? at the end means "if result is null,
-                // use a new AppSettings() instead".
-                return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
-            }
+            json = File.ReadAllText(SettingsPath);
         }
-        catch { /* If anything goes wrong, fall through to defaults */ }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Recovery = new SettingsRecovery(null, null, ex.Message);
+            return new AppSettings();
+        }
 
-        return new AppSettings();
+        json = ConvertOld(json);
+        try
+        {
+            return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+        }
+        catch (JsonException)
+        {
+            // Recovered below.
+        }
+
+        var settings  = new AppSettings();
+        var defaulted = Recover(json, settings);
+
+        var keptAs = $"{SettingsPath}.bad-{DateTime.Now:yyyyMMdd_HHmmss}";
+        string? problem = null;
+        try
+        {
+            File.Move(SettingsPath, keptAs);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            keptAs  = null;
+            problem = ex.Message;
+        }
+
+        Recovery = new SettingsRecovery(defaulted, keptAs, problem);
+        return settings;
+    }
+
+    // Brings a settings.json saved by an older version to the current
+    // shape before it is read. The single TMDB token (TmdbReadAccessToken,
+    // before 2026-12-08) becomes the TMDB entry of the lookup sources,
+    // ticked when it had a token, so the user doesn't type it again (Andy,
+    // 2026-12-08). A file that doesn't parse is left for Recover.
+    private static string ConvertOld(string json)
+    {
+        JsonObject? root;
+        try
+        {
+            root = JsonNode.Parse(json) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+        if (root == null || !root.TryGetPropertyValue("TmdbReadAccessToken", out var tokenNode)) return json;
+
+        root.Remove("TmdbReadAccessToken");
+        if (!root.ContainsKey(nameof(LookupSources)))
+        {
+            var token = tokenNode?.GetValueKind() == JsonValueKind.String ? tokenNode.GetValue<string>().Trim() : "";
+            root[nameof(LookupSources)] = JsonSerializer.SerializeToNode(new List<LookupSourceSetting>
+            {
+                new() { Source = MatchSource.Tmdb, Active = token.Length > 0, Key = token },
+            });
+        }
+        return root.ToJsonString();
+    }
+
+    // Copies onto `settings` every setting the damaged file still holds a
+    // readable value for, and returns the names of the rest. When the file
+    // still parses as JSON each setting is read on its own, so one bad
+    // value costs only that setting; when it doesn't (cut off mid-write),
+    // the lines are read with ScalarLine and ListBlock.
+    private static List<string> Recover(string json, AppSettings settings)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            if (JsonNode.Parse(json) is JsonObject obj)
+                foreach (var (name, node) in obj)
+                    values[name] = node?.ToJsonString() ?? "null";
+        }
+        catch (JsonException)
+        {
+            foreach (Match m in ScalarLine.Matches(json)) values[m.Groups["name"].Value] = m.Groups["value"].Value;
+            foreach (Match m in ListBlock.Matches(json))  values[m.Groups["name"].Value] = m.Groups["value"].Value;
+        }
+
+        var defaulted = new List<string>();
+        foreach (var property in typeof(AppSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                                                    .Where(p => p.CanWrite))
+        {
+            if (values.TryGetValue(property.Name, out var raw))
+            {
+                try
+                {
+                    if (JsonSerializer.Deserialize(raw, property.PropertyType, ReadOptions) is { } value)
+                    {
+                        property.SetValue(settings, value);
+                        continue;
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Left at its default and listed.
+                }
+            }
+            defaulted.Add(property.Name);
+        }
+        return defaulted;
     }
 
     // Save() serialises the current settings to JSON and writes to disk.
     // "this" refers to the current instance — same as "Me" in VB.NET.
+    // Written to a temporary file first and then swapped into place, so a
+    // crash mid-write never leaves a half-written settings.json.
     public void Save()
     {
         try
         {
-            // Make sure the folder exists before trying to write the file.
-            // CreateDirectory does nothing if the folder already exists.
-            var dir = Path.GetDirectoryName(SettingsPath)!;
-            Directory.CreateDirectory(dir);
-
-            // JsonSerializerOptions controls how the JSON is formatted.
-            // WriteIndented = true makes it human-readable (pretty printed).
-            var options = new JsonSerializerOptions { WriteIndented = true };
-            var json = JsonSerializer.Serialize(this, options);
-            File.WriteAllText(SettingsPath, json);
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+            var temp = SettingsPath + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, WriteOptions));
+            File.Move(temp, SettingsPath, overwrite: true);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             System.Windows.MessageBox.Show(
                 $"Could not save settings:\n{ex.Message}",
@@ -248,15 +459,41 @@ public sealed class AppSettings
                 System.Windows.MessageBoxImage.Warning);
         }
     }
-
-    // Helper to check if all required tool paths have been set.
-    // Returns true only if every mandatory path has a value.
-    // Used on startup and when the user clicks OK in UserPreferences.
-    public bool AllPathsSet() =>
-        !string.IsNullOrWhiteSpace(MPV_Path)          &&
-        !string.IsNullOrWhiteSpace(SubtitleEdit_Path) &&
-        !string.IsNullOrWhiteSpace(FFmpeg_Path)       &&
-        !string.IsNullOrWhiteSpace(FFprobe_Path)      &&
-        !string.IsNullOrWhiteSpace(MKVPropEdit_Path)  &&
-        !string.IsNullOrWhiteSpace(MKVMerge_Path);
 }
+
+// One lookup source in Preferences: which, whether Find may search it,
+// and the user's key for it. Its place in AppSettings.LookupSources is its
+// place in the search order.
+public sealed class LookupSourceSetting
+{
+    [JsonConverter(typeof(JsonStringEnumConverter<MatchSource>))]
+    public MatchSource Source { get; set; }
+    public bool   Active { get; set; }
+    public string Key    { get; set; } = "";
+
+    public LookupSourceSetting Copy() => new() { Source = Source, Active = Active, Key = Key };
+}
+
+// One show on Preferences' "Discs that span multiple seasons": its source
+// and id there, and its title and year as Find showed them.
+public sealed class MultiSeasonShow
+{
+    [JsonConverter(typeof(JsonStringEnumConverter<MatchSource>))]
+    public MatchSource Source { get; set; }
+    public int    Id    { get; set; }
+    public string Title { get; set; } = "";
+    public string Year  { get; set; } = "";
+
+    // "Looney Tunes (1929), TheTVDB"
+    [JsonIgnore]
+    public string Label => (Year.Length > 0 ? $"{Title} ({Year})" : Title) + $", {Lookup.Label(Source)}";
+
+    public MultiSeasonShow Copy() => new() { Source = Source, Id = Id, Title = Title, Year = Year };
+}
+
+// What AppSettings.Load could not read. Defaulted: the settings put back to
+// their defaults; null when the file could not be read at all (Problem says
+// why). KeptAs: where the damaged file was moved; null when it could not be
+// moved (Problem says why).
+public sealed record SettingsRecovery(IReadOnlyList<string>? Defaulted, string? KeptAs, string? Problem);
+

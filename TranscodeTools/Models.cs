@@ -212,7 +212,7 @@ public class TranscodeVideoTrack : ObservableBase
     public int OriginalTrackIndex { get; set; }
 
     // CodecName stores the raw ffprobe codec_name (e.g. "h264", "hevc", "mpeg2video").
-    // Used by BuildTranscodeCommand to select the correct NVDEC hardware decoder.
+    // Used by BuildTranscodeCommand to select the hardware decoder.
     // Not shown in the UI.
     public string CodecName { get; set; } = "";
 
@@ -221,6 +221,21 @@ public class TranscodeVideoTrack : ObservableBase
     // scale_cuda=format=p010le are needed. Not shown in the UI.
     public string PixelFormat { get; set; } = "";
 
+    // SourceWidth and SourceHeight are the picture's size. Resolution below is
+    // a dropdown choice ("1080p", "Keep"), not the source's size. Used for the
+    // burn path's crop. Not shown in the UI.
+    public int SourceWidth  { get; set; } = 0;
+    public int SourceHeight { get; set; } = 0;
+
+    // SourceFrames is the frame count the file carries, 0 when it names none
+    // or one that does not fit its length.
+    // Each half of a picture counts as a frame when StoredAsFields is true.
+    // SourceSeconds is the file's length. Used to tell whether a transcode
+    // wrote the whole film (CommandBuilder.ExpectedFrames). Not shown in the UI.
+    public long   SourceFrames   { get; set; }
+    public bool   StoredAsFields { get; set; }
+    public double SourceSeconds  { get; set; }
+
     // HDR color metadata — read from ffprobe stream fields.
     // Passed through verbatim to ffmpeg color flags when the source is HDR.
     // e.g. ColorPrimaries = "bt2020", ColorTransfer = "smpte2084", ColorSpace = "bt2020nc"
@@ -228,15 +243,6 @@ public class TranscodeVideoTrack : ObservableBase
     public string ColorPrimaries { get; set; } = "";
     public string ColorTransfer  { get; set; } = "";
     public string ColorSpace     { get; set; } = "";
-
-    // Static HDR10 SEI metadata — read from ffprobe side_data_list.
-    // MasterDisplay: mastering display color volume (SEI 137), formatted as
-    //   G(x,y)B(x,y)R(x,y)WP(x,y)L(max,min) — the exact string ffmpeg expects.
-    // MaxCll: content light level (SEI 144), formatted as "MaxCLL,MaxFALL".
-    // Both are empty strings for SDR sources or when not present in the stream.
-    // Not shown in the UI.
-    public string MasterDisplay { get; set; } = "";
-    public string MaxCll        { get; set; } = "";
 
     // HasDoVi is true when the stream contains a Dolby Vision RPU side data record.
     // When true: OutputFormat is locked to "copy (DoVi)", hwaccel/nvenc is bypassed,
@@ -519,8 +525,9 @@ public class TranscodeSubtitleTrack : ObservableBase
         set { _burn = value; OnPropertyChanged(); }
     }
 
-    // BurnEnabled — false when burn is not applicable for this file
-    // (DoVi stream-copy path, or Intel QSV vendor selected).
+    // BurnEnabled — false when this track can't be burned: it is text, not
+    // pictures (set by FfprobeService), or burn is not applicable for the
+    // file (DoVi stream-copy path, or Intel QSV vendor selected).
     // Drives the IsEnabled state of the Burn checkbox in the UI.
     private bool _burnEnabled = true;
     public bool BurnEnabled

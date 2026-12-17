@@ -1,12 +1,14 @@
 <!-- ============================================================
      UserPreferences.xaml
      ============================================================
-     Tabbed preferences window. Five tabs:
+     Tabbed preferences window. Six tabs:
        1. Tool Paths   — external executable paths
-       2. Encode       — GPU vendor, presets, quality flags, HEVC default
+       2. Rip          — extras types, lookup sources, discs that span
+                         multiple seasons, discs ripped at once
        3. Remux        — MKVMerge and RoboCopy defaults
-       4. File Management — title case, resolution append, auto-move
-       5. Logging         — logging settings, folder history
+       4. Encode       — GPU vendor, presets, quality flags, HEVC default
+       5. File Management — title case, resolution append, auto-move
+       6. Logging         — logging settings, folder history
      ============================================================ -->
 <Window x:Class="TranscodeTools.UserPreferences"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -94,54 +96,227 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <!-- MPV -->
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="MPV"              Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="0" Grid.Column="1" x:Name="TbxMPV"         VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="0" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereMPV_Click"/>
-                        <Button    Grid.Row="0" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseMPV_Click"/>
+                        <!-- In the order the work runs, the optional one last. Each
+                             path's hint says which modes need it; a mode asks for
+                             a missing one when a folder is set (ToolPaths.cs). -->
 
-                        <!-- Subtitle Edit -->
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Subtitle Edit"     Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="1" Grid.Column="1" x:Name="TbxSubtitleEdit" VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="1" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereSubtitleEdit_Click"/>
-                        <Button    Grid.Row="1" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseSubtitleEdit_Click"/>
+                        <!-- MakeMKV -->
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="MakeMKV" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxMakeMKV" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Required for Rip (makemkvcon64.exe)." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="0" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereMakeMKV_Click"/>
+                        <Button Grid.Row="0" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseMakeMKV_Click"/>
 
-                        <!-- ffmpeg -->
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="ffmpeg"            Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="2" Grid.Column="1" x:Name="TbxFFmpeg"       VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="2" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereFFmpeg_Click"/>
-                        <Button    Grid.Row="2" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseFFmpeg_Click"/>
+                        <!-- mkvmerge -->
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="mkvmerge" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxMKVMerge" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Required for Rip and Remux. Part of MKVToolNix." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="1" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereMKVMerge_Click"/>
+                        <Button Grid.Row="1" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseMKVMerge_Click"/>
 
                         <!-- ffprobe -->
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="ffprobe"           Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="3" Grid.Column="1" x:Name="TbxFFprobe"      VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="3" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereFFprobe_Click"/>
-                        <Button    Grid.Row="3" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseFFprobe_Click"/>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="ffprobe" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxFFprobe" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Required for Remux and Transcode. Comes with ffmpeg." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="2" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereFFprobe_Click"/>
+                        <Button Grid.Row="2" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseFFprobe_Click"/>
 
-                        <!-- MKVPropEdit -->
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="MKVPropEdit"       Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="4" Grid.Column="1" x:Name="TbxMKVPropEdit"  VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="4" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereMKVPropEdit_Click"/>
-                        <Button    Grid.Row="4" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseMKVPropEdit_Click"/>
+                        <!-- ffmpeg -->
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="ffmpeg" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxFFmpeg" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Required for Transcode." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="3" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereFFmpeg_Click"/>
+                        <Button Grid.Row="3" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseFFmpeg_Click"/>
 
-                        <!-- MKVMerge -->
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="MKVMerge"          Style="{StaticResource PrefLabel}"    Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="5" Grid.Column="1" x:Name="TbxMKVMerge"     VerticalContentAlignment="Center"     Margin="0,8,0,8"  Padding="6,4"/>
-                        <Button    Grid.Row="5" Grid.Column="2" Content="Where"          Style="{StaticResource SmallButton}"  Margin="6,8,0,8"  Click="WhereMKVMerge_Click"/>
-                        <Button    Grid.Row="5" Grid.Column="3" Content="Browse"         Style="{StaticResource SmallButton}"  Margin="4,8,0,8"  Click="BrowseMKVMerge_Click"/>
+                        <!-- Subtitle Edit -->
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Subtitle Edit" Style="{StaticResource PrefLabel}" VerticalAlignment="Top" Margin="0,14,10,0"/>
+                        <StackPanel Grid.Row="4" Grid.Column="1" Margin="0,8,0,4">
+                            <TextBox x:Name="TbxSubtitleEdit" VerticalContentAlignment="Center" Padding="6,4"/>
+                            <TextBlock Text="Optional: Remux's Open in SubtitleEdit button." Style="{StaticResource HintText}" Margin="2,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Row="4" Grid.Column="2" Content="Where" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="6,8,0,0" Click="WhereSubtitleEdit_Click"/>
+                        <Button Grid.Row="4" Grid.Column="3" Content="Browse" Style="{StaticResource SmallButton}" VerticalAlignment="Top" Margin="4,8,0,0" Click="BrowseSubtitleEdit_Click"/>
 
                     </Grid>
                 </ScrollViewer>
             </TabItem>
 
             <!-- ════════════════════════════════════════════════════
-                 TAB 2 — ENCODE
-                 GPU vendor selector, then vendor-specific settings
-                 panels (only one visible at a time), then the
-                 Always Convert to HEVC option shared by both.
+                 TAB 2 — RIP
+                 Which Plex extras types the naming list offers, and the
+                 lookup sources Find searches (TMDB, TheTVDB).
+                 ════════════════════════════════════════════════════ -->
+            <TabItem Header="Rip">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              Padding="20,16,20,16">
+                    <StackPanel>
+                        <TextBlock Text="Extras types offered when naming"
+                                   Style="{StaticResource PrefLabel}"
+                                   Margin="0,0,0,8"/>
+                        <!-- One checkbox per Plex extras type, built in code
+                             from TitleType.Extras. -->
+                        <StackPanel x:Name="ExtraTypesPanel" Margin="22,0,0,4"/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Margin="22,0,0,10"
+                                   Text="Main title is always offered. A file that already has a type keeps it in its list."/>
+
+                        <!-- The lookup sources Find searches, in order (Andy,
+                             2026-12-08). Up/Down on the left move the highlighted
+                             row. Each row: the source's Active box (greyed until it
+                             has a key), its name, its key, and a button. With no
+                             key the key cell is a box to paste into and the button
+                             is Set, which asks the site whether it accepts the key
+                             and says so in a popup; with a key the cell shows it
+                             masked, last four characters clear, and the button is
+                             Remove. The highlighted row's hint (where to get its
+                             key) is under the list. -->
+                        <TextBlock Text="Lookup sources"
+                                   Style="{StaticResource PrefLabel}"
+                                   Margin="0,12,0,8"/>
+                        <Grid Margin="22,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,8,0" VerticalAlignment="Center">
+                                <Button x:Name="BtnSourceUp"   Content="Up"   Style="{StaticResource SmallButton}" Margin="0,0,0,6" Click="SourceUp_Click"/>
+                                <Button x:Name="BtnSourceDown" Content="Down" Style="{StaticResource SmallButton}" Margin="0"       Click="SourceDown_Click"/>
+                            </StackPanel>
+                            <ListBox x:Name="SourceList"
+                                     Grid.Column="1"
+                                     Background="{DynamicResource PanelBg}"
+                                     Foreground="{DynamicResource ForegroundColor}"
+                                     BorderBrush="{DynamicResource BorderColor}"
+                                     HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     SelectionChanged="SourceList_SelectionChanged">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="2,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="90"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox Grid.Column="0"
+                                                      IsChecked="{Binding Active, Mode=TwoWay}"
+                                                      IsEnabled="{Binding HasKey}"
+                                                      VerticalAlignment="Center"
+                                                      ToolTip="Searched by Find. Needs a key."/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding Label}"
+                                                       Margin="8,0,0,0"
+                                                       Foreground="{DynamicResource ForegroundColor}"
+                                                       VerticalAlignment="Center"/>
+                                            <TextBox Grid.Column="2"
+                                                     Text="{Binding Entry, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     Visibility="{Binding EntryVisibility}"
+                                                     VerticalContentAlignment="Center"
+                                                     Padding="4,2"
+                                                     ToolTip="Paste the key, then Set."
+                                                     GotKeyboardFocus="SourceKey_GotKeyboardFocus"
+                                                     PreviewKeyDown="SourceKey_PreviewKeyDown"/>
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding Masked}"
+                                                       Visibility="{Binding MaskedVisibility}"
+                                                       FontFamily="Consolas"
+                                                       Foreground="{DynamicResource ForegroundColor}"
+                                                       VerticalAlignment="Center"/>
+                                            <Button Grid.Column="3"
+                                                    Content="{Binding ButtonText}"
+                                                    Style="{StaticResource SmallButton}"
+                                                    Margin="6,0,0,0"
+                                                    Click="SourceKeyButton_Click"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                        <TextBlock x:Name="SourceKeyHint"
+                                   Style="{StaticResource HintText}"
+                                   Margin="22,0,0,4"/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Margin="22,0,0,10"
+                                   Text="Find searches the first ticked source; its list offers the next. Keys are saved in settings.json beside the app, so they go with the app's folder if you copy or share it. Data from these sources is saved in each disc's record (Rip\&lt;disc&gt;\disc.json), and the match line shows when it was read. Their terms limit how long it may be kept: delete it, or refresh it with Find, within 6 months."/>
+
+                        <!-- TV shows whose discs hold more than one season
+                             (Andy, 2026-12-08/09, ripping item 7 part 3). Added
+                             from the box in Find's list; removed here. -->
+                        <TextBlock Text="Discs that span multiple seasons"
+                                   Style="{StaticResource PrefLabel}"
+                                   Margin="0,12,0,8"/>
+                        <ListBox x:Name="MultiSeasonList"
+                                 Margin="22,0,0,4"
+                                 MaxHeight="160"
+                                 Background="{DynamicResource PanelBg}"
+                                 Foreground="{DynamicResource ForegroundColor}"
+                                 BorderBrush="{DynamicResource BorderColor}"
+                                 HorizontalContentAlignment="Stretch"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="2,3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Label}"
+                                                   Margin="4,0,0,0"
+                                                   Foreground="{DynamicResource ForegroundColor}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center"/>
+                                        <Button Grid.Column="1"
+                                                Content="Remove"
+                                                Style="{StaticResource SmallButton}"
+                                                Margin="6,0,0,0"
+                                                Click="MultiSeasonRemove_Click"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="MultiSeasonEmpty"
+                                   Style="{StaticResource HintText}"
+                                   Margin="22,0,0,4"
+                                   Text="No shows listed."/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Margin="22,0,0,10"
+                                   TextWrapping="Wrap"
+                                   Text="A show is added from Find's list, by ticking &quot;This series has episodes from more than one season on a single disc&quot;. A listed show's discs aren't asked for a season: their episodes are offered from every season, each rips into its own season's folder, and extras rip into the show's folder. A disc already named keeps how it was named."/>
+
+                        <!-- How many discs Complete rips at once -->
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,4">
+                            <TextBlock Text="Discs ripped at once:"
+                                       Style="{StaticResource PrefLabel}"
+                                       VerticalAlignment="Center"/>
+                            <TextBox x:Name="TbxRipDiscsAtOnce"
+                                     Width="50"
+                                     Margin="8,0,0,0"
+                                     VerticalContentAlignment="Center"
+                                     PreviewTextInput="DigitsOnly_PreviewTextInput"/>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Margin="22,0,0,10"
+                                   TextWrapping="Wrap"
+                                   Text="How many discs Rip Disc can rip at the same time. Each disc rips one title at a time; a disc over this is Queued until another disc finishes."/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ════════════════════════════════════════════════════
+                 TAB 3 — REMUX
+                 MKVMerge and RoboCopy CLI flag defaults.
                  ════════════════════════════════════════════════════ -->
             <TabItem Header="Remux">
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -154,27 +329,19 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.Column="0"
-                                   Text="MKVMerge Defaults"
-                                   Style="{StaticResource PrefLabel}"  Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="0" Grid.Column="1"
-                                   x:Name="TbxMKVMergeDefaults"
-                                   VerticalContentAlignment="Center"   Margin="0,8,0,8" Padding="6,4"/>
-
-                        <TextBlock Grid.Row="1" Grid.Column="0"
                                    Text="MKVMerge Options"
                                    Style="{StaticResource PrefLabel}"  Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="1" Grid.Column="1"
+                        <TextBox   Grid.Row="0" Grid.Column="1"
                                    x:Name="TbxMKVMergeOptions"
                                    VerticalContentAlignment="Center"   Margin="0,8,0,8" Padding="6,4"/>
 
-                        <TextBlock Grid.Row="2" Grid.Column="0"
+                        <TextBlock Grid.Row="1" Grid.Column="0"
                                    Text="RoboCopy Defaults"
                                    Style="{StaticResource PrefLabel}"  Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="2" Grid.Column="1"
+                        <TextBox   Grid.Row="1" Grid.Column="1"
                                    x:Name="TbxRoboCopyDefaults"
                                    VerticalContentAlignment="Center"   Margin="0,8,0,8" Padding="6,4"/>
                     </Grid>
@@ -182,8 +349,10 @@
             </TabItem>
 
             <!-- ════════════════════════════════════════════════════
-                 TAB 3 — REMUX
-                 MKVMerge and RoboCopy CLI flag defaults.
+                 TAB 4 — ENCODE
+                 GPU vendor selector, then vendor-specific settings
+                 panels (only one visible at a time), then the
+                 Always Convert to HEVC option shared by both.
                  ════════════════════════════════════════════════════ -->
             <TabItem Header="Encode">
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -340,14 +509,14 @@
                                   HorizontalAlignment="Left"
                                   Margin="0,0,0,4"/>
                         <TextBlock Style="{StaticResource HintText}"
-                                   Text="When checked, files without saved settings are transcoded using the defaults above (HEVC output, all audio copied). When unchecked, files without saved settings are robocopied."/>
+                                   Text="When checked, files without saved settings are transcoded using the defaults above (HEVC output, all audio copied). When unchecked, files without saved settings are copied as they are."/>
 
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
             <!-- ════════════════════════════════════════════════════
-                 TAB 4 — FILE MANAGEMENT
+                 TAB 5 — FILE MANAGEMENT
                  Title case, resolution append, auto-move.
                  ════════════════════════════════════════════════════ -->
             <TabItem Header="File Management">
@@ -413,14 +582,22 @@
                                   Checked="ChkAutoMoveCompleted_Changed"
                                   Unchecked="ChkAutoMoveCompleted_Changed"/>
                         <TextBlock Style="{StaticResource HintText}"
-                                   Text="By default, output folders whose files all succeeded are moved to a Completed\ subfolder after each run. Check this to disable that behaviour."/>
+                                   Text="By default, source files that finished are moved to a Completed\ subfolder, and in Rip mode a disc's backup ISO is moved there when the disc is marked complete. Check this to disable that behaviour."/>
+
+                        <CheckBox x:Name="ChkAutoMoveCompletedFiles"
+                                  Content="Disable automatic move of completed files when another in the folder fails"
+                                  HorizontalAlignment="Left"
+                                  Margin="22,4,0,4"/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Margin="44,0,0,0"
+                                   Text="By default, only the files that failed or came out short stay behind. Check this to keep the whole folder together until every file in it succeeds."/>
 
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
             <!-- ════════════════════════════════════════════════════
-                 TAB 5 — LOGGING
+                 TAB 6 — LOGGING
                  Logging settings and folder history size.
                  ════════════════════════════════════════════════════ -->
             <TabItem Header="Logging">
@@ -437,7 +614,7 @@
                                   Unchecked="ChkWriteLogFiles_Changed"/>
                         <TextBlock Style="{StaticResource HintText}"
                                    Margin="0,0,0,12"
-                                   Text="Writes a log file per processed file to &lt;OutputDirectory&gt;\Logs\&lt;timestamp&gt;\. Failed files are named with a -FAILED suffix."/>
+                                   Text="Remux and Transcode write a log per file to &lt;Output&gt;\Logs\&lt;timestamp&gt;\&lt;folder&gt;\. Rip writes one folder per disc, &lt;Backup&gt;\Logs\&lt;disc&gt;\, one log per step (backup, info, naming, player, rip). With this off nothing is written; Show Output and the Run window still show the output."/>
 
                         <!-- ══════════ Remux sub-section ══════════ -->
                         <TextBlock Text="Remux"
@@ -489,6 +666,21 @@
                             </ComboBox>
                         </StackPanel>
 
+                        <!-- ══════════ Rip sub-section (group M) ══════════ -->
+                        <TextBlock Text="Rip"
+                                   Foreground="{DynamicResource SubtleForeground}"
+                                   FontSize="11" FontWeight="SemiBold"
+                                   Margin="0,0,0,6"/>
+
+                        <CheckBox x:Name="ChkRipVerboseLogging"
+                                  Content="Rip Verbose Logging"
+                                  HorizontalAlignment="Left"
+                                  IsEnabled="False"
+                                  Margin="22,0,0,4"/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Margin="44,0,0,16"
+                                   Text="Also keeps MakeMKV's raw data lines, the player's step-by-step lines, and the disc's bd_debug.log (libbluray) and vlc.log (VLC). Useful for diagnosing a disc that won't read or play. VLC's log follows this from the next disc loaded."/>
+
                         <Border Height="1" Background="{DynamicResource SeparatorColor}" Margin="0,0,0,16"/>
 
                         <!-- Folder History Size -->
@@ -499,7 +691,7 @@
                             <TextBox x:Name="TbxHistorySize"
                                      Width="50"
                                      VerticalContentAlignment="Center"
-                                     PreviewTextInput="HistorySize_PreviewTextInput"/>
+                                     PreviewTextInput="DigitsOnly_PreviewTextInput"/>
                             <TextBlock Text="entries  (Input and Output dropdowns)"
                                        Foreground="{DynamicResource SubtleForeground}"
                                        FontSize="11"

@@ -1,0 +1,91 @@
+<!-- ============================================================
+     PlayWindow.xaml
+     Plays a file from Remux's list on the VLC that ships with the app,
+     to hear and see its audio and subtitle tracks before ticking them.
+
+     VLC draws into VideoView's native window, which WPF can't draw over;
+     only VideoView's content sits above it. That content's background is
+     nearly transparent (alpha 1), so it takes the click that gives the
+     window the keys back.
+     ============================================================ -->
+<Window x:Class="TranscodeTools.PlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
+        Title="Play"
+        Width="1000" Height="680"
+        MinWidth="640" MinHeight="360"
+        Background="{DynamicResource WindowBg}"
+        WindowStartupLocation="CenterOwner"
+        Loaded="Window_Loaded"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <Window.Resources>
+        <Style x:Key="ControlLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundColor}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom"
+                Background="{DynamicResource SurfaceBg}"
+                BorderBrush="{DynamicResource SeparatorColor}"
+                BorderThickness="0,1,0,0"
+                Padding="12,8,12,10">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <TextBlock x:Name="TimeText" DockPanel.Dock="Left" Text="0:00:00"
+                               Style="{StaticResource ControlLabel}" Margin="0,0,10,0"/>
+                    <TextBlock x:Name="LengthText" DockPanel.Dock="Right" Text="0:00:00"
+                               Style="{StaticResource ControlLabel}" Margin="10,0,0,0"/>
+                    <Slider x:Name="SeekBar"
+                            IsMoveToPointEnabled="True"
+                            VerticalAlignment="Center"
+                            ValueChanged="SeekBar_ValueChanged"
+                            Thumb.DragStarted="SeekBar_DragStarted"
+                            Thumb.DragCompleted="SeekBar_DragCompleted"/>
+                </DockPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="110"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="PlayButton" Grid.Column="0" Content="Pause" MinWidth="80"
+                            Style="{StaticResource FlatButton}" Click="PlayButton_Click"/>
+                    <TextBlock Grid.Column="1" Text="Audio" Style="{StaticResource ControlLabel}" Margin="16,0,8,0"/>
+                    <ComboBox x:Name="AudioBox" Grid.Column="2" DisplayMemberPath="Label"
+                              SelectionChanged="AudioBox_SelectionChanged"/>
+                    <TextBlock Grid.Column="3" Text="Subtitles" Style="{StaticResource ControlLabel}" Margin="16,0,8,0"/>
+                    <ComboBox x:Name="SubtitleBox" Grid.Column="4" DisplayMemberPath="Label"
+                              SelectionChanged="SubtitleBox_SelectionChanged"/>
+                    <TextBlock Grid.Column="5" Text="Volume" Style="{StaticResource ControlLabel}" Margin="16,0,8,0"/>
+                    <Slider x:Name="VolumeBar" Grid.Column="6" Maximum="100" Value="100"
+                            IsMoveToPointEnabled="True" VerticalAlignment="Center"
+                            ValueChanged="VolumeBar_ValueChanged"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Grid Background="Black">
+            <vlc:VideoView x:Name="Video">
+                <Grid Background="#01000000" MouseDown="Video_MouseDown">
+                    <TextBlock x:Name="MessageText"
+                               Foreground="White"
+                               FontSize="14"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Margin="24"/>
+                </Grid>
+            </vlc:VideoView>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -15,7 +15,8 @@
 //   save whichever vendor is currently selected.
 // ============================================================
 
-using System.Diagnostics;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -31,13 +32,15 @@ public partial class UserPreferences : Window
     // Cancel restores from this rather than from disk, so in-memory
     // state is always consistent with what the user actually saved.
     private record SettingsSnapshot(
-        string MPV_Path,
         string SubtitleEdit_Path,
         string FFmpeg_Path,
         string FFprobe_Path,
-        string MKVPropEdit_Path,
         string MKVMerge_Path,
-        string MKVMerge_Defaults,
+        string MakeMKV_Path,
+        List<string> RipHiddenExtraTypes,
+        List<LookupSourceSetting> LookupSources,
+        List<MultiSeasonShow> MultiSeasonShows,
+        int    RipDiscsAtOnce,
         string MKVMerge_Options,
         string RoboCopy_Defaults,
         bool   AlwaysConvertToHevc,
@@ -56,7 +59,9 @@ public partial class UserPreferences : Window
         bool   MkvMergeVerbose,
         bool   FfmpegVerboseLogging,
         string FfmpegLogLevel,
-        bool   DisableMoveCompleted
+        bool   RipVerboseLogging,
+        bool   DisableMoveCompleted,
+        bool   DisableMoveCompletedFiles
     );
 
     private readonly SettingsSnapshot _snapshot;
@@ -70,13 +75,15 @@ public partial class UserPreferences : Window
         // the on-disk state, not any default the UI might substitute.
         var s = AppSettings.Instance;
         _snapshot = new SettingsSnapshot(
-            s.MPV_Path,
             s.SubtitleEdit_Path,
             s.FFmpeg_Path,
             s.FFprobe_Path,
-            s.MKVPropEdit_Path,
             s.MKVMerge_Path,
-            s.MKVMerge_Defaults,
+            s.MakeMKV_Path,
+            s.RipHiddenExtraTypes.ToList(),
+            s.LookupSources.Select(x => x.Copy()).ToList(),
+            s.MultiSeasonShows.Select(x => x.Copy()).ToList(),
+            s.RipDiscsAtOnce,
             s.MKVMerge_Options,
             s.RoboCopy_Defaults,
             s.AlwaysConvertToHevc,
@@ -95,7 +102,9 @@ public partial class UserPreferences : Window
             s.MkvMergeVerbose,
             s.FfmpegVerboseLogging,
             s.FfmpegLogLevel,
-            s.DisableMoveCompleted
+            s.RipVerboseLogging,
+            s.DisableMoveCompleted,
+            s.DisableMoveCompletedFiles
         );
 
         LoadSettings();
@@ -118,12 +127,36 @@ public partial class UserPreferences : Window
         var s = AppSettings.Instance;
 
         // Tool Paths tab
-        TbxMPV.Text            = s.MPV_Path;
         TbxSubtitleEdit.Text   = s.SubtitleEdit_Path;
         TbxFFmpeg.Text         = s.FFmpeg_Path;
         TbxFFprobe.Text        = s.FFprobe_Path;
-        TbxMKVPropEdit.Text    = s.MKVPropEdit_Path;
         TbxMKVMerge.Text       = s.MKVMerge_Path;
+        TbxMakeMKV.Text        = s.MakeMKV_Path;
+
+        // Rip tab
+        ExtraTypesPanel.Children.Clear();
+        foreach (var type in TitleType.Extras)
+        {
+            ExtraTypesPanel.Children.Add(new CheckBox
+            {
+                Content             = type.Label,
+                Tag                 = type.Suffix,
+                IsChecked           = !s.RipHiddenExtraTypes.Contains(type.Suffix, StringComparer.OrdinalIgnoreCase),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin              = new Thickness(0, 0, 0, 4),
+            });
+        }
+        _sources.Clear();
+        foreach (var source in s.LookupSources)
+            _sources.Add(new SourceRow(source.Copy()));
+        SourceList.ItemsSource   = _sources;
+        SourceList.SelectedIndex = _sources.Count > 0 ? 0 : -1;
+        _multiSeason.Clear();
+        foreach (var show in s.MultiSeasonShows)
+            _multiSeason.Add(show.Copy());
+        MultiSeasonList.ItemsSource = _multiSeason;
+        UpdateMultiSeasonEmpty();
+        TbxRipDiscsAtOnce.Text = s.RipDiscsAtOnce.ToString();
 
         // Encode tab — vendor selector (triggers panel swap via SelectionChanged)
         CbxGpuVendor.SelectedItem = s.GpuVendor;
@@ -151,7 +184,6 @@ public partial class UserPreferences : Window
         ChkAlwaysConvertToHevc.IsChecked = s.AlwaysConvertToHevc;
 
         // Remux tab
-        TbxMKVMergeDefaults.Text = s.MKVMerge_Defaults;
         TbxMKVMergeOptions.Text  = s.MKVMerge_Options;
         TbxRoboCopyDefaults.Text = s.RoboCopy_Defaults;
 
@@ -172,7 +204,11 @@ public partial class UserPreferences : Window
         CbxFfmpegLogLevel.SelectedItem      = s.FfmpegLogLevel;
         if (CbxFfmpegLogLevel.SelectedItem == null) CbxFfmpegLogLevel.SelectedIndex = 2; // verbose
         CbxFfmpegLogLevel.IsEnabled         = s.WriteLogFiles && s.FfmpegVerboseLogging;
+        ChkRipVerboseLogging.IsChecked      = s.RipVerboseLogging;
+        ChkRipVerboseLogging.IsEnabled      = s.WriteLogFiles;
         ChkAutoMoveCompleted.IsChecked      = s.DisableMoveCompleted;
+        ChkAutoMoveCompletedFiles.IsChecked = s.DisableMoveCompletedFiles;
+        ChkAutoMoveCompletedFiles.IsEnabled = !s.DisableMoveCompleted;
         TbxHistorySize.Text                 = s.RecentFolderHistorySize.ToString();
     }
 
@@ -183,12 +219,21 @@ public partial class UserPreferences : Window
         var s = AppSettings.Instance;
 
         // Tool Paths
-        s.MPV_Path          = TbxMPV.Text;
         s.SubtitleEdit_Path = TbxSubtitleEdit.Text;
         s.FFmpeg_Path       = TbxFFmpeg.Text;
         s.FFprobe_Path      = TbxFFprobe.Text;
-        s.MKVPropEdit_Path  = TbxMKVPropEdit.Text;
         s.MKVMerge_Path     = TbxMKVMerge.Text;
+        s.MakeMKV_Path      = TbxMakeMKV.Text;
+
+        // Rip
+        s.RipHiddenExtraTypes = ExtraTypesPanel.Children.OfType<CheckBox>()
+            .Where(c => c.IsChecked != true)
+            .Select(c => (string)c.Tag)
+            .ToList();
+        s.LookupSources = _sources.Select(r => r.Setting.Copy()).ToList();
+        s.MultiSeasonShows = _multiSeason.Select(x => x.Copy()).ToList();
+        if (int.TryParse(TbxRipDiscsAtOnce.Text, out var discsAtOnce) && discsAtOnce > 0)
+            s.RipDiscsAtOnce = discsAtOnce;
 
         // Encode
         s.GpuVendor = CbxGpuVendor.SelectedItem as string ?? "NVIDIA";
@@ -207,7 +252,6 @@ public partial class UserPreferences : Window
         s.AlwaysConvertToHevc   = ChkAlwaysConvertToHevc.IsChecked == true;
 
         // Remux
-        s.MKVMerge_Defaults = TbxMKVMergeDefaults.Text;
         s.MKVMerge_Options  = TbxMKVMergeOptions.Text;
         s.RoboCopy_Defaults = TbxRoboCopyDefaults.Text;
 
@@ -226,8 +270,10 @@ public partial class UserPreferences : Window
         s.WriteLogFiles        = ChkWriteLogFiles.IsChecked == true;
         s.MkvMergeVerbose      = ChkMkvMergeVerbose.IsChecked == true;
         s.FfmpegVerboseLogging = ChkFfmpegVerboseLogging.IsChecked == true;
+        s.RipVerboseLogging    = ChkRipVerboseLogging.IsChecked == true;
         s.FfmpegLogLevel       = CbxFfmpegLogLevel.SelectedItem as string ?? "verbose";
         s.DisableMoveCompleted = ChkAutoMoveCompleted.IsChecked == true;
+        s.DisableMoveCompletedFiles = ChkAutoMoveCompletedFiles.IsChecked == true;
         if (int.TryParse(TbxHistorySize.Text, out var histSize) && histSize > 0)
             s.RecentFolderHistorySize = histSize;
 
@@ -236,20 +282,11 @@ public partial class UserPreferences : Window
 
     // ── OK / Cancel ──────────────────────────────────────────────────
 
+    // OK always saves. Missing tool paths are asked for when a mode that
+    // needs them starts work (ToolPaths).
     private void BtnOK_Click(object sender, RoutedEventArgs e)
     {
         SaveSettings();
-
-        if (!AppSettings.Instance.AllPathsSet())
-        {
-            MessageBox.Show(
-                "Please set all tool paths before continuing.",
-                "Application Paths Missing",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return;
-        }
-
         DialogResult = true;
         Close();
     }
@@ -259,13 +296,15 @@ public partial class UserPreferences : Window
         // Restore every setting to the snapshot taken at open time.
         // This discards any edits the user made without saving them.
         var s = AppSettings.Instance;
-        s.MPV_Path                = _snapshot.MPV_Path;
         s.SubtitleEdit_Path       = _snapshot.SubtitleEdit_Path;
         s.FFmpeg_Path             = _snapshot.FFmpeg_Path;
         s.FFprobe_Path            = _snapshot.FFprobe_Path;
-        s.MKVPropEdit_Path        = _snapshot.MKVPropEdit_Path;
         s.MKVMerge_Path           = _snapshot.MKVMerge_Path;
-        s.MKVMerge_Defaults       = _snapshot.MKVMerge_Defaults;
+        s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
+        s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
+        s.LookupSources           = _snapshot.LookupSources.Select(x => x.Copy()).ToList();
+        s.MultiSeasonShows        = _snapshot.MultiSeasonShows.Select(x => x.Copy()).ToList();
+        s.RipDiscsAtOnce          = _snapshot.RipDiscsAtOnce;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;
         s.RoboCopy_Defaults       = _snapshot.RoboCopy_Defaults;
         s.AlwaysConvertToHevc     = _snapshot.AlwaysConvertToHevc;
@@ -284,11 +323,187 @@ public partial class UserPreferences : Window
         s.WriteLogFiles           = _snapshot.WriteLogFiles;
         s.MkvMergeVerbose         = _snapshot.MkvMergeVerbose;
         s.FfmpegVerboseLogging    = _snapshot.FfmpegVerboseLogging;
+        s.RipVerboseLogging       = _snapshot.RipVerboseLogging;
         s.FfmpegLogLevel          = _snapshot.FfmpegLogLevel;
         s.DisableMoveCompleted    = _snapshot.DisableMoveCompleted;
+        s.DisableMoveCompletedFiles = _snapshot.DisableMoveCompletedFiles;
 
         DialogResult = false;
         Close();
+    }
+
+    // ── Rip tab — lookup sources ─────────────────────────────────────
+    // The list is a working copy, saved by OK and dropped by Cancel (Andy,
+    // 2026-12-08). Each row holds its own key: with none, the row's box
+    // takes a pasted key and its button is Set, which asks the site whether
+    // it accepts the key and keeps it only if it does, saying so in a popup.
+    // With a key, the row shows it masked and its button is Remove, which
+    // clears it and unticks the source. Only Set changes a key: text left in
+    // a row's box without it is not saved (Q-T2). A source with no key can't
+    // be ticked. The highlighted row's hint, where to get its key, is under
+    // the list.
+
+    private readonly ObservableCollection<SourceRow> _sources = new();
+
+    private void SourceList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var row = SourceList.SelectedItem as SourceRow;
+        SourceKeyHint.Text = row?.Setting.Source switch
+        {
+            MatchSource.Tmdb => "TMDB key: your own TMDB API Read Access Token, from your account's API settings on themoviedb.org (not the shorter API Key).",
+            MatchSource.Tvdb => "TheTVDB key: your own TheTVDB API key, from the API Keys page of your account on thetvdb.com.",
+            _                => "",
+        };
+        if (row != null)
+        {
+            SourceKeyHint.Inlines.Add(" ");
+            SourceKeyHint.Inlines.Add(WebLink.Make("More information", WebLink.LookupKeys));
+        }
+        UpdateMoveButtons();
+    }
+
+    // Up greyed on the top row, Down on the bottom one.
+    private void UpdateMoveButtons()
+    {
+        BtnSourceUp.IsEnabled   = SourceList.SelectedIndex > 0;
+        BtnSourceDown.IsEnabled = SourceList.SelectedIndex >= 0 && SourceList.SelectedIndex < _sources.Count - 1;
+    }
+
+    // Typing in a row's key box highlights that row, so the hint under the
+    // list is always the row's being typed in.
+    private void SourceKey_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is SourceRow row)
+            SourceList.SelectedItem = row;
+    }
+
+    // Enter in a row's key box is Set, not the window's OK.
+    private void SourceKey_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || ((FrameworkElement)sender).DataContext is not SourceRow row) return;
+        e.Handled = true;
+        SetKey(row);
+    }
+
+    private void SourceKeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not SourceRow row) return;
+        SourceList.SelectedItem = row;
+        if (row.HasKey)
+            row.SetKey("");
+        else
+            SetKey(row);
+    }
+
+    // The window waits while the site is asked. If it is closed meanwhile,
+    // the answer is dropped with it.
+    private async void SetKey(SourceRow row)
+    {
+        var key = row.Entry.Trim();
+        if (key.Length == 0)
+        {
+            MessageDialog.Show(this, $"Paste your {row.Label} key into its row first, then Set.", "Set Key", DialogIcon.Information);
+            return;
+        }
+
+        IsEnabled = false;
+        string message;
+        DialogIcon icon;
+        string? help = null;
+        try
+        {
+            await Lookup.VerifyAsync(row.Setting.Source, key);
+            row.SetKey(key);
+            (message, icon) = ($"{row.Label} accepted the key. Tick {row.Label} to use it.", DialogIcon.Information);
+        }
+        catch (LookupException ex)
+        {
+            (message, icon) = ex.KeyRefused
+                ? ($"{row.Label} refused the key, so it was not set.", DialogIcon.Error)
+                : ($"The key could not be checked, so it was not set.\n\n{ex.Message}", DialogIcon.Warning);
+            if (ex.KeyRefused) help = WebLink.LookupKeys;
+        }
+        finally
+        {
+            IsEnabled = true;
+        }
+        if (IsVisible)
+            MessageDialog.Show(this, message, "Set Key", icon, help);
+    }
+
+    private void SourceUp_Click(object sender, RoutedEventArgs e)   => MoveSource(-1);
+    private void SourceDown_Click(object sender, RoutedEventArgs e) => MoveSource(+1);
+
+    private void MoveSource(int by)
+    {
+        var at = SourceList.SelectedIndex;
+        if (at < 0 || at + by < 0 || at + by >= _sources.Count) return;
+        _sources.Move(at, at + by);
+        SourceList.SelectedIndex = at + by;
+        // The list keeps the moved row selected, so SelectionChanged
+        // doesn't fire for it: the buttons are set here.
+        UpdateMoveButtons();
+    }
+
+    // One row of the sources box: a copy of the setting it edits, and the
+    // text in its key box while it has no key.
+    private sealed class SourceRow(LookupSourceSetting setting) : INotifyPropertyChanged
+    {
+        public LookupSourceSetting Setting { get; } = setting;
+
+        public string Label  => Lookup.Label(Setting.Source);
+        public bool   HasKey => Setting.Key.Length > 0;
+        public string Entry  { get; set; } = "";
+
+        // A card number's look: four groups, only the last four characters
+        // clear, the same length whatever the key's.
+        public string Masked =>
+            "•••• •••• •••• " + (Setting.Key.Length > 4 ? Setting.Key[^4..] : Setting.Key);
+
+        public Visibility EntryVisibility  => HasKey ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility MaskedVisibility => HasKey ? Visibility.Visible   : Visibility.Collapsed;
+        public string     ButtonText       => HasKey ? "Remove" : "Set";
+
+        public bool Active
+        {
+            get => Setting.Active && HasKey;
+            set { Setting.Active = value; Changed(nameof(Active)); }
+        }
+
+        // A key removed unticks the source and empties the row's box.
+        public void SetKey(string key)
+        {
+            Setting.Key = key;
+            if (!HasKey) Setting.Active = false;
+            Entry = "";
+            foreach (var name in new[] { nameof(HasKey), nameof(Entry), nameof(Masked), nameof(EntryVisibility),
+                                         nameof(MaskedVisibility), nameof(ButtonText), nameof(Active) })
+                Changed(name);
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+
+    // ── Rip tab — discs that span multiple seasons ───────────────────
+    // A working copy, saved by OK and dropped by Cancel, like the sources.
+    // Shows are added from Find's list; here they are only removed.
+
+    private readonly ObservableCollection<MultiSeasonShow> _multiSeason = new();
+
+    private void MultiSeasonRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not MultiSeasonShow show) return;
+        _multiSeason.Remove(show);
+        UpdateMultiSeasonEmpty();
+    }
+
+    // The list hides when empty, with a line saying so in its place.
+    private void UpdateMultiSeasonEmpty()
+    {
+        var empty = _multiSeason.Count == 0;
+        MultiSeasonList.Visibility  = empty ? Visibility.Collapsed : Visibility.Visible;
+        MultiSeasonEmpty.Visibility = empty ? Visibility.Visible   : Visibility.Collapsed;
     }
 
     // ── Encode tab — GPU Vendor panel swap ───────────────────────────
@@ -304,6 +519,16 @@ public partial class UserPreferences : Window
         var isIntel = CbxGpuVendor.SelectedItem as string == "Intel";
         PnlNvidia.Visibility = isIntel ? Visibility.Collapsed : Visibility.Visible;
         PnlIntel.Visibility  = isIntel ? Visibility.Visible   : Visibility.Collapsed;
+    }
+
+    // ── File Management tab — auto-move ──────────────────────────────
+    // With nothing moving, the setting for part of a folder has nothing to do.
+    private void ChkAutoMoveCompleted_Changed(object sender, RoutedEventArgs e)
+    {
+        var movesOff = ChkAutoMoveCompleted.IsChecked == true;
+        ChkAutoMoveCompletedFiles.IsEnabled = !movesOff;
+        if (movesOff)
+            ChkAutoMoveCompletedFiles.IsChecked = false;
     }
 
     // ── Run tab — logging enable/disable chain ───────────────────────
@@ -325,10 +550,12 @@ public partial class UserPreferences : Window
         var writeOn = ChkWriteLogFiles.IsChecked == true;
         ChkMkvMergeVerbose.IsEnabled      = writeOn;
         ChkFfmpegVerboseLogging.IsEnabled = writeOn;
+        ChkRipVerboseLogging.IsEnabled    = writeOn;
         if (!writeOn)
         {
             ChkMkvMergeVerbose.IsChecked      = false;
             ChkFfmpegVerboseLogging.IsChecked = false;
+            ChkRipVerboseLogging.IsChecked    = false;
             CbxFfmpegLogLevel.IsEnabled       = false;
         }
     }
@@ -349,51 +576,37 @@ public partial class UserPreferences : Window
             CbxFfmpegLogLevel.SelectedItem = "verbose";
     }
 
-    private void ChkAutoMoveCompleted_Changed(object sender, RoutedEventArgs e)
-        => SaveSettings();
-
     // ── Input validation ─────────────────────────────────────────────
-    private void HistorySize_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+    private void DigitsOnly_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
     {
         e.Handled = !Regex.IsMatch(e.Text, @"^[0-9]+$");
     }
 
     // ── Where buttons ────────────────────────────────────────────────
-    private void WhereMPV_Click(object sender, RoutedEventArgs e)           => TbxMPV.Text          = RunWhere("mpv");
-    private void WhereSubtitleEdit_Click(object sender, RoutedEventArgs e)  => TbxSubtitleEdit.Text = RunWhere("SubtitleEdit");
-    private void WhereFFmpeg_Click(object sender, RoutedEventArgs e)        => TbxFFmpeg.Text       = RunWhere("ffmpeg");
-    private void WhereFFprobe_Click(object sender, RoutedEventArgs e)       => TbxFFprobe.Text      = RunWhere("ffprobe");
-    private void WhereMKVPropEdit_Click(object sender, RoutedEventArgs e)   => TbxMKVPropEdit.Text  = RunWhere("mkvpropedit");
-    private void WhereMKVMerge_Click(object sender, RoutedEventArgs e)      => TbxMKVMerge.Text     = RunWhere("mkvmerge");
+    private void WhereSubtitleEdit_Click(object sender, RoutedEventArgs e)  => Where(TbxSubtitleEdit, Tool.SubtitleEdit);
+    private void WhereFFmpeg_Click(object sender, RoutedEventArgs e)        => Where(TbxFFmpeg, Tool.FFmpeg);
+    private void WhereFFprobe_Click(object sender, RoutedEventArgs e)       => Where(TbxFFprobe, Tool.FFprobe);
+    private void WhereMKVMerge_Click(object sender, RoutedEventArgs e)      => Where(TbxMKVMerge, Tool.MkvMerge);
+    private void WhereMakeMKV_Click(object sender, RoutedEventArgs e)       => Where(TbxMakeMKV, Tool.MakeMkv);
 
     // ── Browse buttons ───────────────────────────────────────────────
-    private void BrowseMPV_Click(object sender, RoutedEventArgs e)          => TbxMPV.Text          = BrowseForExe() ?? TbxMPV.Text;
     private void BrowseSubtitleEdit_Click(object sender, RoutedEventArgs e) => TbxSubtitleEdit.Text = BrowseForExe() ?? TbxSubtitleEdit.Text;
     private void BrowseFFmpeg_Click(object sender, RoutedEventArgs e)       => TbxFFmpeg.Text       = BrowseForExe() ?? TbxFFmpeg.Text;
     private void BrowseFFprobe_Click(object sender, RoutedEventArgs e)      => TbxFFprobe.Text      = BrowseForExe() ?? TbxFFprobe.Text;
-    private void BrowseMKVPropEdit_Click(object sender, RoutedEventArgs e)  => TbxMKVPropEdit.Text  = BrowseForExe() ?? TbxMKVPropEdit.Text;
     private void BrowseMKVMerge_Click(object sender, RoutedEventArgs e)     => TbxMKVMerge.Text     = BrowseForExe() ?? TbxMKVMerge.Text;
+    private void BrowseMakeMKV_Click(object sender, RoutedEventArgs e)      => TbxMakeMKV.Text      = BrowseForExe() ?? TbxMakeMKV.Text;
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    // Runs "where <toolName>" via cmd.exe and returns the first result line,
-    // or an empty string if the tool is not on PATH.
-    private static string RunWhere(string toolName)
+    // Fills in the tool's path when it is found on this PC (ToolPaths.Search);
+    // otherwise says so, and the box keeps what it has.
+    private void Where(TextBox box, Tool tool)
     {
-        try
-        {
-            var startInfo = new ProcessStartInfo("cmd.exe", $"/C where {toolName}")
-            {
-                CreateNoWindow         = true,
-                UseShellExecute        = false,
-                RedirectStandardOutput = true
-            };
-            using var process = Process.Start(startInfo);
-            var result = process?.StandardOutput.ReadLine() ?? "";
-            process?.WaitForExit();
-            return result.Trim();
-        }
-        catch { return ""; }
+        if (ToolPaths.Search(tool) is { } path)
+            box.Text = path;
+        else
+            MessageDialog.Show(this, $"{ToolPaths.Label(tool)} wasn't found on this PC. Use Browse to pick it.",
+                "Where", DialogIcon.Information);
     }
 
     // Opens a file browser dialog and returns the selected path, or null on cancel.

@@ -10,9 +10,10 @@
 //   - CommandBuilder  → builds the command string
 //   - MainWindow      → handles save/load, UI feedback
 //
-// Both methods return a plain string that gets written to the
-// .txt settings file. The file contains exactly one line —
-// the complete command ready to be executed by RunRemux (Step 6).
+// Both methods return the complete command for one file. Nothing
+// saves it: a file's settings are a JSON record of its choices
+// (FileSettings), and the command is built from them each time —
+// by RunRemux when the file runs, by MainWindow for View Command.
 // ============================================================
 
 using System.Collections.ObjectModel;
@@ -27,20 +28,16 @@ public static class CommandBuilder
     // Builds a mkvmerge command from the Remux track tables.
     //
     // Parameters:
-    //   outputDirectory  — the output root path from the UI
-    //   movieFolder      — the selected movie folder name
-    //   fileName         — the selected .mkv filename (with extension)
-    //   inputDirectory   — the input root path
+    //   outputFile       — the full path mkvmerge writes
+    //   inputFile        — the full path of the source .mkv
     //   audioTracks      — current state of the audio ListView (may be reordered)
     //   subtitleTracks   — current state of the subtitle ListView
     //
     // Returns the complete mkvmerge command string, or throws an
     // InvalidOperationException if no audio tracks are selected.
     public static string BuildRemuxCommand(
-        string outputDirectory,
-        string movieFolder,
-        string fileName,
-        string inputDirectory,
+        string outputFile,
+        string inputFile,
         ObservableCollection<RemuxAudioTrack> audioTracks,
         ObservableCollection<RemuxSubtitleTrack> subtitleTracks)
     {
@@ -54,12 +51,7 @@ public static class CommandBuilder
 
         var selectedSubtitles = subtitleTracks.Where(t => t.IsSelected).ToList();
 
-        // ── Build output file path ────────────────────────────────────
-        // Output mirrors the input folder structure under the output root.
-        // e.g. "H:\Output\Casino Royale (2006)\Casino Royale (2006).mkv"
-        var nameNoExt    = Path.GetFileNameWithoutExtension(fileName);
-        var outputFile   = Path.Combine(outputDirectory, movieFolder, fileName);
-        var inputFile    = Path.Combine(inputDirectory, movieFolder, fileName);
+        var nameNoExt    = Path.GetFileNameWithoutExtension(inputFile);
         var mkvMergePath = AppSettings.Instance.MKVMerge_Path;
         var options      = AppSettings.Instance.MKVMerge_Options;
 
@@ -72,14 +64,7 @@ public static class CommandBuilder
         sb.Append($"\"{mkvMergePath}\" --output \"{outputFile}\"");
 
         // ── Title ─────────────────────────────────────────────────────
-        // Use the display name (everything before the first dash for extras,
-        // or the full name for main titles). We derive it from the filename
-        // the same way the original did — split on "-" and take first part,
-        // then trim whitespace.
-        var title = nameNoExt.Contains('-')
-            ? nameNoExt.Substring(0, nameNoExt.IndexOf('-')).Trim()
-            : nameNoExt.Trim();
-        sb.Append($" --title \"{title}\"");
+        sb.Append($" --title \"{MetadataTitle(nameNoExt)}\"");
 
         // ── Default video track ───────────────────────────────────────
         // Video is always track 0 and always included. The original always
@@ -109,7 +94,6 @@ public static class CommandBuilder
 
         // ── Audio track list ──────────────────────────────────────────
         // "--audio-tracks 1,3,2" tells mkvmerge which audio streams to include.
-        // The order here reflects the current ListView order (after any drag reorder).
         var audioIndexes = selectedAudio.Select(t => t.OriginalTrackIndex.ToString());
         sb.Append($" --audio-tracks {string.Join(",", audioIndexes)}");
 
@@ -140,16 +124,17 @@ public static class CommandBuilder
         }
 
         // ── Track order ───────────────────────────────────────────────
-        // If the user has reordered audio tracks via drag and drop, we need
-        // to tell mkvmerge the physical output order using --track-order.
+        // If the user has reordered audio or subtitle tracks via drag and
+        // drop, we need to tell mkvmerge the physical output order using
+        // --track-order; it ignores the order of the lists above.
         // Format: --track-order 0:0,0:2,0:1,0:3,...
         // (all from file 0, in the order the user arranged them)
         //
-        // We only add this if the audio is NOT in ascending index order,
-        // matching the original app's IsAlphabaticOrder check.
-        // This avoids cluttering the command for the common case where
-        // the user hasn't reordered anything.
-        if (!IsAscendingOrder(selectedAudio.Select(t => t.OriginalTrackIndex)))
+        // We only add this if either is NOT in ascending index order, to
+        // avoid cluttering the command for the common case where the user
+        // hasn't reordered anything.
+        if (!IsAscendingOrder(selectedAudio.Select(t => t.OriginalTrackIndex)) ||
+            !IsAscendingOrder(selectedSubtitles.Select(t => t.OriginalTrackIndex)))
         {
             // Video is always first (0:0), then audio in user order, then subtitles
             var trackOrderParts = new List<string> { "0:0" };
@@ -168,6 +153,22 @@ public static class CommandBuilder
         return sb.ToString();
     }
 
+    // ── Title metadata ────────────────────────────────────────────────
+    // The title written inside the .mkv, from the file's name: without its
+    // Plex tags ({tmdb-N}, {edition-X}), then without the ending after the
+    // last dash when that is a resolution or an extras type. Any other dash
+    // is part of the title (Andy, 2026-12-15).
+    //   Sergeant York (1941) {tmdb-16442}-1080p       → Sergeant York (1941)
+    //   Sergeant York - Of God And Country-featurette → Sergeant York - Of God And Country
+    private static string MetadataTitle(string nameNoExt)
+    {
+        var name = FileListing.PlexTags.Replace(nameNoExt, "");
+        name = MainWindow.ResolutionSuffix.Replace(name, "");
+        if (TitleType.SuffixOf(name) is { } extra)
+            name = name[..^(extra.Suffix.Length + 1)];
+        return name.Trim();
+    }
+
     // ── Transcode command ─────────────────────────────────────────────
     // Builds a direct ffmpeg command using hardware acceleration.
     // The vendor is determined by AppSettings.Instance.GpuVendor:
@@ -176,7 +177,7 @@ public static class CommandBuilder
     //
     // NVIDIA CUDA pipeline:
     //   -hwaccel cuda -hwaccel_output_format cuda   keep pipeline on GPU
-    //   -c:v <codec>_cuvid                           hardware decode
+    //   -c:v <codec>                                 ffmpeg's own decoder, on the card
     //   -map 0:v:0 -c:v hevc_nvenc / h264_nvenc     hardware encode
     //   -preset p1–p7                                quality/speed
     //   -profile main10                              always: hevc output (faster than -highbitdepth)
@@ -201,16 +202,18 @@ public static class CommandBuilder
     //
     // Note: -colorspace:v bt709 is intentionally omitted — breaks the CUDA pipeline.
     //
+    // outputFile / inputFile are full paths. qualityFlags: the file's own
+    // saved flags; null uses the active vendor's flags from Preferences.
+    //
     // Throws InvalidOperationException if no audio tracks exist.
     public static string BuildTranscodeCommand(
-        string outputDirectory,
-        string movieFolder,
-        string fileName,
-        string inputDirectory,
+        string outputFile,
+        string inputFile,
         ObservableCollection<TranscodeVideoTrack> videoTracks,
         ObservableCollection<TranscodeAudioTrack> audioTracks,
         ObservableCollection<TranscodeSubtitleTrack> subtitleTracks,
-        bool verboseLogging = false)
+        bool verboseLogging = false,
+        string? qualityFlags = null)
     {
         // ── Validate audio selection ──────────────────────────────────
         // Block if no audio tracks exist at all (invalid source file)
@@ -223,8 +226,6 @@ public static class CommandBuilder
             throw new InvalidOperationException(
                 "No audio tracks are selected. Please select at least one audio track.");
 
-        var inputFile  = Path.Combine(inputDirectory, movieFolder, fileName);
-        var outputFile = Path.Combine(outputDirectory, movieFolder, fileName);
         var ffmpegPath = AppSettings.Instance.FFmpeg_Path;
         var video      = videoTracks.FirstOrDefault();
         var sb         = new StringBuilder();
@@ -235,18 +236,18 @@ public static class CommandBuilder
         // to stream-copy the video track. We detect this via the
         // OutputFormat value set by FfprobeService when DoVi is found.
         //
-        // The copy path skips hwaccel/cuvid/nvenc entirely and emits
+        // The copy path skips hwaccel/nvenc entirely and emits
         // a much simpler command: ffmpeg -i input -c:v copy + audio/subs.
         var isDoVi = video != null &&
             video.OutputFormat.Equals("copy (DoVi)", StringComparison.OrdinalIgnoreCase);
 
         // Build the loglevel/stats flags once — used in both paths below.
-        // Verbose mode: use the user-selected log level, no -stats (output
-        // goes to log file; Run window shows progress bar instead).
-        // Normal mode: -loglevel error -stats (current behaviour).
-        var logFlags = verboseLogging
-            ? $"-loglevel {AppSettings.Instance.FfmpegLogLevel}"
-            : "-loglevel error -stats";
+        // Verbose mode: the user-selected log level (output goes to the log
+        // file; the Run window shows a ticker instead). Normal mode: errors only.
+        // -stats in both: its last line has the frames written, which the Run
+        // window checks.
+        var logLevel = verboseLogging ? AppSettings.Instance.FfmpegLogLevel : "error";
+        var logFlags = $"-loglevel {logLevel} -stats";
 
         if (isDoVi)
         {
@@ -290,9 +291,9 @@ public static class CommandBuilder
         var preset = video?.Preset ?? AppSettings.Instance.DefaultPreset;
 
         // ── Determine hardware decoder ────────────────────────────────
-        // Each vendor has its own set of hardware decoder names.
-        // QSV decoders follow the pattern <codec>_qsv.
-        // NVDEC decoders follow <codec>_cuvid.
+        // Intel: QSV decoders, named <codec>_qsv.
+        // NVIDIA: ffmpeg's own decoder for the format, which -hwaccel cuda
+        // runs on the card; ffprobe's codec name is its name.
         var sourceCodec = video?.CodecName?.ToLowerInvariant() ?? "";
 
         string hwDecoder;
@@ -316,18 +317,11 @@ public static class CommandBuilder
         }
         else
         {
-            // NVIDIA NVDEC (CUVID) hardware decoders — original pipeline.
-            hwDecoder = sourceCodec switch
-            {
-                "h264"       => "h264_cuvid",
-                "hevc"       => "hevc_cuvid",
-                "mpeg2video" => "mpeg2_cuvid",
-                "vc1"        => "vc1_cuvid",
-                "vp8"        => "vp8_cuvid",
-                "vp9"        => "vp9_cuvid",
-                "av1"        => "av1_cuvid",
-                _            => "h264_cuvid"  // fallback — flagged for future revisit
-            };
+            // Not the older <codec>_cuvid decoders: they drop HDR10's
+            // mastering display and light level, and label a DVD that names
+            // no color format "gbr", which stops the transcode if the disc
+            // names one later (measured 2026-12-16).
+            hwDecoder = sourceCodec;
         }
 
         // ── Determine whether 10-bit promotion is needed ──────────────
@@ -380,7 +374,13 @@ public static class CommandBuilder
         }
         else
         {
-            // CUDA pipeline — original behaviour.
+            // A burn puts the film and the subtitle on one named connection to
+            // the card. With one each, nothing keeps them in order: the next
+            // subtitle can overwrite the current one before it is drawn, and
+            // the two flicker back and forth (measured 2026-12-16).
+            if (hasBurn)
+                sb.Append(" -init_hw_device cuda=card -filter_hw_device card -hwaccel_device card");
+
             sb.Append(" -hwaccel cuda -hwaccel_output_format cuda");
             sb.Append($" -c:v {hwDecoder}");
         }
@@ -444,28 +444,40 @@ public static class CommandBuilder
             //                              the base layer (not nv12, not p010le)
             //   fps=24000/1001             matches source frame rate for PGS sync
             //   format=yuva420p            CPU converts PGS bgra → yuva420p
-            //   hwupload_cuda              uploads subtitle frames to GPU
-            //   overlay_cuda               composites on GPU
+            //   tpad                       holds the last subtitle frame, so the
+            //                              subtitle side never ends first
+            //   hwupload                   uploads subtitle frames to GPU, through
+            //                              the film's connection (hwupload_cuda
+            //                              opens its own)
+            //   overlay_cuda               composites on GPU; shortest=1 ends it
+            //                              with the film
             //
-            // 10-bit output is handled by -profile main10 on the encoder —
-            // no filter-side pixel format conversion needed. overlay_cuda
-            // does not support p010le input so the encoder handles promotion.
+            // Without tpad and shortest=1 the output runs past the film: a
+            // PGS subtitle names no end, ffmpeg gives the last one an end
+            // about 50 days on, and fps fills the time with frames. shortest=1
+            // alone can drop the film's last frames when the subtitles end
+            // early.
+            //
+            // overlay_cuda does not support p010le input, so the picture is
+            // 8-bit here; -highbitdepth has the encoder write 10-bit.
             //
             // Filter chain stages:
-            //   1. [0:v] → scale_cuda=format=yuv420p → [main]
-            //   2. [0:s:N] → fps,format=yuva420p,hwupload_cuda → [sub]
+            //   1. [0:v] → yadif_cuda (interlaced only), scale_cuda=format=yuv420p → [main]
+            //   2. [0:s:N] → fps,format=yuva420p,tpad,hwupload → [sub]
             //   3. [main][sub] → overlay_cuda → [vout]
             var filterParts = new List<string>();
 
-            // Stage 1: scale_cuda — convert to yuv420p for overlay_cuda compatibility
-            filterParts.Add("[0:v]scale_cuda=format=yuv420p[main]");
+            // Stage 1: deinterlace when needed, as on the non-burn path, then
+            // scale_cuda — convert to yuv420p for overlay_cuda compatibility
+            var deinterlace = isInterlaced ? "yadif_cuda=mode=1," : "";
+            filterParts.Add($"[0:v]{deinterlace}scale_cuda=format=yuv420p[main]");
 
             // Stage 2: PGS subtitle — CPU decode, format convert, upload to GPU
             var fps = video?.FrameRate ?? "24000/1001";
-            filterParts.Add($"[0:s:{burnTrackIndex}]fps={fps},format=yuva420p,hwupload_cuda[sub]");
+            filterParts.Add($"[0:s:{burnTrackIndex}]fps={fps},format=yuva420p,tpad=stop=-1:stop_mode=clone,hwupload[sub]");
 
             // Stage 3: composite on GPU
-            filterParts.Add("[main][sub]overlay_cuda=ts_sync_mode=nearest:repeatlast=1[vout]");
+            filterParts.Add("[main][sub]overlay_cuda=ts_sync_mode=nearest:shortest=1[vout]");
 
             sb.Append($" -filter_complex \"{string.Join(";", filterParts)}\"");
         }
@@ -495,48 +507,41 @@ public static class CommandBuilder
         // NVENC HEVC: always use -profile main10.
         // Testing confirmed -profile main10 is faster than -highbitdepth +
         // scale_cuda=format=p010le (286 fps vs 278 fps on h264 1080p source),
-        // produces correct Main 10 output, and works with both the burn and
-        // non-burn filter paths.
+        // and produces correct Main 10 output from the non-burn path.
         if (!useIntel && useHevc)
             sb.Append(" -profile main10");
 
-        // ── Subtitle-burn SPS crop fix ────────────────────────────────
-        // overlay_cuda does not propagate the main input's display crop
-        // to its output. When the source height is not 16-aligned (e.g.
-        // 1080), NVDEC decodes into a 16-aligned CUDA surface (1088) and
-        // the overlay pass produces a 1088-tall frame with uninitialized
-        // memory in the bottom N rows — which renders green in YUV.
-        // hevc_nvenc then writes coded_height=1088 with crop_bottom=0 in
-        // the SPS, leaving the green padding visible in the output.
-        //
-        // The non-burn path does not hit this because scale_cuda alone
-        // preserves the 1080 display geometry end-to-end; overlay_cuda is
-        // where the crop information is lost.
-        //
-        // Fix: patch the SPS conformance crop window after encode via
-        // hevc_metadata bitstream filter. This is metadata-only — no
-        // re-encode, no performance impact. Produces a file with
-        // display_height=1080, coded_height=1088, matching how the
-        // non-burn path reports dimensions and how every legitimate
-        // 1080p HEVC file is structured.
-        //
-        // Only needed on the NVENC HEVC burn path for sources whose
-        // height is not already 16-aligned. QSV handles crop correctly
-        // via its own encoder and does not hit this bug.
-        if (!useIntel && useHevc && hasBurn)
-        {
-            var srcHeight = 0;
-            var res = video?.Resolution ?? "";
-            var xIdx = res.IndexOf('x');
-            if (xIdx > 0)
-                int.TryParse(res.Substring(xIdx + 1), out srcHeight);
+        // Leaves out the source's timecodes. Works around an ffmpeg fault:
+        // hevc_nvenc writes them in a form ffmpeg's own hevc_metadata (the
+        // crop fix below) can't read, so every frame of a film that has them
+        // fails there (measured 2026-12-16).
+        if (!useIntel && useHevc)
+            sb.Append(" -s12m_tc 0");
 
-            if (srcHeight > 0)
-            {
-                var vPad = (16 - srcHeight % 16) % 16;
-                if (vPad > 0)
-                    sb.Append($" -bsf:v hevc_metadata=crop_bottom={vPad}");
-            }
+        // The burn path hands the encoder an 8-bit picture, and -profile main10
+        // alone leaves the output 8-bit (measured 2026-12-16).
+        if (!useIntel && useHevc && hasBurn)
+            sb.Append(" -highbitdepth 1");
+
+        // ── Subtitle-burn crop fix ────────────────────────────────────
+        // scale_cuda keeps its frames in buffers rounded up to 32 both ways.
+        // When overlay_cuda has to copy a frame before drawing on it, the copy
+        // takes the buffer's size, and the added lines and columns come out
+        // green: 8 lines under 1080, 16 columns beside a DVD's 720. Whether it
+        // copies depends on timing, so the bar can't be foreseen.
+        //
+        // The fix sets the stream's own crop after the encode (metadata only,
+        // no re-encode). It replaces the crop the encoder wrote rather than
+        // adding to it, so it is right with or without the bar; see BurnCrop.
+        if (!useIntel && hasBurn)
+        {
+            var crop   = new List<string>();
+            var right  = BurnCrop(video?.SourceWidth  ?? 0, useHevc);
+            var bottom = BurnCrop(video?.SourceHeight ?? 0, useHevc);
+            if (right  > 0) crop.Add($"crop_right={right}");
+            if (bottom > 0) crop.Add($"crop_bottom={bottom}");
+            if (crop.Count > 0)
+                sb.Append($" -bsf:v {(useHevc ? "hevc" : "h264")}_metadata={string.Join(":", crop)}");
         }
 
         // Preset: "None" omits the flag (NVENC auto-selects; QSV defaults to
@@ -552,7 +557,7 @@ public static class CommandBuilder
         // Quality flags — vendor-specific.
         // NVENC: -cq 19 -spatial-aq 1 -aq-strength 10  (constant quality + AQ)
         // QSV:   -global_quality 23 -look_ahead 1       (ICQ mode + look-ahead)
-        var qualityFlags = useIntel
+        qualityFlags ??= useIntel
             ? AppSettings.Instance.QsvQualityFlags
             : AppSettings.Instance.NvencQualityFlags;
         if (!string.IsNullOrWhiteSpace(qualityFlags))
@@ -564,6 +569,10 @@ public static class CommandBuilder
         // explicitly tag the output stream with the same color metadata.
         // Without these flags, ffmpeg leaves the output untagged and
         // players fall back to SDR tone-mapping on HDR displays.
+        //
+        // The mastering display and light level have no flags: the decoder
+        // reads them and the encoder writes them (on NVIDIA, HEVC output
+        // with ffmpeg 8.0 or newer).
         //
         // DoVi is handled above via the copy path — this block is only
         // reached for SDR and HDR10/HLG sources.
@@ -577,15 +586,6 @@ public static class CommandBuilder
 
             if (!string.IsNullOrWhiteSpace(video.ColorSpace))
                 sb.Append($" -colorspace {video.ColorSpace}");
-
-            // Static HDR10 SEI: mastering display color volume (SEI 137).
-            if (!string.IsNullOrWhiteSpace(video.MasterDisplay))
-                sb.Append($" -master_display \"{video.MasterDisplay}\"");
-
-            // Static HDR10 SEI: content light level (SEI 144).
-            // MaxCLL,MaxFALL — e.g. "1000,400".
-            if (!string.IsNullOrWhiteSpace(video.MaxCll))
-                sb.Append($" -max_cll \"{video.MaxCll}\"");
         }
 
         // ── Audio — per track ─────────────────────────────────────────
@@ -611,6 +611,33 @@ public static class CommandBuilder
         sb.Append($" \"{outputFile}\"");
 
         return sb.ToString();
+    }
+
+    // ── ExpectedFrames ────────────────────────────────────────────────
+    // The frames a whole transcode of this track writes, or null when the
+    // source names no count. NVIDIA's deinterlacing makes one picture of each
+    // half (yadif_cuda=mode=1), so it writes two for every interlaced picture.
+    public static long? ExpectedFrames(TranscodeVideoTrack video)
+    {
+        if (video.SourceFrames <= 0)  return null;
+        if (video.HasDoVi)            return video.SourceFrames;   // copied as it is
+
+        var pictures = video.StoredAsFields ? video.SourceFrames / 2 : video.SourceFrames;
+        var useIntel = AppSettings.Instance.GpuVendor.Equals("Intel", StringComparison.OrdinalIgnoreCase);
+        return video.IsInterlaced && !useIntel ? pictures * 2 : pictures;
+    }
+
+    // ── BurnCrop ──────────────────────────────────────────────────────
+    // How much of one side (width or height) of a burned picture to hide.
+    // NVENC stores HEVC in multiples of 32, so what is over is hidden whether
+    // or not the burn added it. H.264 is stored in multiples of 16: where that
+    // isn't the multiple of 32 too (720, 2160), a crop would cut into a picture
+    // that has no bar, so there is none.
+    private static int BurnCrop(int size, bool hevc)
+    {
+        int over32 = (32 - size % 32) % 32;
+        int over16 = (16 - size % 16) % 16;
+        return hevc || over16 == over32 ? over32 : 0;
     }
 
     // ── AppendAudioArgs ───────────────────────────────────────────────

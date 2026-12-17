@@ -7,20 +7,32 @@
 //   - Populate the TreeView with folders (and optionally files)
 //     from the input directory
 //   - Process checked items when Start is clicked:
-//       * Files with a .txt settings file → run the saved command
-//       * Files without a settings file   → run Robocopy to copy
+//       * Files with a settings record → run the command built from it
+//       * Files without one → Remux copies them (robocopy); Transcode
+//         runs from defaults, or copies them when Always Convert to
+//         HEVC is off
+//     Each file is written to <Output>\Processing\ and moved into
+//     place only when it finishes cleanly; output files that already
+//     exist are asked about once, at Start
 //   - Stream live process output to the log TextBox
+//   - Check a transcode wrote the whole film, and ask when the run ends
+//     whether to keep one that came out short
+//   - Color each file's and folder's row by how it ended
 //   - Cancel the running process when Cancel is clicked
 // ============================================================
 
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 
 namespace TranscodeTools;
@@ -37,19 +49,22 @@ public partial class RunRemux : Window
     private bool             _cancelRequested;
     private bool             _isRunning;
 
-    // Tracks which folder names had at least one file fail during a run.
-    // Populated by ProcessFileAsync; read by the move worker.
-    // Cleared at the start of each run so stale errors don't carry over.
-    private readonly HashSet<string> _foldersWithErrors = new(StringComparer.OrdinalIgnoreCase);
+    // What the OUTPUT box shows (RunOutput). Any thread may add to it.
+    private readonly RunOutput _output;
 
     // ── Parallel move infrastructure ──────────────────────────────────
-    // As each top-level folder's files all finish successfully, its name
-    // is enqueued here and the move worker picks it up immediately —
-    // moves run in parallel with ongoing processing of other folders.
+    // As each selected folder's files have all run, its name
+    // (relative to Input: a movie folder, or "Show\Season 01") is enqueued
+    // here and the move worker picks it up immediately — moves run in
+    // parallel with ongoing processing of other folders.
     //
     // ConcurrentQueue is thread-safe for simultaneous enqueue (processing
     // loop) and dequeue (move worker) without needing a lock.
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _moveQueue = new();
+
+    // Folders queued or being moved, so Cancel says it is waiting for them
+    // only when it is.
+    private int _movesPending;
 
     // The long-lived move worker task, started at the same time as the
     // processing loop and awaited after it finishes.
@@ -60,14 +75,83 @@ public partial class RunRemux : Window
     // The worker drains any remaining queue entries before exiting.
     private volatile bool _processingComplete;
 
-    // Per-folder file counts — built before the loop starts.
-    // _folderFileTotal: how many files were queued for each top-level folder.
-    // _folderFileDone:  incremented after each ProcessFileAsync completes.
-    // When Done == Total the folder is either queued for move or marked failed.
-    private readonly Dictionary<string, int> _folderFileTotal = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, int> _folderFileDone  = new(StringComparer.OrdinalIgnoreCase);
+    // Per-folder file lists — built before the loop starts, keyed on the
+    // selected folder (movie folder or show season folder).
+    // _folderFiles:    the files queued for that folder.
+    // _folderFileDone: incremented after each ProcessFileAsync completes.
+    // When Done == the folder's file count, FinishFolder settles its move.
+    private readonly Dictionary<string, List<string>> _folderFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int>          _folderFileDone = new(StringComparer.OrdinalIgnoreCase);
 
-    // Maps top-level folder name → RunFolderNode so the move worker can
+    // Clashes with Completed\, settled by the one prompt at Start.
+    // _overwriteFiles: "Folder\File.mkv" paths the user agreed to overwrite.
+    //                  Only these may replace a file in Completed\ — one that
+    //                  appears there during the run fails its folder instead.
+    // _heldFolders:    folders the user chose to leave in Input (answered No).
+    private readonly HashSet<string> _overwriteFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _heldFolders    = new(StringComparer.OrdinalIgnoreCase);
+
+    // Output files already present that the user chose to overwrite
+    // (Continue at Start). Only these may be replaced when a finished file
+    // moves into place.
+    private readonly HashSet<string> _overwriteOutputs = new(StringComparer.OrdinalIgnoreCase);
+
+    // Each file is written here under the Output folder and moved into
+    // place only when it finishes cleanly. In the global exclusion list.
+    internal const string StagingFolderName = "Processing";
+
+    // mkvmerge's exit code for a finished file with warnings.
+    private const int MkvMergeWarningsExitCode = 1;
+
+    // How a file ended, least serious first: the most serious one colours its
+    // folder (Andy, 2026-12-17). Each has a brush in RunRemux.xaml, named
+    // <state>Row.
+    private enum RowState
+    {
+        Done,
+        Left,     // done, but the user said No to overwriting in Completed\
+        Kept,     // a short file was kept
+        Failed,
+    }
+
+    // Of the files that ran: how each ended, by folder then file name, and its
+    // row in the tree, by "Folder\File.mkv".
+    private readonly Dictionary<string, Dictionary<string, RowState>> _fileStates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TreeViewItem> _fileItems = new(StringComparer.OrdinalIgnoreCase);
+
+    // Why the file being processed failed, for its row.
+    private string _failure = "";
+
+    // The tree shows a finished run. Start then reads Refresh, which lists the
+    // folders again: what moved is gone from them (Andy, 2026-12-17).
+    private bool _showingResults;
+
+    // Transcodes that came out short, kept in Processing\ until the run ends
+    // and the user is asked about each.
+    private readonly List<ShortFile> _shortFiles = new();
+    private sealed record ShortFile(RunFileNode File, long Written, long Expected)
+    {
+        public string Count => $"{Written:N0} of {Expected:N0} frames written";
+    }
+
+    // A command ready to run. ExpectedFrames: what a whole transcode writes,
+    // null when that isn't known or isn't checked.
+    private sealed record RunCommand(string Command, long? ExpectedFrames = null, double SourceSeconds = 0);
+
+    // The window has closed, so nothing more can be asked.
+    private bool _closed;
+
+    // Test Mode, read once at Start so every file of the run agrees.
+    private bool _testMode;
+
+    // Files whose settings record can't run as it stands (saved for the
+    // other GPU, or unreadable), keyed "Folder\File.mkv", with the reason.
+    // While any exist, Show Files is switched on and locked, and those
+    // files are greyed so they can't be ticked (Andy, 2026-11-29).
+    private Dictionary<string, string> _blockedFiles = new(StringComparer.OrdinalIgnoreCase);
+    private bool _showFilesLocked;
+
+    // Maps selected folder name → RunFolderNode so the move worker can
     // retrieve the TreeItem reference for colour updates. Built at run start.
     private readonly Dictionary<string, RunFolderNode> _folderNodes = new(StringComparer.OrdinalIgnoreCase);
 
@@ -90,6 +174,7 @@ public partial class RunRemux : Window
     public RunRemux(string inputDirectory, string outputDirectory, bool isTranscodeMode)
     {
         InitializeComponent();
+        _output = new RunOutput(OutputLog);
 
         _inputDirectory  = inputDirectory;
         _outputDirectory = outputDirectory;
@@ -106,6 +191,8 @@ public partial class RunRemux : Window
             // is gone. Release() is idempotent — safe even if no Acquire
             // happened.
             PowerKeepAwake.Release();
+            _closed = true;
+            _output.Stop();
             RunCompleted?.Invoke(this, EventArgs.Empty);
         };
     }
@@ -330,22 +417,39 @@ public partial class RunRemux : Window
     private void PopulateFolderTree()
     {
         FolderTree.Items.Clear();
+        _showingResults  = false;
+        StartBtn.Content = "Start";
+
+        // Nothing in the new tree is ticked.
+        _suppressSelectAllSync      = true;
+        SelectAllCheckBox.IsChecked = false;
+        _suppressSelectAllSync      = false;
 
         if (string.IsNullOrWhiteSpace(_inputDirectory) ||
             !Directory.Exists(_inputDirectory)) return;
 
-        var modeFolder = _isTranscodeMode ? "Transcode" : "Remux";
-        var showFiles  = ShowFilesCheckBox.IsChecked == true;
+        // Blocked files can only be shown, and left unticked, as files.
+        // Ticking Show Files raises its Changed event, which builds the
+        // tree again.
+        _blockedFiles    = FindBlockedFiles();
+        _showFilesLocked = _blockedFiles.Count > 0;
+        ShowFilesCheckBox.IsEnabled = !_showFilesLocked && !_isRunning;
+        ShowFilesCheckBox.ToolTip   = _showFilesLocked
+            ? "On while files with settings that need saving again are listed (red)."
+            : null;
+        if (_showFilesLocked && ShowFilesCheckBox.IsChecked != true)
+        {
+            ShowFilesCheckBox.IsChecked = true;
+            return;
+        }
+
+        var showFiles = ShowFilesCheckBox.IsChecked == true;
 
         try
         {
             var folders = Directory.GetDirectories(_inputDirectory)
                 .Select(Path.GetFileName)
-                .Where(name => name != null &&
-                               !name.Equals("Remux",     StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Transcode", StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Logs",      StringComparison.OrdinalIgnoreCase) &&
-                               !name.Equals("Completed", StringComparison.OrdinalIgnoreCase))
+                .Where(name => name != null && !ExcludedFolders.Contains(name))
                 .OrderBy(name => name);
 
             foreach (var folderName in folders)
@@ -378,10 +482,15 @@ public partial class RunRemux : Window
                         var relativePath = Path.Combine(folderName, seasonName);
                         var seasonNode   = new RunFolderNode { FolderName = relativePath };
                         var seasonItem   = BuildFolderTreeItem(
-                            seasonNode, relativePath, seasonName, modeFolder, showFiles);
+                            seasonNode, relativePath, seasonName, showFiles);
 
                         showItem.Items.Add(seasonItem);
                     }
+
+                    if (ShowFolder.HasOwnFiles(folderPath))
+                        showItem.Items.Add(BuildFolderTreeItem(
+                            new RunFolderNode { FolderName = folderName },
+                            folderName, ShowFolder.OwnFilesLabel, showFiles));
 
                     FolderTree.Items.Add(showItem);
                 }
@@ -390,7 +499,7 @@ public partial class RunRemux : Window
                     // ── Movie: single selectable checkbox node ────────────
                     var folderNode = new RunFolderNode { FolderName = folderName };
                     var treeItem   = BuildFolderTreeItem(
-                        folderNode, folderName, folderName, modeFolder, showFiles);
+                        folderNode, folderName, folderName, showFiles);
                     FolderTree.Items.Add(treeItem);
                 }
             }
@@ -409,7 +518,7 @@ public partial class RunRemux : Window
     // folderRelativePath — path relative to input dir (e.g. "Show\Season 01")
     // displayName        — label shown on the checkbox (e.g. "Season 01")
     private TreeViewItem BuildFolderTreeItem(RunFolderNode node, string folderRelativePath,
-                                              string displayName, string modeFolder, bool showFiles)
+                                              string displayName, bool showFiles)
     {
         var checkBox = new CheckBox
         {
@@ -447,9 +556,11 @@ public partial class RunRemux : Window
                 if (fileName == null) continue;
 
                 var nameNoExt    = Path.GetFileNameWithoutExtension(fileName);
-                var settingsFile = Path.Combine(_inputDirectory, modeFolder,
-                                       folderRelativePath, nameNoExt + ".txt");
+                var settingsFile = FileSettings.PathFor(_inputDirectory, _isTranscodeMode,
+                                                        folderRelativePath, fileName);
                 var hasSettings  = File.Exists(settingsFile);
+                var blocked      = _blockedFiles.TryGetValue(Path.Combine(folderRelativePath, fileName),
+                                                             out var reason);
 
                 var fileNode = new RunFileNode
                 {
@@ -463,9 +574,13 @@ public partial class RunRemux : Window
                     Content    = nameNoExt,
                     FontSize   = 12,
                     Foreground = (Brush)Application.Current.FindResource("ForegroundColor"),
-                    Background = hasSettings ? Brushes.Green : Brushes.White,
+                    Background = blocked ? BlockedBrush : hasSettings ? Brushes.Green : Brushes.White,
+                    IsEnabled  = !blocked,
+                    ToolTip    = reason,
                     Tag        = fileNode
                 };
+                // A disabled control shows no tooltip unless told to.
+                ToolTipService.SetShowOnDisabled(fileCheckBox, true);
                 fileCheckBox.Checked   += FileCheckBox_Changed;
                 fileCheckBox.Unchecked += FileCheckBox_Changed;
 
@@ -481,6 +596,43 @@ public partial class RunRemux : Window
         catch { /* Skip folders we can't read */ }
 
         return treeItem;
+    }
+
+    private static readonly Brush BlockedBrush =
+        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E53935"));
+
+    // Reads the settings record of every file in the Input folder's
+    // selectable folders (movie, show and season folders) and returns
+    // the files whose record blocks them, with the reason. Records only:
+    // no ffprobe, so this stays quick.
+    private Dictionary<string, string> FindBlockedFiles()
+    {
+        var blocked = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var selectable = Directory.GetDirectories(_inputDirectory)
+                .Where(path => !ExcludedFolders.Contains(Path.GetFileName(path)))
+                .SelectMany(path => Directory.GetDirectories(path) is { Length: > 0 } seasons
+                    ? seasons.Select(season => Path.Combine(Path.GetFileName(path), Path.GetFileName(season)))
+                             .Append(Path.GetFileName(path))
+                    : [Path.GetFileName(path)]);
+
+            foreach (var folder in selectable)
+            {
+                foreach (var file in Directory.GetFiles(Path.Combine(_inputDirectory, folder), "*.mkv"))
+                {
+                    var fileName = Path.GetFileName(file);
+                    var record   = FileSettings.PathFor(_inputDirectory, _isTranscodeMode, folder, fileName);
+                    if (File.Exists(record) && FileSettings.Problem(record, _isTranscodeMode) is { } problem)
+                        blocked[Path.Combine(folder, fileName)] = problem;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLog($"Error reading input directory: {ex.Message}");
+        }
+        return blocked;
     }
 
     // ── Folder checkbox cascade ───────────────────────────────────────
@@ -503,9 +655,10 @@ public partial class RunRemux : Window
         var treeItem = FindAncestor<TreeViewItem>(cb as DependencyObject);
         if (treeItem == null) return;
 
+        // A greyed (blocked) file is never ticked.
         foreach (TreeViewItem child in treeItem.Items)
         {
-            if (child.Header is CheckBox childCb)
+            if (child.Header is CheckBox { IsEnabled: true } childCb)
                 childCb.IsChecked = isChecked;
         }
     }
@@ -564,7 +717,7 @@ public partial class RunRemux : Window
     {
         foreach (TreeViewItem item in items)
         {
-            if (item.Header is CheckBox cb)
+            if (item.Header is CheckBox { IsEnabled: true } cb)
                 cb.IsChecked = isChecked;
 
             if (item.Items.Count > 0)
@@ -663,7 +816,7 @@ public partial class RunRemux : Window
         var result = new List<CheckBox>();
         foreach (TreeViewItem item in items)
         {
-            if (item.Header is CheckBox cb)
+            if (item.Header is CheckBox { IsEnabled: true } cb)
                 result.Add(cb);
             if (item.Items.Count > 0)
                 result.AddRange(CollectAllFolderCheckBoxes(item.Items));
@@ -677,6 +830,13 @@ public partial class RunRemux : Window
     {
         if (_isRunning) return;
 
+        if (_showingResults)
+        {
+            PopulateFolderTree();
+            SyncTestModeCheckBox();
+            return;
+        }
+
         var filesToProcess = GetCheckedFiles();
         if (filesToProcess.Count == 0)
         {
@@ -685,6 +845,18 @@ public partial class RunRemux : Window
             return;
         }
 
+        // Output files that already exist are asked about first: Cancel
+        // means nothing runs, so the Completed\ question would not matter.
+        _testMode = _isTranscodeMode && TestModeCheckBox.IsChecked == true;
+        if (!ConfirmOutputOverwrites(filesToProcess)) return;
+
+        // Asked once, before anything runs: the clash is between files in
+        // Input and files already in Completed\, both known now.
+        _overwriteFiles.Clear();
+        _heldFolders.Clear();
+        if (!AppSettings.Instance.DisableMoveCompleted)
+            AskAboutCompletedClashes(filesToProcess);
+
         // Switch to running state
         _isRunning          = true;
         _cancelRequested    = false;
@@ -692,7 +864,7 @@ public partial class RunRemux : Window
         StartBtn.IsEnabled      = false;
         CancelCloseBtn.Content  = "Cancel";
         ShowFilesCheckBox.IsEnabled = false;
-        OutputLog.Clear();
+        _output.Clear();
 
         // Keep system + display awake for the duration of the run.
         // Without this, Windows can sleep mid-job (idle timer fires
@@ -706,26 +878,28 @@ public partial class RunRemux : Window
         _runTimestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
         _lastRunLogPaths.Clear();
         ViewLogMenuItem.IsEnabled = false;
-        _foldersWithErrors.Clear();
+        _shortFiles.Clear();
         _moveWorkerTask = null;
 
-        // ── Build per-folder file counts and node map ─────────────────
+        // ── Build per-folder file lists and node map ──────────────────
         // We need to know when every file in a folder is done so we can
         // immediately queue that folder for moving — without waiting for
         // the entire run to finish.
-        _folderFileTotal.Clear();
+        _folderFiles.Clear();
         _folderFileDone.Clear();
         _folderNodes.Clear();
 
         foreach (var file in filesToProcess)
         {
-            var top = file.FolderName.Split('\\')[0];
-            _folderFileTotal[top] = _folderFileTotal.TryGetValue(top, out var n) ? n + 1 : 1;
-            _folderFileDone[top]  = 0;
+            if (!_folderFiles.TryGetValue(file.FolderName, out var files))
+                _folderFiles[file.FolderName] = files = new List<string>();
+            files.Add(file.FileName);
+            _folderFileDone[file.FolderName] = 0;
         }
 
         // Walk the live tree to populate _folderNodes with TreeItem references.
         BuildFolderNodeMap();
+        PrepareRows();
 
         // ── Start the move worker alongside the processing loop ───────
         // The worker runs independently, draining _moveQueue as folders
@@ -739,7 +913,7 @@ public partial class RunRemux : Window
             if (_cancelRequested) break;
 
             // Blank line before each file block (except the first) for readability
-            if (OutputLog.Text.Length > 0)
+            if (!_output.IsEmpty)
                 AppendLog("");
 
             AppendLog($"--- Processing: {file.FolderName}\\{file.FileName} ---");
@@ -747,32 +921,16 @@ public partial class RunRemux : Window
 
             if (_cancelRequested)
             {
-                // Cancel message depends on whether auto-move is active.
-                // When auto-move is disabled the "waiting for folder moves"
-                // wording is a lie — no worker is running, nothing to wait
-                // for. Keep the message truthful so the user isn't misled.
-                AppendLog(AppSettings.Instance.DisableMoveCompleted
-                    ? "Job cancelled."
-                    : "Job cancelled. Waiting for folder moves to complete\u2026");
+                AppendLog(Volatile.Read(ref _movesPending) > 0
+                    ? "Job cancelled. Waiting for folder moves to complete\u2026"
+                    : "Job cancelled.");
                 break;
             }
 
             // ── Check if this folder is now fully processed ───────────
-            // If all files for this top-level folder are done and none had
-            // errors, enqueue it for moving immediately.
-            if (!AppSettings.Instance.DisableMoveCompleted)
-            {
-                var top = file.FolderName.Split('\\')[0];
-                _folderFileDone[top] = (_folderFileDone.TryGetValue(top, out var done) ? done : 0) + 1;
-
-                var allDone   = _folderFileDone[top] >= _folderFileTotal[top];
-                var hasErrors = _foldersWithErrors.Any(err =>
-                    err.Equals(top, StringComparison.OrdinalIgnoreCase) ||
-                    err.StartsWith(top + "\\", StringComparison.OrdinalIgnoreCase));
-
-                if (allDone && !hasErrors)
-                    _moveQueue.Enqueue(top);
-            }
+            var folder = file.FolderName;
+            if (++_folderFileDone[folder] >= _folderFiles[folder].Count)
+                FinishFolder(folder);
         }
 
         if (!_cancelRequested)
@@ -791,116 +949,167 @@ public partial class RunRemux : Window
 
         // Restore UI state
         _isRunning                  = false;
+        _showingResults             = true;
         StartBtn.IsEnabled          = true;
+        StartBtn.Content            = "Refresh";
         CancelCloseBtn.Content      = "Close";
         CancelCloseBtn.IsEnabled    = true;
-        ShowFilesCheckBox.IsEnabled = true;
+        ShowFilesCheckBox.IsEnabled = !_showFilesLocked;
 
         // Release the system/display keep-awake acquired at the top of
         // this method. Windows resumes counting idle time from here.
         PowerKeepAwake.Release();
 
-        // Re-run the output check so folders completed in this run
-        // get their ✓ checkmarks without needing to reopen the window.
-        StartOutputCheck();
+        AskAboutShortFiles();
     }
+
+    // ── Folder finished ───────────────────────────────────────────────
+    // All the folder's files have run. Queues the good ones to move, unless
+    // the user said No to overwriting in Completed\, or Preferences has moves
+    // off, for every folder or for one where a file failed.
+    private void FinishFolder(string folder)
+    {
+        var settings = AppSettings.Instance;
+        var done     = DoneFiles(folder);
+        var problems = _fileStates[folder].Values.Any(state => state > RowState.Left);
+
+        if (done.Count > 0 && _heldFolders.Contains(folder))
+        {
+            AppendLog($"  Move skipped (files already in Completed): {folder}");
+            foreach (var fileName in done)
+                SetFileRow(folder, fileName, RowState.Left, "Source file not moved by choice");
+        }
+        else if (done.Count > 0 && !settings.DisableMoveCompleted &&
+                 !(problems && settings.DisableMoveCompletedFiles))
+        {
+            Interlocked.Increment(ref _movesPending);
+            _moveQueue.Enqueue(folder);
+            return;   // the move worker colours the folder
+        }
+
+        PaintFolderRow(folder);
+    }
+
+    // The folder's good files, in the order they ran.
+    private List<string> DoneFiles(string folder) =>
+        _folderFiles[folder].Where(name => _fileStates[folder].GetValueOrDefault(name, RowState.Failed) == RowState.Done).ToList();
 
     // ── Build folder node map ─────────────────────────────────────────
     // Walks the live TreeView and populates _folderNodes with the
     // RunFolderNode (which holds a TreeItem reference) for every
-    // selectable node, keyed on its top-level folder name.
+    // selectable node — movie folders and TV season folders — keyed on
+    // its folder name relative to Input. Each moves, and is coloured, on
+    // its own.
     private void BuildFolderNodeMap()
     {
         foreach (TreeViewItem topItem in FolderTree.Items)
         {
             if (topItem.Tag is RunFolderNode movieNode)
             {
-                // Movie — top item is directly selectable
-                var top = movieNode.FolderName.Split('\\')[0];
-                _folderNodes[top] = movieNode;
+                _folderNodes[movieNode.FolderName] = movieNode;
+                continue;
             }
-            else
+
+            foreach (TreeViewItem seasonItem in topItem.Items)
             {
-                // TV show — season children are the selectable nodes.
-                // We want the show's top-level folder, which is the
-                // show item itself (plain TextBlock header, no Tag).
-                // Use the first season's FolderName to extract it.
-                foreach (TreeViewItem seasonItem in topItem.Items)
-                {
-                    if (seasonItem.Tag is RunFolderNode seasonNode)
-                    {
-                        var top = seasonNode.FolderName.Split('\\')[0];
-                        if (!_folderNodes.ContainsKey(top))
-                        {
-                            // For TV shows we colour the show-level TreeViewItem
-                            // (the non-selectable header row) rather than the
-                            // individual season rows, so the whole show lights up.
-                            _folderNodes[top] = new RunFolderNode
-                            {
-                                FolderName = top,
-                                TreeItem   = topItem
-                            };
-                        }
-                    }
-                }
+                if (seasonItem.Tag is RunFolderNode seasonNode)
+                    _folderNodes[seasonNode.FolderName] = seasonNode;
             }
         }
     }
 
+    // ── Overwrite prompt ──────────────────────────────────────────────
+    // Lists the output files this run would replace and asks once, with
+    // Cancel as the default (Andy, 2026-11-29). Continue: they are replaced
+    // as each file finishes. Cancel: nothing runs.
+    private bool ConfirmOutputOverwrites(List<RunFileNode> filesToProcess)
+    {
+        _overwriteOutputs.Clear();
+        var clashing = filesToProcess.Where(f => File.Exists(FinalOutputPath(f))).ToList();
+        if (clashing.Count == 0) return true;
+        var existing = clashing.Select(FinalOutputPath).ToList();
+
+        var listed = FileListing.Lines(clashing.Select(f => (f.FolderName, f.FileName)).ToList());
+
+        var heading = existing.Count == 1 ? "1 file already exists." : $"{existing.Count} files already exist.";
+        if (!ConfirmDialog.Show(this, $"{heading} Overwrite?\n\n{listed}", "Files Already Exist",
+                                "Continue", cancelIsDefault: true))
+            return false;
+
+        _overwriteOutputs.UnionWith(existing);
+        return true;
+    }
+
+    // ── Clash prompt ──────────────────────────────────────────────────
+    // Lists the files about to run that already have a file of the same
+    // name in Completed\ and asks once whether to overwrite them.
+    // Yes: those files replace the ones in Completed\ as their folders move.
+    // No:  the run goes ahead; folders holding a clash stay in Input.
+    private void AskAboutCompletedClashes(List<RunFileNode> filesToProcess)
+    {
+        var completedRoot = Path.Combine(_inputDirectory, "Completed");
+        var clashes = filesToProcess
+            .Select(f => Path.Combine(f.FolderName, f.FileName))
+            .Where(rel => File.Exists(Path.Combine(completedRoot, rel)))
+            .ToList();
+        if (clashes.Count == 0) return;
+
+        var listed = FileListing.Lines(clashes.Select(rel => (Path.GetDirectoryName(rel)!, Path.GetFileName(rel))).ToList());
+
+        var answer = MessageBox.Show(this,
+            $"These files already exist in Completed:\n\n{listed}\n\n" +
+            "Overwrite them?\n\n" +
+            "Yes: overwrite them as their folders move.\n" +
+            "No: run anyway; the folders holding these files stay in Input.",
+            "Files Already in Completed",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+
+        if (answer == MessageBoxResult.Yes)
+            _overwriteFiles.UnionWith(clashes);
+        else
+            _heldFolders.UnionWith(clashes.Select(rel => Path.GetDirectoryName(rel)!));
+    }
+
     // ── Move worker ───────────────────────────────────────────────────
     // Runs alongside the processing loop. Drains _moveQueue as folders
-    // complete successfully. Exits when _processingComplete is true and
-    // the queue is empty. Colours the TreeViewItem amber → green/red.
+    // finish. Exits when _processingComplete is true and the queue is empty.
+    // Colours the folder amber while it moves, unless it already shows a
+    // problem, then by its files.
+    //
+    // Only the good files that ran move, each into the same place under
+    // Completed\ (folders created as needed), so a later disc of a season
+    // joins the folder an earlier one left there. A file move on the same
+    // drive is a rename. The source folder, and a show folder left with no
+    // seasons, are removed once empty.
     private async Task RunMoveWorkerAsync()
     {
         var completedRoot = Path.Combine(_inputDirectory, "Completed");
-        // Minimum amber visibility — even an instant Directory.Move gets
-        // a brief flash so the user sees the state change.
+        // Minimum amber visibility — even an instant move gets a brief
+        // flash so the user sees the state change.
         const int AmberMinMs = 300;
 
         while (!_processingComplete || !_moveQueue.IsEmpty)
         {
             if (_moveQueue.TryDequeue(out var folder))
             {
-                var source = Path.Combine(_inputDirectory, folder);
-                var dest   = Path.Combine(completedRoot, folder);
+                var files = DoneFiles(folder);
+                if (files.Count == _folderFiles[folder].Count)
+                    PaintFolderRow(folder, "MovingRow");
 
-                // ── Amber: move in progress ───────────────────────────
-                await SetFolderColourAsync(folder, "#FFE08A");
-
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-
-                bool success = false;
-                try
-                {
-                    if (!Directory.Exists(source))
-                    {
-                        AppendLog($"  Move skipped (not found): {folder}");
-                    }
-                    else if (Directory.Exists(dest))
-                    {
-                        AppendLog($"  Move skipped (destination exists): {folder}");
-                    }
-                    else
-                    {
-                        Directory.CreateDirectory(completedRoot);
-                        Directory.Move(source, dest);
-                        AppendLog($"  Moved: {folder}");
-                        success = true;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    AppendLog($"  Error moving {folder}: {ex.Message}");
-                }
+                var sw = Stopwatch.StartNew();
+                var (moved, problem) = await Task.Run(() => MoveFolderFiles(folder, files, completedRoot));
 
                 // Hold amber for at least AmberMinMs so it's always visible
                 var elapsed = (int)sw.ElapsedMilliseconds;
                 if (elapsed < AmberMinMs)
                     await Task.Delay(AmberMinMs - elapsed);
 
-                // ── Green on success, red on failure ──────────────────
-                await SetFolderColourAsync(folder, success ? "#4CAF50" : "#E53935");
+                foreach (var fileName in files.Take(moved))
+                    SetFileRow(folder, fileName, RowState.Done, "Done, source file moved");
+                if (problem != null)
+                    SetFileRow(folder, files[moved], RowState.Failed, $"Source file not moved: {problem}");
+                PaintFolderRow(folder);
+                Interlocked.Decrement(ref _movesPending);
             }
             else
             {
@@ -911,19 +1120,211 @@ public partial class RunRemux : Window
         }
     }
 
-    // Sets the Background of the TreeViewItem for the given top-level folder.
-    // Must be called from any thread — marshals to the UI dispatcher internally.
-    private Task SetFolderColourAsync(string topFolder, string hex)
+    // Moves the files into Completed\. Stops at the first one that fails; the
+    // files already moved stay moved. Returns how many moved and, if it
+    // stopped, what went wrong. Runs on a worker thread.
+    private (int Moved, string? Problem) MoveFolderFiles(string folder, List<string> files, string completedRoot)
     {
-        return Dispatcher.InvokeAsync(() =>
+        var source = Path.Combine(_inputDirectory, folder);
+        var dest   = Path.Combine(completedRoot, folder);
+        var moved  = 0;
+
+        try
         {
-            if (_folderNodes.TryGetValue(topFolder, out var node) &&
-                node.TreeItem != null)
+            Directory.CreateDirectory(dest);
+            foreach (var fileName in files)
             {
-                node.TreeItem.Background = new SolidColorBrush(
-                    (Color)ColorConverter.ConvertFromString(hex));
+                var rel = Path.Combine(folder, fileName);
+                File.Move(Path.Combine(source, fileName), Path.Combine(dest, fileName),
+                          overwrite: _overwriteFiles.Contains(rel));
+                moved++;
             }
-        }).Task;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLogFromWorker($"  Error moving {folder} ({moved} of {files.Count} moved): {ex.Message}");
+            return (moved, ex.Message);
+        }
+
+        AppendLogFromWorker($"  Moved: {folder} ({moved} file{(moved == 1 ? "" : "s")})");
+        RemoveEmptyFolders(source, _inputDirectory);
+        return (moved, null);
+    }
+
+    // Removes a folder once it is empty, then its parents up to (not
+    // including) root. Used for a source folder after its files move to
+    // Completed\ (a show folder whose last season just moved goes too) and
+    // for the staging folders under Processing\ once a file leaves them.
+    // A folder that still holds anything stays.
+    private void RemoveEmptyFolders(string folderPath, string root)
+    {
+        var stopAt  = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+        var current = Path.GetFullPath(folderPath).TrimEnd(Path.DirectorySeparatorChar);
+
+        try
+        {
+            while (!current.Equals(stopAt, StringComparison.OrdinalIgnoreCase) &&
+                   !Directory.EnumerateFileSystemEntries(current).Any())
+            {
+                Directory.Delete(current);
+                current = Path.GetDirectoryName(current)!;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppendLogFromWorker($"  Could not remove empty folder {current}: {ex.Message}");
+        }
+    }
+
+    // For the move worker: its lines go above the running tool's progress.
+    private void AppendLogFromWorker(string message) => _output.AddAboveProgress(message);
+
+    // ── Rows after a run ──────────────────────────────────────────────
+    // Each file that ran gets a row under its folder, coloured by how it
+    // ended, with the details on hover and its log on right-click. The folder
+    // takes the colour of its most serious file. All on the UI thread: the
+    // run and the move worker both return to it after each await.
+
+    // Readies the rows of the folders about to run. Check marks come off,
+    // since a colour takes their place: a mark says an output exists, maybe
+    // from an earlier run, a colour says how this run went.
+    private void PrepareRows()
+    {
+        _outputCheckCts?.Cancel();
+        _fileStates.Clear();
+        _fileItems.Clear();
+
+        foreach (var (folder, files) in _folderFiles)
+        {
+            _fileStates[folder] = new(StringComparer.OrdinalIgnoreCase);
+            if (!_folderNodes.TryGetValue(folder, out var node) || node.TreeItem is not { } folderItem) continue;
+
+            SetFolderCheckmark(folderItem, false);
+            foreach (var fileName in files)
+            {
+                var item = folderItem.Items.OfType<TreeViewItem>()
+                    .FirstOrDefault(i => i.Tag is RunFileNode shown && shown.FileName == fileName);
+                if (item == null)
+                {
+                    // Show Files is off, so the file has no row yet.
+                    item = new TreeViewItem
+                    {
+                        Header = new TextBlock { Text = Path.GetFileNameWithoutExtension(fileName), FontSize = 12 }
+                    };
+                    folderItem.Items.Add(item);
+                }
+                SetFileCheckmark(item, false);
+                _fileItems[Path.Combine(folder, fileName)] = item;
+            }
+        }
+    }
+
+    // Colours a file's row. One that needs attention colours its folder at
+    // once, and opens the folder and its show so it can be seen.
+    private void SetFileRow(string folder, string fileName, RowState state, string text)
+    {
+        _fileStates[folder][fileName] = state;
+        if (_fileItems.TryGetValue(Path.Combine(folder, fileName), out var item))
+        {
+            PaintRow(item, $"{state}Row");
+            item.ToolTip = text;
+            if (_lastRunLogPaths.TryGetValue($"{folder}\\{fileName}", out var logPath))
+                item.ContextMenu ??= LogMenu(logPath);
+        }
+
+        if (state < RowState.Kept) return;
+        PaintFolderRow(folder);
+        if (_folderNodes.TryGetValue(folder, out var node) && node.TreeItem is { } folderItem)
+        {
+            folderItem.IsExpanded = true;
+            if (folderItem.Parent is TreeViewItem show) show.IsExpanded = true;
+        }
+    }
+
+    private void SetFileRow(RunFileNode file, RowState state, string text) =>
+        SetFileRow(file.FolderName, file.FileName, state, text);
+
+    private void PaintFolderRow(string folder) =>
+        PaintFolderRow(folder, $"{_fileStates[folder].Values.Max()}Row");
+
+    private void PaintFolderRow(string folder, string key)
+    {
+        if (_folderNodes.TryGetValue(folder, out var node) && node.TreeItem is { } item)
+            PaintRow(item, key);
+    }
+
+    // key: one of the row brushes in RunRemux.xaml. The text is black on the
+    // two yellows, where the dark theme's light text can't be read.
+    private void PaintRow(TreeViewItem item, string key)
+    {
+        item.Background = (Brush)FindResource(key);
+        ((FrameworkElement)item.Header).SetValue(TextElement.ForegroundProperty,
+            key is "KeptRow" or "MovingRow" ? Brushes.Black : (Brush)FindResource("ForegroundColor"));
+    }
+
+    // The right-click menu that opens a file's own log.
+    private ContextMenu LogMenu(string logPath)
+    {
+        var view = new MenuItem { Header = "View Log" };
+        view.Click += (_, _) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(logPath) { UseShellExecute = true });
+            }
+            catch (Exception ex) when (ex is Win32Exception or IOException)
+            {
+                MessageDialog.Show(this, $"Could not open the log:\n{logPath}\n\n{ex.Message}", "View Log", DialogIcon.Warning);
+            }
+        };
+        return new ContextMenu { Items = { view } };
+    }
+
+    // ── Short files ───────────────────────────────────────────────────
+    // Asks about each transcode that came out short, once the run is over so
+    // a batch left running never waits on an answer (Andy, 2026-12-17). Keep
+    // puts it in Output; Delete, the default, removes it. The source stays in
+    // Input either way. With the window closed there is no one to ask: the
+    // files stay in Processing\, where running them again replaces them.
+    private void AskAboutShortFiles()
+    {
+        if (_closed) return;
+
+        foreach (var shortFile in _shortFiles)
+        {
+            var file      = shortFile.File;
+            var stagePath = StagingPath(file);
+            var finalPath = FinalOutputPath(file);
+
+            var replaces = File.Exists(finalPath) ? ", replacing the file already there" : "";
+            var keep = ConfirmDialog.Show(this,
+                $"{FileListing.DisplayName(file.FolderName, file.FileName)}\n\n" +
+                $"Only {shortFile.Written:N0} of {shortFile.Expected:N0} frames were written, so part of the picture is missing.\n\n" +
+                $"Keep: put it in Output{replaces}.\n" +
+                "Delete: remove it.\n\n" +
+                "The source stays in Input either way.",
+                "Short File", "Keep", cancelIsDefault: true, cancelLabel: "Delete");
+
+            if (!keep)
+            {
+                DeleteStaged(stagePath, AppendLog);
+                AppendLog($"  Short file deleted: {file.FolderName}\\{file.FileName}");
+                SetFileRow(file, RowState.Failed, $"Deleted, {shortFile.Count}");
+            }
+            else if (PlaceOutput(stagePath, finalPath, AppendLog, out _))
+            {
+                AppendLog($"  Short file kept: {finalPath}");
+                SetFileRow(file, RowState.Kept, $"Only {shortFile.Count}");
+            }
+            else
+            {
+                SetFileRow(file, RowState.Failed, "Could not be put in Output, see the output");
+            }
+
+            var stageFolder = Path.GetDirectoryName(stagePath)!;
+            if (Directory.Exists(stageFolder))
+                RemoveEmptyFolders(stageFolder, _outputDirectory);
+        }
     }
 
     // ── Cancel / Close button ─────────────────────────────────────────
@@ -937,18 +1338,17 @@ public partial class RunRemux : Window
             _cancelRequested         = true;
             CancelCloseBtn.Content   = "Please wait\u2026";
             CancelCloseBtn.IsEnabled = false;
+            // Only this run's own process (and anything it started) is
+            // killed. Killing by name also stopped every other mkvmerge,
+            // ffmpeg or robocopy on the PC, Rip mode's chapter check included.
             try
             {
-                // Kill mkvmerge, ffmpeg, or robocopy if running
-                foreach (var name in new[] { "mkvmerge", "ffmpeg", "robocopy" })
-                {
-                    foreach (var p in Process.GetProcessesByName(name))
-                    {
-                        p.Kill();
-                    }
-                }
+                _currentProcess?.Kill(entireProcessTree: true);
             }
-            catch { /* Process may have already exited */ }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                // It ended (or was cleaned up) between the check and the kill.
+            }
         }
         else
         {
@@ -957,29 +1357,32 @@ public partial class RunRemux : Window
     }
 
     // ── Process a single file ─────────────────────────────────────────
-    // Checks for a settings .txt file. If found, runs the saved command.
-    // Remux — no settings file: robocopy the file as-is.
-    // Transcode — no settings file: probe with ffprobe, build command from
-    // defaults, save to disk, then run ffmpeg.
+    // A file with a settings record runs the command built from it. With
+    // no record, Remux copies the file as it is (robocopy); Transcode runs
+    // a command built from defaults (not saved), or copies the file too
+    // when Always Convert to HEVC is off. A Test Mode file is always
+    // encoded, since that is what it was ticked for.
+    //
+    // Every file is written to <Output>\Processing\<folder>\ and moved to
+    // <Output>\<folder>\ only when it finishes cleanly, so a cancelled or
+    // failed file never leaves a partial file behind or touches the file
+    // already there (Andy, 2026-11-29). The command is built from the
+    // file's settings record for this run's folders (FileSettings).
     private async Task ProcessFileAsync(RunFileNode file)
     {
-        var modeFolder   = _isTranscodeMode ? "Transcode" : "Remux";
         var nameNoExt    = Path.GetFileNameWithoutExtension(file.FileName);
-        var settingsFile = Path.Combine(_inputDirectory, modeFolder,
-                               file.FolderName, nameNoExt + ".txt");
+        var settingsFile = FileSettings.PathFor(_inputDirectory, _isTranscodeMode, file.FolderName, file.FileName);
 
         var settings             = AppSettings.Instance;
         var writeLog             = settings.WriteLogFiles;
         var ffmpegVerboseLogging = writeLog && settings.FfmpegVerboseLogging;
         var mkvMergeVerbose      = writeLog && settings.MkvMergeVerbose;
 
-        // Test mode: encode 5 minutes from 10:00 into the source.
-        // Only active in transcode mode — read once here and applied
-        // consistently throughout this file's processing.
-        var testMode = _isTranscodeMode && (TestModeCheckBox.IsChecked == true);
+        var finalPath = FinalOutputPath(file);
+        var stagePath = StagingPath(file);
 
         // ── Prepare log file if enabled ───────────────────────────────
-        StreamWriter? logWriter = null;
+        TextWriter? logWriter = null;
         _currentLogPath = null;
 
         if (writeLog)
@@ -994,7 +1397,9 @@ public partial class RunRemux : Window
                 _currentLogPath = logPath;
                 _lastRunLogPaths[$"{file.FolderName}\\{file.FileName}"] = logPath;
 
-                logWriter = new StreamWriter(logPath, append: false, System.Text.Encoding.UTF8);
+                // The tool's two output streams are read on threads of their own.
+                logWriter = TextWriter.Synchronized(
+                    new StreamWriter(logPath, append: false, System.Text.Encoding.UTF8));
                 logWriter.WriteLine($"TranscodeTools Log");
                 logWriter.WriteLine($"Run:  {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
                 logWriter.WriteLine($"File: {file.FolderName}\\{file.FileName}");
@@ -1008,162 +1413,97 @@ public partial class RunRemux : Window
             }
         }
 
+        // Writes to both the Run window and the log file.
+        void LogLine(string message)
+        {
+            AppendLog(message);
+            logWriter?.WriteLine(message);
+        }
+
+        // Shows the command as it runs, then where the file will end up.
+        void LogCommand(string command)
+        {
+            LogLine($"Command: {command}");
+            LogLine($"Output:  {finalPath}");
+            LogLine("");
+        }
+
+        var succeeded  = false;
+        var keepStaged = false;
+        _failure       = writeLog ? "Failed, see the log" : "Failed, see the output";
+
         try
         {
-            if (File.Exists(settingsFile))
+            if (!PrepareStaging(stagePath, LogLine)) return;
+
+            var inputFile = Path.Combine(_inputDirectory, file.FolderName, file.FileName);
+
+            var encodeFromDefaults = _isTranscodeMode && (settings.AlwaysConvertToHevc || _testMode);
+            if (File.Exists(settingsFile) || encodeFromDefaults)
             {
-                var command = File.ReadAllText(settingsFile).Trim();
-                if (string.IsNullOrWhiteSpace(command)) return;
+                if (await BuildCommandAsync(settingsFile, inputFile, stagePath,
+                                            ffmpegVerboseLogging, mkvMergeVerbose, LogLine) is not { } run)
+                    return;
 
-                // In verbose mode, swap the loglevel flags in the saved command.
-                // Saved commands always contain -loglevel error -stats (non-verbose).
-                // We replace that token pair with the verbose flags at runtime so
-                // the file on disk always reflects the canonical non-verbose form.
-                if (ffmpegVerboseLogging && _isTranscodeMode)
-                    command = SwapLogFlags(command);
-
-                // Remux verbose: mkvmerge's "-v" raises verbosity by one level
-                // (default level 1 → level 2). Level 2 prints Matroska element
-                // details — useful for remux troubleshooting. Inject at runtime
-                // so the on-disk settings file stays canonical.
-                if (mkvMergeVerbose && !_isTranscodeMode)
-                    command = InjectMkvMergeVerbose(command);
-
-                // Test mode: inject -ss/-t and redirect output to Test\ subfolder.
-                // Applied after verbose swap so the on-disk command is never touched.
-                if (testMode)
-                    command = ApplyTestMode(command);
-
-                // Show command in window and write to log
-                AppendLog($"Command: {command}");
-                AppendLog("");
-                logWriter?.WriteLine($"Command: {command}");
-                logWriter?.WriteLine();
-
-                var outputFolder = Path.Combine(_outputDirectory, file.FolderName);
-                Directory.CreateDirectory(outputFolder);
-
-                string exe, args;
-
+                LogCommand(run.Command);
                 if (_isTranscodeMode)
-                {
-                    if (command.StartsWith("\""))
-                    {
-                        var endQuote = command.IndexOf('"', 1);
-                        exe  = command.Substring(1, endQuote - 1);
-                        args = command.Substring(endQuote + 1).Trim();
-                    }
-                    else
-                    {
-                        var firstSpace = command.IndexOf(' ');
-                        exe  = firstSpace > 0 ? command.Substring(0, firstSpace) : command;
-                        args = firstSpace > 0 ? command.Substring(firstSpace + 1).Trim() : "";
-                    }
+                    await LogTranscodeSummaryAsync(run.Command, logWriter);
 
-                    await LogTranscodeSummaryAsync(command, logWriter);
-                    int exitCode1 = await RunProcessAsync(exe, args, logWriter: logWriter,
-                                          verboseLogging: ffmpegVerboseLogging);
-                    if (exitCode1 != 0)
-                        _foldersWithErrors.Add(file.FolderName);
-                }
-                else
-                {
-                    if (command.StartsWith("\""))
-                    {
-                        var endQuote = command.IndexOf('"', 1);
-                        exe  = command.Substring(1, endQuote - 1);
-                        args = command.Substring(endQuote + 1).Trim();
-                    }
-                    else
-                    {
-                        var firstSpace = command.IndexOf(' ');
-                        exe  = firstSpace > 0 ? command.Substring(0, firstSpace) : command;
-                        args = firstSpace > 0 ? command.Substring(firstSpace + 1).Trim() : "";
-                    }
+                var (exe, args) = SplitCommand(run.Command);
+                var (exitCode, framesWritten) = await RunProcessAsync(exe, args, logWriter: logWriter,
+                                   verboseLogging: _isTranscodeMode && ffmpegVerboseLogging);
 
-                    int exitCode2 = await RunProcessAsync(exe, args, logWriter: logWriter,
-                                          verboseLogging: false);
-                    if (exitCode2 != 0)
-                        _foldersWithErrors.Add(file.FolderName);
-                }
-            }
-            else if (_isTranscodeMode)
-            {
-                try
-                {
-                    var inputFile = Path.Combine(_inputDirectory, file.FolderName, file.FileName);
-                    var probe     = await FfprobeService.ProbeFileAsync(inputFile);
+                // mkvmerge exits 1 when it finished with warnings: the file is
+                // written and usable, so it counts as done (Andy, 2026-11-29).
+                // 2 is an error.
+                var mkvMergeWarnings = !_isTranscodeMode && exitCode == MkvMergeWarningsExitCode;
+                if (mkvMergeWarnings)
+                    LogLine("  mkvmerge finished with warnings (see above).");
+                succeeded = exitCode == 0 || mkvMergeWarnings;
 
-                    var videoTracks    = new ObservableCollection<TranscodeVideoTrack>(probe.TranscodeVideo);
-                    var audioTracks    = new ObservableCollection<TranscodeAudioTrack>(probe.TranscodeAudio);
-                    var subtitleTracks = new ObservableCollection<TranscodeSubtitleTrack>(probe.TranscodeSubtitle);
-
-                    var command = CommandBuilder.BuildTranscodeCommand(
-                        _outputDirectory, file.FolderName, file.FileName,
-                        _inputDirectory, videoTracks, audioTracks, subtitleTracks,
-                        ffmpegVerboseLogging);
-
-                    // No settings file — run from defaults but do NOT save to disk.
-                    // The user should explicitly save settings from the main window.
-                    AppendLog($"  (No settings file found — running from defaults)");
-
-                    // Test mode: inject -ss/-t and redirect output to Test\ subfolder.
-                    if (testMode)
-                        command = ApplyTestMode(command);
-
-                    AppendLog($"Command: {command}");
-                    AppendLog("");
-                    logWriter?.WriteLine($"Command: {command}");
-                    logWriter?.WriteLine();
-
-                    var effectiveOutputFolder = Path.Combine(_outputDirectory, file.FolderName);
-                    Directory.CreateDirectory(effectiveOutputFolder);
-                    await LogTranscodeSummaryAsync(command, logWriter);
-
-                    var exe  = command.StartsWith("\"")
-                        ? command.Substring(1, command.IndexOf('"', 1) - 1)
-                        : command.Substring(0, command.IndexOf(' '));
-                    var args = command.StartsWith("\"")
-                        ? command.Substring(command.IndexOf('"', 1) + 1).Trim()
-                        : command.Substring(command.IndexOf(' ') + 1).Trim();
-
-                    int exitCode3 = await RunProcessAsync(exe, args, logWriter: logWriter,
-                                          verboseLogging: ffmpegVerboseLogging);
-                    if (exitCode3 != 0)
-                        _foldersWithErrors.Add(file.FolderName);
-                }
-                catch (Exception ex)
-                {
-                    AppendLog($"  Error building command: {ex.Message}");
-                    logWriter?.WriteLine($"Error building command: {ex.Message}");
-                    _foldersWithErrors.Add(file.FolderName);
-                }
+                // ffmpeg ends with 0 even when a damaged file lost most of
+                // its frames, or all of them (measured 2026-12-16).
+                if (succeeded && _isTranscodeMode && !_testMode)
+                    succeeded = IsWhole(file, run, framesWritten, LogLine, out keepStaged);
             }
             else
             {
-                // Remux: no settings file — robocopy
+                // No settings record — robocopy into the staging folder.
                 var sourceFolder = Path.Combine(_inputDirectory, file.FolderName);
-                var destFolder   = Path.Combine(_outputDirectory, file.FolderName);
-                var robocopyArgs = $"\"{sourceFolder}\" \"{destFolder}\" \"{file.FileName}\" " +
+                var stageFolder  = Path.GetDirectoryName(stagePath)!;
+                var robocopyArgs = $"\"{sourceFolder}\" \"{stageFolder}\" \"{file.FileName}\" " +
                                    AppSettings.Instance.RoboCopy_Defaults;
 
-                AppendLog($"Command: robocopy {robocopyArgs}");
-                AppendLog("");
-                logWriter?.WriteLine($"Command: robocopy {robocopyArgs}");
-                logWriter?.WriteLine();
+                LogCommand($"robocopy {robocopyArgs}");
 
-                Directory.CreateDirectory(destFolder);
-                int exitCode4 = await RunProcessAsync("robocopy", robocopyArgs, logWriter: logWriter,
-                                      verboseLogging: false);
+                var (exitCode, _) = await RunProcessAsync("robocopy", robocopyArgs, logWriter: logWriter,
+                                   verboseLogging: false);
                 // Robocopy uses a bitmask exit code — values 0–7 are all success
                 // (bits indicate files copied/skipped/extras, not errors).
                 // Exit code 8 or higher signals at least one failure.
-                if (exitCode4 > 7)
-                    _foldersWithErrors.Add(file.FolderName);
+                succeeded = exitCode is >= 0 and <= 7;
             }
+
+            if (succeeded)
+                succeeded = PlaceOutput(stagePath, finalPath, LogLine, out keepStaged);
         }
         finally
         {
+            if (succeeded)
+            {
+                SetFileRow(file, RowState.Done, "Done, source file not moved");
+            }
+            else
+            {
+                if (!_cancelRequested)
+                    SetFileRow(file, RowState.Failed, _failure);
+                if (!keepStaged)
+                    DeleteStaged(stagePath, LogLine);
+            }
+            var stageFolder = Path.GetDirectoryName(stagePath)!;
+            if (Directory.Exists(stageFolder))
+                RemoveEmptyFolders(stageFolder, _outputDirectory);
+
             if (logWriter != null)
             {
                 logWriter.WriteLine();
@@ -1178,17 +1518,230 @@ public partial class RunRemux : Window
         }
     }
 
-    // Swaps -loglevel error -stats in a saved command for the verbose flags.
-    // Called at runtime only — the file on disk always stores the non-verbose form.
-    private static string SwapLogFlags(string command)
+    // ── Frame check ───────────────────────────────────────────────────
+    // Whether a finished transcode has the whole film. More than a second of
+    // frames missing makes it short: it stays in Processing\ to be asked about
+    // when the run ends. None at all is a failure. The good files compared
+    // missed by 2 frames at most (2026-12-17).
+    private bool IsWhole(RunFileNode file, RunCommand run, long? written, Action<string> log,
+                         out bool keepStaged)
     {
-        var settings   = AppSettings.Instance;
-        var verboseStr = $"-loglevel {settings.FfmpegLogLevel}";
-        // Replace the canonical non-verbose tokens with the verbose form.
-        // Handle both orderings that CommandBuilder may produce.
-        command = command.Replace("-loglevel error -stats", verboseStr);
-        command = command.Replace("-loglevel error", verboseStr);
-        return command;
+        keepStaged = false;
+        if (written == 0)
+        {
+            log("  Failed: no frames were written.");
+            _failure = "Failed, no frames written";
+            return false;
+        }
+        if (written is not { } frames)
+        {
+            log("  Frames not checked: ffmpeg didn't say how many it wrote.");
+            return true;
+        }
+        if (run.ExpectedFrames is not { } expected)
+        {
+            log("  Frames not checked: the source doesn't say how many it has.");
+            return true;
+        }
+
+        var oneSecond = expected / Math.Max(run.SourceSeconds, 1);
+        if (expected - frames <= oneSecond) return true;
+
+        var shortFile = new ShortFile(file, frames, expected);
+        _shortFiles.Add(shortFile);
+        log($"  Short: only {shortFile.Count}. Kept in {StagingFolderName}\\ until the run ends.");
+        _failure   = "Short, waiting for the batch run to complete";
+        keepStaged = true;
+        return false;
+    }
+
+    // ── Command from the settings record ──────────────────────────────
+    // Builds the file's command from its settings record (or, for
+    // Transcode with no record, from defaults), writing to stagePath. The
+    // file is probed first so the record can be checked against its
+    // tracks. A record saved for the other GPU, one that can't be read,
+    // or one naming tracks the file doesn't have stops the file, logged.
+    // Returns null when the file can't run.
+    private async Task<RunCommand?> BuildCommandAsync(string settingsFile, string inputFile, string stagePath,
+        bool ffmpegVerbose, bool mkvMergeVerbose, Action<string> log)
+    {
+        FfprobeService.ProbeResult probe;
+        try
+        {
+            probe = await FfprobeService.ProbeFileAsync(inputFile);
+        }
+        catch (Exception ex)
+        {
+            // FfprobeService reports a failed probe as a plain Exception.
+            log($"  Could not read the file's tracks: {ex.Message}");
+            _failure = "The file could not be read";
+            return null;
+        }
+
+        try
+        {
+            if (_isTranscodeMode)
+            {
+                var video     = new ObservableCollection<TranscodeVideoTrack>(probe.TranscodeVideo);
+                var audio     = new ObservableCollection<TranscodeAudioTrack>(probe.TranscodeAudio);
+                var subtitles = new ObservableCollection<TranscodeSubtitleTrack>(probe.TranscodeSubtitle);
+
+                string? qualityFlags = null;
+                if (FileSettings.Read<TranscodeSettings>(settingsFile) is { } record)
+                {
+                    if (FileSettings.VendorProblem(record) is { } vendor)
+                    {
+                        log($"  {vendor}");
+                        return null;
+                    }
+                    if (HasMissingTracks(FileSettings.ApplyTranscode(record, video.FirstOrDefault(), audio, subtitles), log))
+                        return null;
+                    qualityFlags = record.QualityFlags;
+                }
+                else
+                {
+                    log("  (No settings file found — running from defaults)");
+                }
+
+                var command = CommandBuilder.BuildTranscodeCommand(
+                    stagePath, inputFile, video, audio, subtitles, ffmpegVerbose, qualityFlags);
+                if (_testMode) return new RunCommand(ApplyTestMode(command));
+
+                return video.FirstOrDefault() is { } track
+                    ? new RunCommand(command, CommandBuilder.ExpectedFrames(track), track.SourceSeconds)
+                    : new RunCommand(command);
+            }
+
+            if (FileSettings.Read<RemuxSettings>(settingsFile) is not { } remux)
+            {
+                log($"  The settings file is no longer there: {settingsFile}");
+                return null;
+            }
+
+            var remuxAudio     = new ObservableCollection<RemuxAudioTrack>(probe.RemuxAudio);
+            var remuxSubtitles = new ObservableCollection<RemuxSubtitleTrack>(probe.RemuxSubtitle);
+            if (HasMissingTracks(FileSettings.ApplyRemux(remux, remuxAudio, remuxSubtitles), log))
+                return null;
+
+            var remuxCommand = CommandBuilder.BuildRemuxCommand(stagePath, inputFile, remuxAudio, remuxSubtitles);
+            return new RunCommand(mkvMergeVerbose ? InjectMkvMergeVerbose(remuxCommand) : remuxCommand);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            log($"  The settings file could not be read: {ex.Message}");
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            // CommandBuilder's own checks, e.g. no audio track kept.
+            log($"  {ex.Message}");
+            return null;
+        }
+    }
+
+    // Logs the record's tracks the file doesn't have; true when there are any.
+    private static bool HasMissingTracks(List<string> missing, Action<string> log)
+    {
+        if (missing.Count == 0) return false;
+        log($"  The saved settings name tracks this file doesn't have: {string.Join(", ", missing)}. " +
+            "Save the settings again to run it.");
+        return true;
+    }
+
+    // ── Output paths ──────────────────────────────────────────────────
+    // A file's finished path: <Output>\<folder>\<file>, the same name as
+    // the source. Test mode adds its [test-nvenc] / [test-qsv] moniker.
+    private string FinalOutputPath(RunFileNode file)
+    {
+        var path = Path.Combine(_outputDirectory, file.FolderName, file.FileName);
+        return _testMode ? TestModePath(path) : path;
+    }
+
+    // Where the file is written while it runs:
+    // <Output>\Processing\<folder>\<file>, under its finished name.
+    private string StagingPath(RunFileNode file) =>
+        Path.Combine(_outputDirectory, StagingFolderName, file.FolderName,
+                     Path.GetFileName(FinalOutputPath(file)));
+
+    // Creates the staging folder and clears anything a crashed run left
+    // at the staging path, so the one file there is this run's.
+    private static bool PrepareStaging(string stagePath, Action<string> log)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(stagePath)!);
+            File.Delete(stagePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"  Could not prepare {stagePath}: {ex.Message}");
+            return false;
+        }
+    }
+
+    // Moves a finished file from the staging folder into place. It
+    // replaces a file already there only when the user chose Continue for
+    // it at Start; one that appeared during the run is left alone and the
+    // finished file stays in the staging folder, so nothing is lost.
+    private bool PlaceOutput(string stagePath, string finalPath, Action<string> log, out bool keepStaged)
+    {
+        keepStaged = false;
+        if (!File.Exists(stagePath))
+        {
+            log($"  Nothing was written to {stagePath}.");
+            return false;
+        }
+
+        var overwrite = _overwriteOutputs.Contains(finalPath);
+        if (!overwrite && File.Exists(finalPath))
+        {
+            keepStaged = true;
+            log($"  Not moved: {finalPath} appeared during the run. The finished file was kept as {stagePath}.");
+            return false;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+            File.Move(stagePath, finalPath, overwrite);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            keepStaged = true;
+            log($"  Not moved to {finalPath}: {ex.Message} The finished file was kept as {stagePath}.");
+            return false;
+        }
+    }
+
+    // Deletes a cancelled or failed file's partial output.
+    private static void DeleteStaged(string stagePath, Action<string> log)
+    {
+        try
+        {
+            File.Delete(stagePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"  Could not remove the partial file {stagePath}: {ex.Message}");
+        }
+    }
+
+    // Splits a command into the program and its arguments. The program
+    // is quoted in every command CommandBuilder writes.
+    private static (string Exe, string Args) SplitCommand(string command)
+    {
+        if (command.StartsWith('"'))
+        {
+            var endQuote = command.IndexOf('"', 1);
+            return (command[1..endQuote], command[(endQuote + 1)..].Trim());
+        }
+
+        var firstSpace = command.IndexOf(' ');
+        return firstSpace > 0
+            ? (command[..firstSpace], command[(firstSpace + 1)..].Trim())
+            : (command, "");
     }
 
     // Injects "-v " right after the quoted mkvmerge executable path so
@@ -1207,23 +1760,14 @@ public partial class RunRemux : Window
         return command.Substring(0, endQuote + 1) + " -v" + command.Substring(endQuote + 1);
     }
 
-    // Modifies a transcode command for test mode:
-    //   - Injects -ss 00:10:00 -t 00:05:00 immediately before -i so ffmpeg
-    //     decodes only 5 minutes of source starting at the 10-minute mark.
-    //     Seek goes before -i (input-side) so hardware decoders (cuvid/qsv)
-    //     can seek efficiently without decoding from the start.
-    //   - Injects -ss 00:10:00 -t 00:05:00 as output options (after -i).
-    //     Output-side seek works correctly with hardware decoders (QSV/CUDA)
-    //     which cannot perform random-access input-side seeks.
-    //   - Renames the output file with a [test-<method>] moniker so test clips
-    //     are clearly identifiable alongside real encodes in the output folder.
-    //     e.g.  Beetlejuice (1998)-480p.mkv
-    //       →   Beetlejuice (1998)-480p [test-qsv].mkv
-    private string ApplyTestMode(string command)
+    // Modifies a transcode command for test mode: injects
+    // -ss 00:10:00 -t 00:05:00 as output options (after the input path),
+    // so ffmpeg encodes 5 minutes starting at the 10-minute mark.
+    // Output-side seek works with hardware decoders (QSV/CUDA), which
+    // cannot perform random-access input-side seeks. The output file's
+    // [test-<method>] moniker is set by FinalOutputPath (TestModePath).
+    private static string ApplyTestMode(string command)
     {
-        // ── Inject -ss and -t after the input file path ───────────────
-        // Output-side: ffmpeg decodes from the start, discards until 10:00,
-        // then encodes 5 minutes. Works correctly with all hardware decoders.
         var iIdx = command.IndexOf(" -i \"", StringComparison.Ordinal);
         if (iIdx >= 0)
         {
@@ -1232,30 +1776,19 @@ public partial class RunRemux : Window
             if (inputQuoteEnd >= 0)
                 command = command.Insert(inputQuoteEnd + 1, " -ss 00:10:00 -t 00:05:00");
         }
-
-        // ── Rename output file with [test-<method>] moniker ───────────
-        var vendor    = AppSettings.Instance.GpuVendor;
-        var methodTag = vendor.Equals("Intel", StringComparison.OrdinalIgnoreCase)
-            ? "test-qsv" : "test-nvenc";
-
-        var lastQuoteEnd   = command.LastIndexOf('"');
-        var lastQuoteStart = command.LastIndexOf('"', lastQuoteEnd - 1);
-
-        if (lastQuoteStart >= 0 && lastQuoteEnd > lastQuoteStart)
-        {
-            var outputPath = command.Substring(lastQuoteStart + 1,
-                                               lastQuoteEnd - lastQuoteStart - 1);
-            var dir      = Path.GetDirectoryName(outputPath) ?? "";
-            var nameNoEx = Path.GetFileNameWithoutExtension(outputPath);
-            var ext      = Path.GetExtension(outputPath);
-            var testPath = Path.Combine(dir, $"{nameNoEx} [{methodTag}]{ext}");
-
-            command = command.Substring(0, lastQuoteStart + 1) +
-                      testPath +
-                      command.Substring(lastQuoteEnd);
-        }
-
         return command;
+    }
+
+    // Adds the [test-<method>] moniker to a test mode output so test clips
+    // are clearly identifiable alongside real encodes in the output folder.
+    //     e.g.  Beetlejuice (1998)-480p.mkv
+    //       →   Beetlejuice (1998)-480p [test-qsv].mkv
+    private static string TestModePath(string path)
+    {
+        var methodTag = AppSettings.Instance.GpuVendor.Equals("Intel", StringComparison.OrdinalIgnoreCase)
+            ? "test-qsv" : "test-nvenc";
+        return Path.Combine(Path.GetDirectoryName(path) ?? "",
+            $"{Path.GetFileNameWithoutExtension(path)} [{methodTag}]{Path.GetExtension(path)}");
     }
 
     // ── Transcode summary logger ──────────────────────────────────────
@@ -1271,8 +1804,7 @@ public partial class RunRemux : Window
     //   Audio:    3, AC3 stereo 224k → copy
     //   Subtitle: 4, PGS → copy
     //   Subtitle: 5, PGS → copy
-    //   Output:   F:\Transcoded\Casino Royale (2006)\Casino Royale (2006).mkv
-    private async Task LogTranscodeSummaryAsync(string command, StreamWriter? logWriter = null)
+    private async Task LogTranscodeSummaryAsync(string command, TextWriter? logWriter = null)
     {
         try
         {
@@ -1281,7 +1813,6 @@ public partial class RunRemux : Window
             // ── Extract input and output paths from command ────────────
             // Input path follows -i, output path is the last quoted token.
             var inputPath  = ExtractQuotedArg(command, "-i");
-            var outputPath = ExtractLastQuotedArg(command);
 
             if (string.IsNullOrWhiteSpace(inputPath)) return;
 
@@ -1361,10 +1892,6 @@ public partial class RunRemux : Window
                 LogLine($"Subtitle: {t.OriginalTrackIndex}, {codec} → copy");
             }
 
-            // ── Output path ───────────────────────────────────────────
-            if (!string.IsNullOrWhiteSpace(outputPath))
-                LogLine($"Output:   {outputPath}");
-
             LogLine("");  // blank line before progress output
         }
         catch
@@ -1390,34 +1917,23 @@ public partial class RunRemux : Window
         return command.Substring(start + 1, end - start - 1);
     }
 
-    // Extracts the last quoted argument in a command string (the output path).
-    private static string ExtractLastQuotedArg(string command)
-    {
-        var lastEnd   = command.LastIndexOf('"');
-        if (lastEnd < 0) return "";
-
-        var lastStart = command.LastIndexOf('"', lastEnd - 1);
-        if (lastStart < 0) return "";
-
-        return command.Substring(lastStart + 1, lastEnd - lastStart - 1);
-    }
-
     // ── Run an external process and stream output to the log ──────────
-    // Uses async/await so the UI stays responsive throughout.
-    // Output lines are appended to the log on the UI thread.
-    // Progress lines (frame=, Progress:, ending with %) update the
-    // last line in place rather than appending, matching the original
-    // app's intent but implemented correctly with async.
+    // Uses async/await so the UI stays responsive throughout. The tool's
+    // lines are taken as they are read, on background threads: to the log
+    // file, and to the window's output unless verbose logging is on.
+    // Returns the exit code, and the frames written by ffmpeg's last progress
+    // line (null for the other tools).
     //
     // workingDirectory is optional — only needed for Transcode mode,
     // where other-transcode writes its output .mkv to the current
     // working directory rather than using an explicit --output flag.
-    private async Task<int> RunProcessAsync(string exe, string args,
+    private async Task<(int ExitCode, long? FramesWritten)> RunProcessAsync(string exe, string args,
                                             string? workingDirectory = null,
-                                            StreamWriter? logWriter = null,
+                                            TextWriter? logWriter = null,
                                             bool verboseLogging = false)
     {
-        int exitCode = -1;
+        int   exitCode      = -1;
+        long? framesWritten = null;
         var psi = new ProcessStartInfo
         {
             FileName               = exe,
@@ -1447,35 +1963,32 @@ public partial class RunRemux : Window
             tickerTask = RunTickerAsync(tickerCts.Token);
         }
 
-        _currentProcess.OutputDataReceived += (s, e) =>
+        void OnLine(object sender, DataReceivedEventArgs e)
         {
             if (e.Data == null) return;
-            if (verboseLogging)
-                logWriter?.WriteLine(e.Data);
-            else
-                Dispatcher.InvokeAsync(() =>
-                {
-                    AppendLogLine(e.Data);
-                    // Strip progress lines from the log file — they flood it
-                    // with hundreds of near-identical frame= lines.
-                    if (logWriter != null && !IsProgressLine(e.Data.Trim()))
-                        logWriter.WriteLine(e.Data);
-                });
-        };
+            if (FrameCount.Match(e.Data) is { Success: true } count)
+                framesWritten = long.Parse(count.Groups[1].Value);
 
-        _currentProcess.ErrorDataReceived += (s, e) =>
-        {
-            if (e.Data == null) return;
             if (verboseLogging)
+            {
                 logWriter?.WriteLine(e.Data);
-            else
-                Dispatcher.InvokeAsync(() =>
-                {
-                    AppendLogLine(e.Data);
-                    if (logWriter != null && !IsProgressLine(e.Data.Trim()))
-                        logWriter.WriteLine(e.Data);
-                });
-        };
+                return;
+            }
+
+            // Tools pad their lines to overwrite each other on a console.
+            var line = e.Data.Trim();
+
+            // Progress stays out of the log file: hundreds of near-identical lines.
+            if (IsProgressLine(line))
+            {
+                _output.SetProgress(line);
+                return;
+            }
+            if (line.Length > 0) _output.Add(line);
+            logWriter?.WriteLine(e.Data);
+        }
+        _currentProcess.OutputDataReceived += OnLine;
+        _currentProcess.ErrorDataReceived  += OnLine;
 
         try
         {
@@ -1485,13 +1998,6 @@ public partial class RunRemux : Window
 
             await _currentProcess.WaitForExitAsync();
             exitCode = _currentProcess.ExitCode;
-
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (!verboseLogging &&
-                    OutputLog.Text.Length > 0 && !OutputLog.Text.EndsWith('\n'))
-                    OutputLog.Text += "\n";
-            }, System.Windows.Threading.DispatcherPriority.Background);
         }
         catch (Exception ex)
         {
@@ -1508,24 +2014,25 @@ public partial class RunRemux : Window
                 tickerCts.Cancel();
                 try { await tickerTask!; } catch { }
                 tickerCts.Dispose();
-                // Clear the ticker line from the window
-                await Dispatcher.InvokeAsync(() => ClearTickerLine());
+                _output.SetProgress(null);
             }
         }
 
-        return exitCode;
+        return (exitCode, framesWritten);
     }
+
+    // The count in ffmpeg's progress line: "frame= 1234 fps=...".
+    private static readonly Regex FrameCount = new(@"^\s*frame=\s*(\d+)", RegexOptions.Compiled);
 
     // ── Animated text ticker ──────────────────────────────────────────
     // Writes a bouncing [----      ] indicator to the output log while
-    // verbose-mode ffmpeg runs. Updates every 120ms on the UI thread.
+    // verbose-mode ffmpeg runs, as its progress line.
     private const int TickerWidth = 12;
 
     private async Task RunTickerAsync(CancellationToken ct)
     {
         int  pos       = 0;
         int  direction = 1;
-        bool firstTick = true;
         const int blockLen = 4;
 
         while (!ct.IsCancellationRequested)
@@ -1537,26 +2044,7 @@ public partial class RunRemux : Window
             var bar = new char[TickerWidth];
             for (int i = 0; i < TickerWidth; i++)
                 bar[i] = (i >= pos && i < pos + blockLen) ? '-' : ' ';
-            var ticker = $"Processing... [{new string(bar)}]  Details in log file";
-
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (firstTick)
-                {
-                    AppendLog(ticker);
-                    firstTick = false;
-                }
-                else
-                {
-                    // Replace the last line in place
-                    var text   = OutputLog.Text;
-                    var lastNl = text.LastIndexOf('\n', text.Length - 2);
-                    OutputLog.Text = lastNl >= 0
-                        ? text.Substring(0, lastNl + 1) + ticker + "\n"
-                        : ticker + "\n";
-                    OutputLog.ScrollToEnd();
-                }
-            });
+            _output.SetProgress($"Processing... [{new string(bar)}]  Details in log file");
 
             pos += direction;
             if (pos + blockLen >= TickerWidth) direction = -1;
@@ -1564,109 +2052,36 @@ public partial class RunRemux : Window
         }
     }
 
-    // Removes the ticker line when the process finishes, leaving a clean log.
-    private void ClearTickerLine()
-    {
-        var text = OutputLog.Text;
-        if (!text.Contains("Processing... [")) return;
-        var lastNl = text.LastIndexOf('\n', text.Length - 2);
-        OutputLog.Text = lastNl >= 0 ? text.Substring(0, lastNl + 1) : "";
-        OutputLog.ScrollToEnd();
-    }
-
-    // Returns true for lines that should be suppressed in the plain log file.
+    // True for a progress line: each replaces the last in the window, and
+    // none goes to the plain log file.
     private static bool IsProgressLine(string display) =>
         display.StartsWith("frame=",    StringComparison.OrdinalIgnoreCase) ||
         display.StartsWith("Progress:", StringComparison.OrdinalIgnoreCase) ||
         display.EndsWith("%");
 
-    // ── Log helpers ───────────────────────────────────────────────────
-
-    // Appends a line to the log, handling progress lines specially.
-    // Progress lines (frame=, Progress:, ending with %) update the
-    // last line in place rather than adding a new line — this avoids
-    // flooding the log with hundreds of progress updates.
-    //
-    // Robocopy uses \r to overwrite progress in a real console, which
-    // means redirected output arrives with leading/trailing whitespace.
-    // We trim for display, but use the original to detect robocopy's
-    // final progress line (ends with "%  ") and add a blank separator.
-    private void AppendLogLine(string line)
-    {
-        if (string.IsNullOrEmpty(line)) return;
-
-        // Detect robocopy completion BEFORE trimming — its final progress
-        // line ends with "% " (percent followed by trailing spaces).
-        var isRobocopyComplete = line.TrimEnd().EndsWith("%") &&
-                                 line.EndsWith("  ");
-
-        // Trim \r and surrounding whitespace for clean display
-        var display = line.Trim();
-        if (string.IsNullOrEmpty(display)) return;
-
-        var isProgress = display.StartsWith("frame=",    StringComparison.OrdinalIgnoreCase) ||
-                         display.StartsWith("Progress:", StringComparison.OrdinalIgnoreCase) ||
-                         display.EndsWith("%");
-
-        if (isProgress && OutputLog.Text.Length > 0)
-        {
-            // Replace the last line with the updated progress
-            var text   = OutputLog.Text;
-            var lastNl = text.LastIndexOf('\n');
-            OutputLog.Text = lastNl >= 0
-                ? text.Substring(0, lastNl + 1) + display
-                : display;
-
-            // Robocopy's final progress line — add a newline so the next
-            // "--- Processing ---" header starts on a fresh line with
-            // visible separation between robocopy operations.
-            if (isRobocopyComplete)
-                OutputLog.Text += "\n";
-        }
-        else
-        {
-            // Ensure a newline before appending — progress lines don't end
-            // with \n, so without this check non-progress lines run straight
-            // into them (e.g. "Progress: 100%The cue entries...").
-            if (OutputLog.Text.Length > 0 && !OutputLog.Text.EndsWith('\n'))
-                OutputLog.Text += "\n";
-            OutputLog.Text += display + "\n";
-        }
-
-        // Scroll to bottom
-        OutputLog.ScrollToEnd();
-    }
-
-    // Simple log append — used for status messages like "--- Processing ---"
-    private void AppendLog(string message)
-    {
-        if (OutputLog.Text.Length > 0 && !OutputLog.Text.EndsWith('\n'))
-            OutputLog.Text += "\n";
-        OutputLog.Text += message + "\n";
-        OutputLog.ScrollToEnd();
-    }
+    // Adds a status message, such as "--- Processing ---", to the output.
+    private void AppendLog(string message) => _output.Add(message);
 
     // ── Build the list of files to process ───────────────────────────
     // In folders-only mode: all .mkv files in checked folders.
     // In show-files mode: only individually checked files.
     private List<RunFileNode> GetCheckedFiles()
     {
-        var result     = new List<RunFileNode>();
-        var showFiles  = ShowFilesCheckBox.IsChecked == true;
-        var modeFolder = _isTranscodeMode ? "Transcode" : "Remux";
+        var result    = new List<RunFileNode>();
+        var showFiles = ShowFilesCheckBox.IsChecked == true;
 
         foreach (TreeViewItem topItem in FolderTree.Items)
         {
             if (topItem.Header is CheckBox)
             {
                 // ── Movie folder ──────────────────────────────────────
-                CollectFromFolderItem(topItem, showFiles, modeFolder, result);
+                CollectFromFolderItem(topItem, showFiles, result);
             }
             else
             {
                 // ── TV show: iterate season children ──────────────────
                 foreach (TreeViewItem seasonItem in topItem.Items)
-                    CollectFromFolderItem(seasonItem, showFiles, modeFolder, result);
+                    CollectFromFolderItem(seasonItem, showFiles, result);
             }
         }
 
@@ -1677,7 +2092,7 @@ public partial class RunRemux : Window
     // In show-files mode: only individually checked file children are collected.
     // In folders mode: all .mkv files in the folder are collected if checked.
     private void CollectFromFolderItem(TreeViewItem folderItem, bool showFiles,
-                                       string modeFolder, List<RunFileNode> result)
+                                       List<RunFileNode> result)
     {
         if (folderItem.Header is not CheckBox folderCb) return;
         if (folderItem.Tag is not RunFolderNode folderNode) return;
@@ -1707,9 +2122,8 @@ public partial class RunRemux : Window
                 foreach (var fileName in files)
                 {
                     if (fileName == null) continue;
-                    var nameNoExt    = Path.GetFileNameWithoutExtension(fileName);
-                    var settingsFile = Path.Combine(_inputDirectory, modeFolder,
-                                           folderNode.FolderName, nameNoExt + ".txt");
+                    var settingsFile = FileSettings.PathFor(_inputDirectory, _isTranscodeMode,
+                                                            folderNode.FolderName, fileName);
                     result.Add(new RunFileNode
                     {
                         FolderName  = folderNode.FolderName,

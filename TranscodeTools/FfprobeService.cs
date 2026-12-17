@@ -136,6 +136,8 @@ public static class FfprobeService
             transcodeVideo, transcodeAudio, transcodeSubtitle,
             "");
 
+        var seconds = DurationSeconds(root);
+
         foreach (var stream in streams)
         {
             if (stream == null) continue;
@@ -150,7 +152,7 @@ public static class FfprobeService
             {
                 case "video":
                     remuxVideo.Add(ParseRemuxVideo(stream, streamIndex));
-                    transcodeVideo.Add(ParseTranscodeVideo(stream, streamIndex));
+                    transcodeVideo.Add(ParseTranscodeVideo(stream, streamIndex, seconds));
                     break;
 
                 case "audio":
@@ -170,7 +172,7 @@ public static class FfprobeService
         return new ProbeResult(
             remuxVideo, remuxAudio, remuxSubtitle,
             transcodeVideo, transcodeAudio, transcodeSubtitle,
-            ParseDuration(root));
+            DurationLabel(seconds));
     }
 
     // ── Per-track parsers ─────────────────────────────────────────────
@@ -192,7 +194,7 @@ public static class FfprobeService
         };
     }
 
-    private static TranscodeVideoTrack ParseTranscodeVideo(JsonNode s, int index)
+    private static TranscodeVideoTrack ParseTranscodeVideo(JsonNode s, int index, double seconds)
     {
         var codec      = s["codec_name"]?.GetValue<string>() ?? "";
         var pixFmt     = s["pix_fmt"]?.GetValue<string>()    ?? "";
@@ -234,9 +236,7 @@ public static class FfprobeService
         // side_data_type is "DOVI configuration record".
         // If found, the stream must be copied — NVENC cannot preserve the RPU.
         var hasDoVi      = false;
-        var hasHdr10Plus  = false;
-        var masterDisplay = "";
-        var maxCll        = "";
+        var hasHdr10Plus = false;
         var sideDataList = s["side_data_list"]?.AsArray();
         if (sideDataList != null)
         {
@@ -258,20 +258,19 @@ public static class FfprobeService
                     // Flag only — no functional effect on the encode command.
                     hasHdr10Plus = true;
                 }
-                else if (sideType.Equals("Mastering display metadata",
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    masterDisplay = BuildMasterDisplay(entry);
-                }
-                else if (sideType.Equals("Content light level metadata",
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    var maxContent = entry["max_content"]?.GetValue<int>() ?? 0;
-                    var maxAverage = entry["max_average"]?.GetValue<int>() ?? 0;
-                    maxCll = $"{maxContent},{maxAverage}";
-                }
             }
         }
+
+        // ── Frame count ───────────────────────────────────────────────
+        // Set against the frames the file's length and rate call for. A few
+        // interlaced files store each half of a picture on its own, which
+        // counts about double. A count that fits neither was left by a longer
+        // film this clip was cut from, and is not used; nor is any count when
+        // the length or rate is unknown.
+        long.TryParse(GetNumberOfFrames(s), out var frames);
+        var ratio          = frames / (seconds * FramesPerSecond(s));
+        var storedAsFields = ratio is > 1.5 and < 2.1;
+        if (!storedAsFields && !(ratio < 1.05)) frames = 0;
 
         // TrackInfo label — append [DoVi] so the user can see it in the table.
         // Interlaced is indicated via the dedicated Interlaced column, not TrackInfo.
@@ -288,11 +287,14 @@ public static class FfprobeService
             OriginalTrackIndex = index,
             CodecName      = codec,
             PixelFormat    = pixFmt,
+            SourceWidth    = s["width"]?.GetValue<int>() ?? 0,
+            SourceHeight   = height,
+            SourceFrames   = frames,
+            StoredAsFields = storedAsFields,
+            SourceSeconds  = seconds,
             ColorPrimaries = colorPrimaries,
             ColorTransfer  = colorTransfer,
             ColorSpace     = colorSpace,
-            MasterDisplay  = masterDisplay,
-            MaxCll         = maxCll,
             HasDoVi        = hasDoVi,
             IsInterlaced   = isInterlaced,
             HasHdr10Plus   = hasHdr10Plus,
@@ -395,6 +397,13 @@ public static class FfprobeService
         };
     }
 
+    // Subtitle formats stored as pictures. Only these can be burned: ffmpeg's
+    // overlay draws nothing for a text subtitle, and gives no error.
+    private static readonly HashSet<string> PictureSubtitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub",
+    };
+
     private static TranscodeSubtitleTrack ParseTranscodeSubtitle(JsonNode s, int index)
     {
         var disposition = s["disposition"];
@@ -409,13 +418,14 @@ public static class FfprobeService
             FrameCount = GetNumberOfFrames(s),
             IsDefault  = disposition?["default"]?.GetValue<int>() == 1,
             IsForced   = disposition?["forced"]?.GetValue<int>()  == 1,
-            Burn       = false   // user sets this manually
+            Burn       = false,  // user sets this manually
+            BurnEnabled = PictureSubtitles.Contains(codec)
         };
     }
 
     // ── Field builder helpers ─────────────────────────────────────────
 
-    // Reads the subtitle frame count from MakeMKV tags.
+    // Reads a track's frame count from the tags MakeMKV and mkvmerge write.
     // Tries "NUMBER_OF_FRAMES-eng" first, then "NUMBER_OF_FRAMES" without
     // the language suffix, matching the original VB.NET app's behaviour.
     // If neither is present, returns an empty string.
@@ -464,6 +474,17 @@ public static class FfprobeService
         return raw;
     }
 
+    // avg_frame_rate as a number; 0 when there is none.
+    private static double FramesPerSecond(JsonNode s)
+    {
+        var parts = (s["avg_frame_rate"]?.GetValue<string>() ?? "").Split('/');
+        return parts.Length == 2 &&
+               int.TryParse(parts[0], out var num) &&
+               int.TryParse(parts[1], out var den) && den != 0
+            ? (double)num / den
+            : 0;
+    }
+
     // Builds the audio format label. For DTS variants, ffprobe reports
     // "dts" as codec_name and the profile (DTS-HD MA, DTS:X) in
     // "profile". We combine them to match what the original app showed.
@@ -502,65 +523,23 @@ public static class FfprobeService
         return "";
     }
 
-    // Builds the mastering display string in the format ffmpeg's -master_display
-    // flag expects: G(x,y)B(x,y)R(x,y)WP(x,y)L(max,min)
-    //
-    // ffprobe reports the chromaticity coordinates as rational strings
-    // (e.g. "17000/50000") and luminance as rational strings too
-    // (e.g. "10000000/10000" for peak luminance).
-    // ffmpeg wants the raw numerator values when the denominator is 50000
-    // for chromaticity, and luminance as integers (nits * 10000 for max,
-    // nits * 10000 for min — i.e. the raw ffprobe numerator directly).
-    //
-    // Returns an empty string if any required field is missing.
-    private static string BuildMasterDisplay(JsonNode entry)
-    {
-        try
-        {
-            // Each coordinate is stored as a fraction string "num/den".
-            // We pass the raw rational string directly — ffmpeg accepts
-            // "G(17000/50000,17000/50000)..." as well as integer forms.
-            var rx = entry["red_x"]?.GetValue<string>()         ?? "";
-            var ry = entry["red_y"]?.GetValue<string>()         ?? "";
-            var gx = entry["green_x"]?.GetValue<string>()       ?? "";
-            var gy = entry["green_y"]?.GetValue<string>()       ?? "";
-            var bx = entry["blue_x"]?.GetValue<string>()        ?? "";
-            var by = entry["blue_y"]?.GetValue<string>()        ?? "";
-            var wx = entry["white_point_x"]?.GetValue<string>() ?? "";
-            var wy = entry["white_point_y"]?.GetValue<string>() ?? "";
-            var lmax = entry["max_luminance"]?.GetValue<string>() ?? "";
-            var lmin = entry["min_luminance"]?.GetValue<string>() ?? "";
-
-            // If any field is missing, don't emit a partial -master_display
-            if (string.IsNullOrEmpty(rx) || string.IsNullOrEmpty(ry) ||
-                string.IsNullOrEmpty(gx) || string.IsNullOrEmpty(gy) ||
-                string.IsNullOrEmpty(bx) || string.IsNullOrEmpty(by) ||
-                string.IsNullOrEmpty(wx) || string.IsNullOrEmpty(wy) ||
-                string.IsNullOrEmpty(lmax) || string.IsNullOrEmpty(lmin))
-                return "";
-
-            return $"G({gx},{gy})B({bx},{by})R({rx},{ry})WP({wx},{wy})L({lmax},{lmin})";
-        }
-        catch
-        {
-            // If anything goes wrong parsing the entry, skip gracefully
-            return "";
-        }
-    }
-
-    // Reads the container duration from the format node and returns it as
-    // h:mm:ss (e.g. "1:54:23"). ffprobe stores it as a decimal seconds string
-    // in root["format"]["duration"]. Returns an empty string if not present.
-    private static string ParseDuration(JsonNode root)
+    // The container's length in seconds, 0 when it names none. ffprobe stores
+    // it as a decimal string in root["format"]["duration"].
+    private static double DurationSeconds(JsonNode root)
     {
         var raw = root["format"]?["duration"]?.GetValue<string>() ?? "";
-        if (string.IsNullOrEmpty(raw)) return "";
+        return double.TryParse(raw, System.Globalization.NumberStyles.Any,
+                   System.Globalization.CultureInfo.InvariantCulture, out var seconds)
+            ? seconds
+            : 0;
+    }
 
-        if (!double.TryParse(raw, System.Globalization.NumberStyles.Any,
-                System.Globalization.CultureInfo.InvariantCulture, out var totalSeconds))
-            return "";
+    // A length as h:mm:ss (e.g. "1:54:23"); empty for none.
+    private static string DurationLabel(double seconds)
+    {
+        if (seconds <= 0) return "";
 
-        var ts = TimeSpan.FromSeconds(totalSeconds);
+        var ts = TimeSpan.FromSeconds(seconds);
         // Format as h:mm:ss — hours are not zero-padded, minutes and seconds are.
         return $"{(int)ts.TotalHours}:{ts.Minutes:D2}:{ts.Seconds:D2}";
     }
