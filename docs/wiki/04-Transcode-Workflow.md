@@ -226,7 +226,8 @@ Subtitle burn-in is permanent and irreversible. Once burned, you can't turn the 
 The burn-in pipeline uses `overlay_cuda` so subtitle compositing happens on the GPU. The app handles a few edge cases automatically:
 
 - **Subtitle frame timing** — sub2video emits at its own frame rate; the app matches subtitle fps to the main video fps to correct caption timing lag.
-- **The 1080p green-bar fix (SPS crop)** — for sources whose height isn't 16-aligned (like 1080), the GPU pads the surface to 1088 lines, leaving uninitialized memory at the bottom that renders as a green bar. The app appends `-bsf:v hevc_metadata=crop_bottom=N` to the NVENC HEVC burn path to set the display crop correctly. Metadata-only — no re-encode penalty.
+- **The green-bar fix** — the GPU works on pictures padded to multiples of 32, and a burn can leave that padding in view as a green bar: at the bottom (1080p, 720p, 4K) or down the right side (DVDs). The app sets the output's crop so it isn't shown. It's metadata only, with no re-encode. The exception is H.264 output from a DVD, 720p or 4K source, which can still show the bar; use HEVC for those.
+- **The end of the film** — the output ends with the film, however the subtitle track ends.
 
 The burned track is saved with the file's settings, and comes back when you reopen it.
 
@@ -315,7 +316,7 @@ Full details (cancel behavior, partial-failure handling, multi-season TV behavio
 
 ### Cancelling a run
 
-**Cancel** stops the current file straight away and starts no more. The unfinished file is deleted; files already finished are kept. With auto-move enabled, you'll see "Job cancelled. Waiting for folder moves to complete…" until any moves under way finish.
+**Cancel** stops the current file straight away and starts no more. The unfinished file is deleted; files already finished are kept. The output says "Job cancelled."; if a finished folder is still being moved, it says it is waiting for the move.
 
 ## 4.10 Right-Click Context Menus
 

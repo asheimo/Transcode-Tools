@@ -63,6 +63,7 @@ Group H, 2026-11-29 (Andy). Shared by Remux and Transcode (`RunRemux.xaml.cs`).
 - Output files that already exist are listed in one box at Start, each by its display name (Andy, from H-T2: the movie or show folder without its {tags}, year kept so remakes stay apart, then "- Privy" for an extra, "- Director's Cut" for an edition, the episode part for an episode, nothing more for a main title; the Completed\ box lists the same way), capped at 20 lines: "N files already exist. Overwrite?", buttons Continue / Cancel, Cancel the default. Continue replaces them as each file finishes; Cancel means nothing runs. It is asked before the Completed\ box. A file that appears in Output during the run is not replaced: that file fails (red, logged) and the finished file stays in `Processing\` with its path in the log. [H-T2, H-T3, H-T4]
 - mkvmerge's exit code 1 (finished with warnings) counts as done, logged "mkvmerge finished with warnings"; 2 is an error. ffmpeg: 0 is done. robocopy: 0-7 is done. [not tested: no file at hand that makes mkvmerge warn]
 - A settings record that can't be read is a failure (logged), not a silent pass.
+- The OUTPUT box works as Rip's output window does (2026-12-16, Andy; `RunOutput.cs`): lines go into memory as the tool prints them and the box takes them in one go, four times a second, keeping about the last 20,000 (`JobOutput`); the log keeps them all. It follows new lines only while scrolled to the bottom. The progress line (frame=, Progress:, robocopy's percentage, the verbose ticker) is the last line and is replaced by each update; a folder's move is shown above it. Before that every line rebuilt the box's whole text, and a tool printing errors on every frame froze the window [AG-T1..AG-T3]
 - Cancel is the default (Enter answers No / Cancel, and in the app-styled boxes Cancel carries the accent colour, since the accented button reads as the default) on the boxes asked before a job runs or overwrites: Rip's backup "already exists" and "processed before", Complete's "older backup in Completed", "Files already exist" and both Complete confirms; the Run window's overwrite and Completed\ boxes. Apply, Clear names and Clear History keep their old default. [H-T4, H-T8]
 
 ## Settings Records
@@ -119,10 +120,11 @@ All three features are grouped under 'File Name Corrections' in User Preferences
 ### Hardware Acceleration
 
 - `-hwaccel cuda -hwaccel_output_format cuda`
-- `-c:v <codec>_cuvid` (hardware decode — codec from ffprobe: h264_cuvid, hevc_cuvid, mpeg2_cuvid)
+- `-c:v <codec>` (2026-12-16, Andy: one kind of decoder for every format) — ffmpeg's own decoder, named as ffprobe names the codec (h264, hevc, mpeg2video, vc1, vp8, vp9, av1). With `-hwaccel cuda` it decodes on the card and the frames stay there for the encoder. Measured on ten minutes of 4K HEVC: 114 fps against cuvid's 115, card traffic about 78 against 65 MB/s (about 4,060 when decoding on the processor), output the same size [AF-T9, AF-T10]
+- The `<codec>_cuvid` decoders used until then pass on no HDR10 mastering display or light level, and label a DVD that names no color format `gbr`. When such a disc names one later, ffmpeg sees the format change, can't convert it on the card and stops (Dexter S05E01, after 18 frames). Compared over three minutes of H.264 (1080p, 1080i, 480i) and MPEG-2 (480p, 480i both field orders) and short VP8, VP9 and AV1 clips, every decoded picture was identical. VC-1 has not been tested: no file at hand
 - `-filter:v scale_cuda=format=yuv420p` (non-burn path uses p010le; burn path uses yuv420p — overlay_cuda requires yuv420p input)
 - `-c:v hevc_nvenc` (hardware encode — primary target)
-- `-profile:v main10` (replaces `-highbitdepth`; faster at 286fps vs 278fps on h264 1080p; works for both burn and non-burn paths)
+- `-profile:v main10` (replaces `-highbitdepth`; faster at 286fps vs 278fps on h264 1080p). Enough for 10-bit output without a burn; with one, `-highbitdepth 1` is added (see Subtitles)
 
 *Note: `-colorspace:v bt709` is omitted when encoding HEVC — it breaks the CUDA pipeline.*
 
@@ -137,14 +139,14 @@ All three features are grouped under 'File Name Corrections' in User Preferences
 - `-cq 19` (constant quality; cq16/17 indistinguishable from cq19)
 - `-spatial-aq 1` (spatial adaptive quantisation)
 - `-aq-strength 10` (sweet spot for detail retention)
-- `-profile:v main10` (encoder handles 10-bit promotion; replaces `-highbitdepth`)
+- `-profile:v main10` (10-bit output; a burned subtitle also needs `-highbitdepth 1`)
 
 *~36% sharpness loss vs source is the RTX 3060 NVENC hardware ceiling. No flag combination improves it further at acceptable FPS.*
 
 ### HDR Passthrough (4K) — OPEN ITEMS
 
-- HDR10: static metadata passthrough via `-master_display`, `-max_cll`, `-color_primaries`, `-color_trc`, `-colorspace`
-- **Broken, found 2026-12-15:** ffmpeg refuses `-master_display` and `-max_cll` ("Unrecognized option", on Reliant's C:\bin\ffmpeg.exe too), so a file they are added to fails to transcode. They are added when ffprobe reports the mastering display or light level for the video stream. The fix is open: the two options go, once it is known whether hevc_nvenc keeps the metadata without them (test file F:\rips\af_test\HDR Test (2000))
+- HDR10: the color format is passed with `-color_primaries`, `-color_trc`, `-colorspace`. The mastering display and light level need no options: the decoder reads them and the encoder writes them. On NVIDIA that takes ffmpeg 8.0 or newer (February 2025 in its development builds) and HEVC output; with an older one the file transcodes without them. Intel's decoder and encoder do the same by ffmpeg's source, not tested [AF-T9]
+- `-master_display` and `-max_cll` were removed 2026-12-16: ffmpeg has no such options, so a file they were added to failed to transcode
 - HDR10+: dynamic metadata — shelved. Detected at probe time and flagged with solid blue cell highlight (#3498DB) in the Track Info column so files with HDR10+ data can be identified when implementation is revisited.
 - Dolby Vision: NVENC cannot preserve RPU — stream copy only. Detected via `side_data_list` DOVI configuration record. OutputFormat locked to copy (DoVi), hwaccel/nvenc bypassed. Track Info cell highlighted amber (#FFE08A) with black text.
 
@@ -182,17 +184,18 @@ A lossless track must be used as the source when encoding to lossy, even when an
 
 - Default: copy selected subtitle tracks
 - The burned subtitle track is saved in the settings record (by stream number) and restored from it on load
-- Green bar artifact at bottom of frame resolved via hevc_metadata bitstream filter (see SPS crop fix below)
-- Cancel warning message now distinguishes auto-move state: reads "Job cancelled." when auto-move is disabled, and "Job cancelled. Waiting for folder moves to complete…" otherwise
-- PGS/VOBSUB confirmed working filter chain (GPU overlay): `[0:v]scale_cuda=format=yuv420p[main];[0:s:0]fps=24000/1001,format=yuva420p,hwupload_cuda[sub];[main][sub]overlay_cuda=ts_sync_mode=nearest:repeatlast=1[vout]`
+- The cancel message reads "Job cancelled.", and adds "Waiting for folder moves to complete…" only when a folder's move is queued or under way (2026-12-16; before that it said so whenever auto-move was on) [AG-T4]
+- PGS/VOBSUB confirmed working filter chain (GPU overlay): `[0:v]scale_cuda=format=yuv420p[main];[0:s:0]fps=24000/1001,format=yuva420p,tpad=stop=-1:stop_mode=clone,hwupload[sub];[main][sub]overlay_cuda=ts_sync_mode=nearest:shortest=1[vout]`
+- The film and the subtitle share one connection to the card (2026-12-16): `-init_hw_device cuda=card -filter_hw_device card -hwaccel_device card` before the input, and `hwupload` in place of `hwupload_cuda`, which opens a connection of its own. With two, nothing keeps them in order: the next subtitle can overwrite the current one before it is drawn, and the two flicker back and forth (the jumping subtitles of April 2026, which came and went with timing). Measured over two minutes of Cloudy with a Chance of Meatballs 2: 120 to 215 flashes before in every variant tried, 14 with May's own command, none after, each of the 84 subtitle changes in its place, and two runs gave the same picture in every frame. `hwupload` needs the named connection: without it ffmpeg has none yet when it sets up the filters [AF-T11]
+- The output ends with the film (2026-12-16): `tpad` holds the last subtitle frame so the subtitle side never ends first, and `shortest=1` stops at the film's last frame. Before that a Blu-ray burn never finished: a PGS subtitle names no end, ffmpeg gives the last one an end about 50 days on, and `fps` fills the time with frames (Cloudy with a Chance of Meatballs 2: two overnight runs of over 9 hours). A DVD burn ran about 2 seconds over. `shortest=1` alone dropped 2 frames when the subtitles ended early [AF-T11]
 - The `fps=` filter on the subtitle branch is critical — sub2video emits at its own frame rate; matching fps to the main video corrects ~1.5s caption timing lag
-- overlay_cuda does not support p010le input; `-profile:v main10` on the encoder handles 10-bit promotion instead
+- overlay_cuda does not support p010le input, so the picture is 8-bit through a burn; `-highbitdepth 1` has the encoder write 10-bit (2026-12-16; `-profile main10` alone was thought to and didn't). An HDR source still passes through 8-bit, so some banding is possible; drawing the subtitle in 10-bit on the processor was considered and left (Andy) [AF-T11]
 - An interlaced source gets `yadif_cuda=mode=1,` before `scale_cuda` on the burn path too (2026-12-15) [AF-T5]
 - NPP not required; scale_npp deprecated. CommandBuilder.cs updated to confirmed chain; outSubIdx fix in place
-- SPS crop fix: overlay_cuda does not propagate the main input's display crop to its output. For sources whose height is not 16-aligned (e.g. 1080), NVDEC decodes into a 16-aligned CUDA surface (1088) and the overlay produces a 1088-tall frame with uninitialized memory in the bottom N rows, which renders green in YUV
-- Fix: append `-bsf:v hevc_metadata=crop_bottom=N` on the NVENC HEVC burn path where N = (16 - height % 16) % 16. Metadata-only, no re-encode, no performance impact. Produces a file with display_height=1080, coded_height=1088, matching the non-burn path and every legitimate 1080p HEVC file
-- N comes from the track's `SourceHeight`. Until 2026-12-15 it was read from the Resolution dropdown's "1080p", which isn't a size, so the fix was never in the command [AF-T8]
-- Gated on `!useIntel && useHevc && hasBurn && vPad > 0` — QSV handles crop correctly and 16-aligned heights (720p, 4K) need no adjustment
+- Green bar (cause found 2026-12-16): scale_cuda keeps its frames in buffers rounded up to 32 both ways. When overlay_cuda has to copy a frame before drawing on it, the copy takes the buffer's size, and the added part is green: 8 lines under 1080, 16 under 720p and 4K, 16 columns beside a DVD's 720. Whether it copies the first frame, which sets the file's size, depends on whether the next subtitle frame has come yet, so it can't be foreseen (the 4K HDR test burn had no bar) [AF-T5, AF-T8, AF-T12]
+- Fix: `-bsf:v hevc_metadata=crop_right=N:crop_bottom=N` (`h264_metadata` for H.264 output), from the source's width and height. Metadata only, no re-encode. It replaces the crop the encoder wrote, so it doesn't cut into a picture with no bar: NVENC stores HEVC in multiples of 32 either way (checked on 4K, 1080p and DVD files without a bar: same pictures before and after). H.264 is stored in multiples of 16, so it is trimmed only where the multiple of 16 is the multiple of 32 too, as at 1080 (`CommandBuilder.BurnCrop`). Until then only the height was trimmed, worked out from 16, and only for HEVC
+- QSV has no burn path, so none of this applies to it
+- `-s12m_tc 0` on every NVIDIA HEVC transcode (2026-12-16) leaves out the source's timecodes. A workaround for an ffmpeg fault: hevc_nvenc writes them in a form hevc_metadata can't read, so a burn into a film that has them on every frame (Cloudy with a Chance of Meatballs 2) failed on every frame. The cuvid decoders never passed them on, so nothing is lost against earlier transcodes. Check with a newer ffmpeg whether it is still needed [AF-T11]
 - `-profile main10` ambiguity warning from ffmpeg — use `-profile:v main10` (fix pending in CommandBuilder.cs)
 - Text-based (SRT/ASS): can't be burned. ffmpeg's filter chain takes picture subtitles only, so it would draw nothing and give no error. Their Burn box is greyed out, with a tooltip saying why (2026-12-15); before that the burned track was lost from the output. A saved burn of a text track is ignored and the track kept [AF-T5]
 
@@ -412,6 +415,7 @@ Step 5, group M (Andy, 2026-12-04). [M-T1..M-T6, M-T10]
 - **Rip mode: a Java Blu-ray menu could be skipped after a pick.** After a pick comes back, a non-content playlist is skipped unless it is the menu picked from, has menu graphics or has been seen to loop. A Java disc that comes back to a different menu playlist (no menu graphics, not yet seen to loop) would have that menu skipped once. None of the test discs do; Andy accepted the risk (2026-12-08), to be dealt with if it comes up.
 - **Rip mode: a title renamed or cleared after it was ripped leaves its old file behind.** The file stays in Rip's Output folder, which is Remux's Input, so Remux would pick it up. Apply doesn't delete it, and the path in the disc's record and naming.log can be out of date: Remux renames files in that folder (resolution, title case) and moves them to `Completed\` without telling the record. It can happen only while the disc can still be renamed: a rip that failed or was cancelled part way, a finished disc's ISO moved back by hand, or the move to `Completed\` turned off in Preferences. Closed 2026-12-15 (Andy): not worth a delete step; the old file is removed by hand.
 - **MakeMKV counts one chapter fewer than the DVD title table.** On a DVD MakeMKV drops the trailing menu-jump cell, so its count is TT_SRPT's or one fewer; the DVD chapter check accepts both.
+- **A subtitle burned into H.264 output can leave a green bar on a DVD, 720p or 4K source.** 16 lines at the bottom (720p, 4K) or 16 columns at the right (DVD). It depends on timing, and H.264 stores those sizes with nothing over, so trimming would cut into the picture when there is no bar (measured 2026-12-16). 1080p and all HEVC output are trimmed. Use HEVC, the default, for these burns.
 
 ## User Guide
 
@@ -419,16 +423,16 @@ Andy, 2026-12-15. `docs\wiki\` is the master copy; the wiki on GitHub, which Hel
 
 ## Active Backlog
 
-- **HDR10 transcodes fail** (2026-12-15) — next to fix; see HDR Passthrough
+- DVD transcodes made before 2026-12-16 can carry the wrong `gbr` color label (see Hardware Acceleration). The picture is right; a player that goes by the label could show wrong colors. Whether and how to correct them is to be discussed
 - Intel presets (2026-12-15, from reading the code): Preferences offers "faster" and "slower", which the file's own Preset list doesn't have
 - H.264 output from a 10-bit source (2026-12-15, from reading the code, not tested): nothing converts it to 8-bit, so it may fail on NVIDIA cards whose H.264 encoder takes 8-bit only
 - HDR10+ dynamic metadata passthrough — shelved pending implementation; visual flag (blue cell #3498DB) implemented at probe time for identification
 - Tearing seen playing back a 1080p transcode of A View to a Kill (2026-11-18, RTX 5060 Ti, first run on .NET 10, ~525 fps). Probably the playback, not the file: on 2026-12-15 the same thing on Sergeant York was G-SYNC splitting the picture in full-screen video. That transcode's frames were whole and matched the disc's motion in the scene checked; with Plex set to Fixed Refresh (NVIDIA App, Program Settings, Monitor Technology) it stopped. Close this once A View to a Kill has been played with that setting
-- Post-transcode ffprobe verification — compare duration, resolution, audio track count against source; log pass/fail. Log file infrastructure now in place.
-- Auto-move testing — pending: TV show colouring (multi-season row colours up); partial TV show failure (show row stays default); cancel mid-run (waiting message, completed folders still move); cancel before any folder completes (no moves, straight to Close); same folder run twice (now merges or asks, see G-T13..G-T18); `Completed\`/`Logs\`/`Remux\`/`Transcode\` hidden in both trees.
+- Post-transcode check (raised again by Andy, 2026-12-16): a badly damaged file counts as a success and its source moves to Completed\. ffmpeg ends with 0 even so. Measured on Error Flood Test: 28,205 damaged frames and 112,818 log lines, 21,000 frames out of 57,600 written, the folder moved. Comparing durations wouldn't catch it (2399.96 s against 2400 s); frame counts would, allowing for deinterlacing doubling them. Was: compare duration, resolution and audio track count against the source with ffprobe, and log pass or fail
+- Auto-move testing — pending (a cancel with no folder moving passed, AG-T4): TV show colouring (multi-season row colours up); partial TV show failure (show row stays default); cancel mid-run (waiting message, completed folders still move); cancel before any folder completes (no moves, straight to Close); same folder run twice (now merges or asks, see G-T13..G-T18); `Completed\`/`Logs\`/`Remux\`/`Transcode\` hidden in both trees.
 - robocopy verbose logging — deferred pending assessment of practical value (mkvmerge verbose logging implemented)
 - Rip mode's logs follow the verbose logging settings (Andy, 2026-12-01) - built in group M (Rip - Logs), 2026-12-04; all group M tests passed by 2026-12-07
-- Run window messages review (queued 2026-11-29, Andy: list every circumstance first, then model the wording): the cancel message, the move-result lines ("Move skipped…"), the "Files Already in Completed" box buttons (Yes/No read as stop after the overwrite box), a Test Mode "Seeking to 10:00…" line, and "--- Complete ---" printed after a failed file
+- Run window messages review (queued 2026-11-29, Andy: list every circumstance first, then model the wording): the move-result lines ("Move skipped…"), the "Files Already in Completed" box buttons (Yes/No read as stop after the overwrite box), a Test Mode "Seeking to 10:00…" line, and "--- Complete ---" printed after a failed file
 - Run window: a failed file colours its row red (queued 2026-11-29, new behaviour; today a row is coloured only by the move step)
 - View Command's quality flags: it builds with the current Preferences flags (what saving gives), not the record's flags (what a run uses) — a future question Andy wants to return to (2026-11-29)
 - Replace robocopy with a copy done in the app (stream copy with its own progress) — raised by Andy 2026-11-29; kept out of group H to keep that change small
@@ -436,7 +440,7 @@ Andy, 2026-12-15. `docs\wiki\` is the master copy; the wiki on GitHub, which Hel
 - Debug/comparison tool: time definition input for frame captures at same timestamp for source vs transcode
 - CPU encoding (x264/x265) — rough implementation next, followed by design discussion on how to handle encode method selection (NVENC vs QSV vs CPU) in the UI
 - Resolution dropdown (pending ffmpeg scaling)
-- Fallback hardware decoder revisit
+- Fallback hardware decoder revisit (Intel only since 2026-12-16: NVIDIA names the decoder after the codec)
 - Remux/Transcode window resizing — how the two views' layouts behave when the window is resized, and whether they should remember their size the way Rip mode does (they currently always open at 1000 × 820)
 - Code refactor/cleanup (Step 12)
 - Dark mode / Fluent polish (Step 12)

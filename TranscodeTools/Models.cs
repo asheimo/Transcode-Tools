@@ -212,7 +212,7 @@ public class TranscodeVideoTrack : ObservableBase
     public int OriginalTrackIndex { get; set; }
 
     // CodecName stores the raw ffprobe codec_name (e.g. "h264", "hevc", "mpeg2video").
-    // Used by BuildTranscodeCommand to select the correct NVDEC hardware decoder.
+    // Used by BuildTranscodeCommand to select the hardware decoder.
     // Not shown in the UI.
     public string CodecName { get; set; } = "";
 
@@ -221,9 +221,10 @@ public class TranscodeVideoTrack : ObservableBase
     // scale_cuda=format=p010le are needed. Not shown in the UI.
     public string PixelFormat { get; set; } = "";
 
-    // SourceHeight is the picture's height in lines. Resolution below is a
-    // dropdown choice ("1080p", "Keep"), not the source's size. Used for the
+    // SourceWidth and SourceHeight are the picture's size. Resolution below is
+    // a dropdown choice ("1080p", "Keep"), not the source's size. Used for the
     // burn path's crop. Not shown in the UI.
+    public int SourceWidth  { get; set; } = 0;
     public int SourceHeight { get; set; } = 0;
 
     // HDR color metadata — read from ffprobe stream fields.
@@ -233,15 +234,6 @@ public class TranscodeVideoTrack : ObservableBase
     public string ColorPrimaries { get; set; } = "";
     public string ColorTransfer  { get; set; } = "";
     public string ColorSpace     { get; set; } = "";
-
-    // Static HDR10 SEI metadata — read from ffprobe side_data_list.
-    // MasterDisplay: mastering display color volume (SEI 137), formatted as
-    //   G(x,y)B(x,y)R(x,y)WP(x,y)L(max,min) — the exact string ffmpeg expects.
-    // MaxCll: content light level (SEI 144), formatted as "MaxCLL,MaxFALL".
-    // Both are empty strings for SDR sources or when not present in the stream.
-    // Not shown in the UI.
-    public string MasterDisplay { get; set; } = "";
-    public string MaxCll        { get; set; } = "";
 
     // HasDoVi is true when the stream contains a Dolby Vision RPU side data record.
     // When true: OutputFormat is locked to "copy (DoVi)", hwaccel/nvenc is bypassed,

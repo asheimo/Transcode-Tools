@@ -196,14 +196,24 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AE-T2 | Audio and subtitle tracks | PASSED | 2026-12-15 |
 | AE-T3 | Another file, and closing | PASSED | 2026-12-15 |
 | AE-T4 | Play first, then a Blu-ray | PASSED | 2026-12-15 |
-| AF-T1 | Title case rules | PENDING | |
-| AF-T2 | Subtitle order | PENDING | |
-| AF-T3 | Always Convert to HEVC | PENDING | |
+| AF-T1 | Title case rules | PASSED | 2026-12-16 |
+| AF-T2 | Subtitle order | PASSED | 2026-12-16 |
+| AF-T3 | Always Convert to HEVC | PASSED | 2026-12-16 |
 | AF-T4 | Publishing the wiki | PENDING | |
-| AF-T5 | Burning: text greyed out, deinterlacing | PENDING | |
-| AF-T6 | Resolution label by width | PENDING | |
-| AF-T7 | Files in a show's own folder | PENDING | |
-| AF-T8 | Burning into 1080p: no green bar | PENDING | |
+| AF-T5 | Burning: text greyed out, deinterlacing | PASSED | 2026-12-16 |
+| AF-T6 | Resolution label by width | PASSED | 2026-12-16 |
+| AF-T7 | Files in a show's own folder | PASSED | 2026-12-16 |
+| AF-T8 | Burning into 1080p: no green bar | PASSED | 2026-12-16 |
+| AF-T9 | HDR10 is kept | PASSED | 2026-12-16 |
+| AF-T10 | A DVD that names its color format late | PASSED | 2026-12-16 |
+| AF-T11 | A whole Blu-ray film with a burned subtitle | PASSED | 2026-12-16 |
+| AF-T12 | Burning into H.264 output | PASSED | 2026-12-16 |
+| AG-T1 | A flood of errors | PASSED | 2026-12-16 |
+| AG-T2 | Remux and copy output | PASSED | 2026-12-16 |
+| AG-T3 | Verbose logging output | PASSED | 2026-12-16 |
+| AG-T4 | The cancel message | PASSED | 2026-12-16 |
+| AH-T1 | ffmpeg 9.1: four test files | PASSED | 2026-12-16 |
+| AH-T2 | ffmpeg 9.1: a whole Blu-ray burn | PASSED | 2026-12-16 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2315,14 +2325,14 @@ Test files: F:\rips\af_test (Input) and F:\rips\af_out, af_out2 (Outputs), remov
 - **Steps:** Remux, Input F:\rips\af_test. Expect: one name in the Title Case Corrections box, "the lord of the
   rings (2001)" to "The Lord of the Rings (2001)". Apply, then click that folder. Expect: its file reads "The
   Lord of the Rings (2001)-1080p" and its featurette "The Making Of". Rocky III, Isaac Asimov and The Return of the King keep their names.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-16
 
 ### AF-T2 — Subtitle order
 - **Description:** a dragged subtitle order is saved, restored and used in the output.
 - **Steps:** Output F:\rips\af_out. Select the Rocky III file. Tick an audio track and all three subtitles, drag
   Third to the top, Save. Click another file, then back. Expect: Third, First, Second. File, Run Remux, tick
   Rocky III, Start. Then Input F:\rips\af_out and select the file. Expect: Third, First, Second.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-16
 
 ### AF-T3 — Always Convert to HEVC
 - **Description:** off, a file with no settings is copied; on, it is transcoded. MKVMerge Defaults is gone.
@@ -2330,7 +2340,7 @@ Test files: F:\rips\af_test (Input) and F:\rips\af_out, af_out2 (Outputs), remov
   Always Convert to HEVC, OK. Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Run Transcode, tick
   Isaac Asimov, Start. Expect: a robocopy command. Tick the setting again, run The Return of the King.
   Expect: an ffmpeg command.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-16
 
 ### AF-T4 — Publishing the wiki
 - **Description:** `tools\publish_wiki.bat` puts the repo's pages on the wiki.
@@ -2344,25 +2354,122 @@ Test files: F:\rips\af_test (Input) and F:\rips\af_out, af_out2 (Outputs), remov
   track's Burn is greyed, with a tooltip; the dvd_subtitle ones aren't. Tick Burn on the first, View Command.
   Expect: yadif_cuda before scale_cuda. Save, run it, play the output. Expect: the subtitle is in the picture,
   in time, with no comb lines on movement.
-- **Result:** PENDING
+- **Result:** FAILED 2026-12-16: a green bar of 16 columns down the right side; the rest as expected.
+- **Remediation:** the width is trimmed as the height is, both worked out from 32 (see the reference doc, Subtitles).
+- **Rerun steps:** as above; the command has hevc_metadata=crop_right=16. Expect: no bar on any side.
+- **Rerun result:** PASSED 2026-12-16
 
 ### AF-T6 — Resolution label by width
 - **Description:** 1920x800 is 1080p.
 - **Steps:** Remux, Input F:\rips\af_test. Click Wide Test (2000). Click it again. Expect: its file ends -1080p.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-16
 
 ### AF-T7 — Files in a show's own folder
 - **Description:** they are listed, renamed, run and moved.
 - **Steps:** Remux, Output F:\rips\af_out. Open Test Show (2020). Expect: Season 01 and Not in a season. Click Not
   in a season. Expect: The Making of the Show under Featurette. Run Remux, tick only Not in a season, Start.
   Expect: the file in af_out\Test Show (2020), and moved to af_test\Completed\Test Show (2020); Season 01 stays.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-16
 
 ### AF-T8 — Burning into 1080p: no green bar
 - **Description:** the crop for the GPU's padded lines is in the command.
 - **Steps:** Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Select Green Bar Test, tick Burn, View
   Command. Expect: hevc_metadata=crop_bottom=8. Save, run it, play the output. Expect: no green bar at the bottom.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-16
+
+### AF-T9 — HDR10 is kept
+- **Description:** an HDR10 file transcodes and keeps its mastering display and light level; ffmpeg's own decoder in
+  place of cuvid (Andy 2026-12-16).
+- **Steps:** Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Select HDR Test, View Command. Expect: `-c:v hevc`
+  before the input, no -master_display or -max_cll. Run Transcode, tick HDR Test, Start. Expect: it finishes. Claude
+  reads the output's HDR values against the source's. Expect: the same.
+- **Result:** PASSED 2026-12-16
+
+### AF-T10 — A DVD that names its color format late
+- **Description:** the first three minutes of Dexter S05E01, which stopped after 18 frames with cuvid.
+- **Steps:** The same folders. Run Transcode, tick DVD Color Test, Start. Expect: it finishes. Play the output. Expect: it
+  plays to the end, with normal colors and no comb lines. Claude checks its length, and that its color label isn't gbr.
+- **Result:** PASSED 2026-12-16
+
+### AF-T11 — A whole Blu-ray film with a burned subtitle
+- **Description:** the burn ends with the film, has no green bar, and is 10-bit (Andy 2026-12-16). The copy burned in May
+  is 1920x1088, 8-bit, and runs 4 minutes past the film's end.
+- **Steps:** Transcode, Input F:\Remux, Output F:\rips\af_out2. Select Cloudy with a Chance of Meatballs 2, tick Burn on the
+  first subtitle, View Command. Expect: `tpad=stop=-1:stop_mode=clone`, `shortest=1`, `-highbitdepth 1` and
+  `hevc_metadata=crop_bottom=8`. Save, run it; No to "Files Already in Completed". Expect: it finishes by itself. Play it:
+  no green bar, the subtitles in time, and it ends with the film. Claude checks the size, length, frames and bit depth.
+- **Result:** FAILED 2026-12-16: hevc_metadata couldn't read the film's timecodes, which the new decoder passes on;
+  an error on every frame, and the Run window froze under them.
+- **Remediation:** `-s12m_tc 0` leaves the timecodes out. Tried on parts of the film first: no errors, 1920x1080, 10-bit,
+  and the last 190 seconds gave the source's 4547 frames.
+- **Rerun steps:** as above; the command also has `-s12m_tc 0`.
+- **Rerun result:** FAILED 2026-12-16: it finished by itself with all 136,416 frames, 1920x1080, 10-bit, but the
+  subtitles flickered between the current one and the next.
+- **Remediation:** the film and the subtitle share one connection to the card (`-init_hw_device cuda=card`, `hwupload`).
+  Tried on two minutes first: no flicker, all 84 subtitle changes in their place.
+- **Second rerun steps:** as above; Continue to "already exists".
+- **Second rerun result:** PASSED 2026-12-16: 5:58 at 381 fps, 1920x1080, 10-bit, the source's length and 136,416 frames. No
+  flicker in seven samples of 42 seconds through the film. Subtitles come and go within 5 frames (0.2 s) of the
+  source's times; the May copy varies the same way.
+
+### AF-T12 — Burning into H.264 output
+- **Description:** the bar is trimmed for H.264 at 1080p, where it is safe (Andy 2026-12-16).
+- **Steps:** Transcode, the same folders. Select Green Bar Test, set Output Format to H.264, tick Burn, View Command. Expect:
+  h264_nvenc and h264_metadata=crop_bottom=8. Save, run it, play the output. Expect: no green bar. Claude checks the
+  size and that the H.264 file is stored as 1088 lines.
+- **Result:** PASSED 2026-12-16 (1920x1080, stored as 1088 lines)
+
+## Group AG — The Run window's output (Andy 2026-12-16)
+
+The OUTPUT box takes lines the way Rip's output window does. Test file: F:\rips\af_test\Error Flood Test (2000), 40 minutes of
+small video with every second frame damaged.
+
+### AG-T1 — A flood of errors
+- **Description:** thousands of error lines don't freeze the window.
+- **Steps:** Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Run Transcode, tick Error Flood Test, Start. While it
+  runs: scroll up in OUTPUT, drag the window, then Cancel. Expect: the window answers at once, it stays where it was
+  scrolled to, and Cancel stops the run. Start again and let it finish. Expect: errors, a progress line, and the window
+  usable throughout. Claude checks the log has every line.
+- **Result:** PASSED 2026-12-16
+
+### AG-T2 — Remux and copy output
+- **Description:** mkvmerge's and robocopy's progress still updates on one line.
+- **Steps:** Remux, the same Input, Output F:\rips\af_out. Select The Lord of the Rings, tick its audio, Save. Run Remux, tick
+  it and Wide Test, Start. Expect: as before: one Progress line per file, a blank line between files, "--- Complete ---",
+  and a "Moved:" line for each.
+- **Result:** PASSED 2026-12-16
+
+### AG-T3 — Verbose logging output
+- **Description:** the "Processing..." line.
+- **Steps:** Preferences, Logging, tick ffmpeg Verbose Logging. Transcode, Output F:\rips\af_out2, run Error Flood Test. Expect:
+  one moving "Processing... [----]" line and no error lines; it goes when the file is done. Untick the setting.
+- **Result:** PASSED 2026-12-16
+
+### AG-T4 — The cancel message
+- **Description:** it says it is waiting for folder moves only when one is queued or under way (Andy 2026-12-16).
+- **Steps:** With AG-T1: Transcode, run Error Flood Test alone and Cancel. Expect: "Job cancelled." and nothing about moves.
+- **Result:** PASSED 2026-12-16
+
+## Group AH — ffmpeg 9.1 (Andy 2026-12-16)
+
+Everything above was run on a development build of 2026-04-16. These repeat the main ones on gyan.dev's "release full" 9.1, the
+download the README names. The April outputs are in F:\rips\af_out2_april; the old programs are kept renamed in C:\bin.
+
+### AH-T1 — ffmpeg 9.1: four test files
+- **Description:** AF-T9 (HDR10), AF-T10 (the DVD that failed), AF-T5 (DVD burn) and AF-T12 (H.264 burn) again.
+- **Steps:** Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Run Transcode, tick HDR Test, DVD Color Test, Burn Test and
+  Green Bar Test, Start. Expect: all four finish. Play Burn Test and Green Bar Test. Expect: no green bar, steady subtitles.
+  Claude compares the four with April's: size, frames, bit depth, HDR values, color label.
+- **Result:** PASSED 2026-12-16 by the files: sizes, frames, bit depth, HDR values and color labels as April's, no green edge
+  in the frames checked. The HDR picture is identical, the other three very close (average PSNR 49 to 57 dB)
+
+### AH-T2 — ffmpeg 9.1: a whole Blu-ray burn
+- **Description:** AF-T11 again.
+- **Steps:** Input F:\Remux, the same Output. Run Cloudy with a Chance of Meatballs 2; No to "Files Already in Completed".
+  Expect: it finishes by itself at the film's length. Play it. Expect: no green bar, no jumping subtitles. Claude checks
+  the subtitles in samples through the film.
+- **Result:** PASSED 2026-12-16. Finished by itself in 6:19 at 360 fps: 136,416 frames, 1:34:49.7, 1920x1080, 10-bit.
+  Andy: subtitles solid. The folder's row turned red though the burn worked: see Active Backlog in the reference doc.
 
 ## Before this document
 

@@ -205,10 +205,7 @@ For verbose logging options (mkvmerge `-v` and ffmpeg log levels), see [Part 8](
 
 During a run the **Close** button becomes **Cancel**. It stops the current file straight away and starts no more. The unfinished file is deleted; files already finished are kept.
 
-The exact message you see depends on your auto-move setting:
-
-- **Auto-move disabled** — "Job cancelled."
-- **Auto-move enabled** — "Job cancelled. Waiting for folder moves to complete…" (the button is disabled until any moves under way finish)
+The output says "Job cancelled." If a finished folder is still being moved to `Completed\`, it says "Job cancelled. Waiting for folder moves to complete…" instead, and the button is disabled until the move is done.
 
 The main window's folder list refreshes when the Run window closes, so moved folders disappear from it.
 

@@ -177,7 +177,7 @@ public static class CommandBuilder
     //
     // NVIDIA CUDA pipeline:
     //   -hwaccel cuda -hwaccel_output_format cuda   keep pipeline on GPU
-    //   -c:v <codec>_cuvid                           hardware decode
+    //   -c:v <codec>                                 ffmpeg's own decoder, on the card
     //   -map 0:v:0 -c:v hevc_nvenc / h264_nvenc     hardware encode
     //   -preset p1–p7                                quality/speed
     //   -profile main10                              always: hevc output (faster than -highbitdepth)
@@ -236,7 +236,7 @@ public static class CommandBuilder
         // to stream-copy the video track. We detect this via the
         // OutputFormat value set by FfprobeService when DoVi is found.
         //
-        // The copy path skips hwaccel/cuvid/nvenc entirely and emits
+        // The copy path skips hwaccel/nvenc entirely and emits
         // a much simpler command: ffmpeg -i input -c:v copy + audio/subs.
         var isDoVi = video != null &&
             video.OutputFormat.Equals("copy (DoVi)", StringComparison.OrdinalIgnoreCase);
@@ -291,9 +291,9 @@ public static class CommandBuilder
         var preset = video?.Preset ?? AppSettings.Instance.DefaultPreset;
 
         // ── Determine hardware decoder ────────────────────────────────
-        // Each vendor has its own set of hardware decoder names.
-        // QSV decoders follow the pattern <codec>_qsv.
-        // NVDEC decoders follow <codec>_cuvid.
+        // Intel: QSV decoders, named <codec>_qsv.
+        // NVIDIA: ffmpeg's own decoder for the format, which -hwaccel cuda
+        // runs on the card; ffprobe's codec name is its name.
         var sourceCodec = video?.CodecName?.ToLowerInvariant() ?? "";
 
         string hwDecoder;
@@ -317,18 +317,11 @@ public static class CommandBuilder
         }
         else
         {
-            // NVIDIA NVDEC (CUVID) hardware decoders — original pipeline.
-            hwDecoder = sourceCodec switch
-            {
-                "h264"       => "h264_cuvid",
-                "hevc"       => "hevc_cuvid",
-                "mpeg2video" => "mpeg2_cuvid",
-                "vc1"        => "vc1_cuvid",
-                "vp8"        => "vp8_cuvid",
-                "vp9"        => "vp9_cuvid",
-                "av1"        => "av1_cuvid",
-                _            => "h264_cuvid"  // fallback — flagged for future revisit
-            };
+            // Not the older <codec>_cuvid decoders: they drop HDR10's
+            // mastering display and light level, and label a DVD that names
+            // no color format "gbr", which stops the transcode if the disc
+            // names one later (measured 2026-12-16).
+            hwDecoder = sourceCodec;
         }
 
         // ── Determine whether 10-bit promotion is needed ──────────────
@@ -381,7 +374,13 @@ public static class CommandBuilder
         }
         else
         {
-            // CUDA pipeline — original behaviour.
+            // A burn puts the film and the subtitle on one named connection to
+            // the card. With one each, nothing keeps them in order: the next
+            // subtitle can overwrite the current one before it is drawn, and
+            // the two flicker back and forth (measured 2026-12-16).
+            if (hasBurn)
+                sb.Append(" -init_hw_device cuda=card -filter_hw_device card -hwaccel_device card");
+
             sb.Append(" -hwaccel cuda -hwaccel_output_format cuda");
             sb.Append($" -c:v {hwDecoder}");
         }
@@ -445,16 +444,26 @@ public static class CommandBuilder
             //                              the base layer (not nv12, not p010le)
             //   fps=24000/1001             matches source frame rate for PGS sync
             //   format=yuva420p            CPU converts PGS bgra → yuva420p
-            //   hwupload_cuda              uploads subtitle frames to GPU
-            //   overlay_cuda               composites on GPU
+            //   tpad                       holds the last subtitle frame, so the
+            //                              subtitle side never ends first
+            //   hwupload                   uploads subtitle frames to GPU, through
+            //                              the film's connection (hwupload_cuda
+            //                              opens its own)
+            //   overlay_cuda               composites on GPU; shortest=1 ends it
+            //                              with the film
             //
-            // 10-bit output is handled by -profile main10 on the encoder —
-            // no filter-side pixel format conversion needed. overlay_cuda
-            // does not support p010le input so the encoder handles promotion.
+            // Without tpad and shortest=1 the output runs past the film: a
+            // PGS subtitle names no end, ffmpeg gives the last one an end
+            // about 50 days on, and fps fills the time with frames. shortest=1
+            // alone can drop the film's last frames when the subtitles end
+            // early.
+            //
+            // overlay_cuda does not support p010le input, so the picture is
+            // 8-bit here; -highbitdepth has the encoder write 10-bit.
             //
             // Filter chain stages:
             //   1. [0:v] → yadif_cuda (interlaced only), scale_cuda=format=yuv420p → [main]
-            //   2. [0:s:N] → fps,format=yuva420p,hwupload_cuda → [sub]
+            //   2. [0:s:N] → fps,format=yuva420p,tpad,hwupload → [sub]
             //   3. [main][sub] → overlay_cuda → [vout]
             var filterParts = new List<string>();
 
@@ -465,10 +474,10 @@ public static class CommandBuilder
 
             // Stage 2: PGS subtitle — CPU decode, format convert, upload to GPU
             var fps = video?.FrameRate ?? "24000/1001";
-            filterParts.Add($"[0:s:{burnTrackIndex}]fps={fps},format=yuva420p,hwupload_cuda[sub]");
+            filterParts.Add($"[0:s:{burnTrackIndex}]fps={fps},format=yuva420p,tpad=stop=-1:stop_mode=clone,hwupload[sub]");
 
             // Stage 3: composite on GPU
-            filterParts.Add("[main][sub]overlay_cuda=ts_sync_mode=nearest:repeatlast=1[vout]");
+            filterParts.Add("[main][sub]overlay_cuda=ts_sync_mode=nearest:shortest=1[vout]");
 
             sb.Append($" -filter_complex \"{string.Join(";", filterParts)}\"");
         }
@@ -498,43 +507,41 @@ public static class CommandBuilder
         // NVENC HEVC: always use -profile main10.
         // Testing confirmed -profile main10 is faster than -highbitdepth +
         // scale_cuda=format=p010le (286 fps vs 278 fps on h264 1080p source),
-        // produces correct Main 10 output, and works with both the burn and
-        // non-burn filter paths.
+        // and produces correct Main 10 output from the non-burn path.
         if (!useIntel && useHevc)
             sb.Append(" -profile main10");
 
-        // ── Subtitle-burn SPS crop fix ────────────────────────────────
-        // overlay_cuda does not propagate the main input's display crop
-        // to its output. When the source height is not 16-aligned (e.g.
-        // 1080), NVDEC decodes into a 16-aligned CUDA surface (1088) and
-        // the overlay pass produces a 1088-tall frame with uninitialized
-        // memory in the bottom N rows — which renders green in YUV.
-        // hevc_nvenc then writes coded_height=1088 with crop_bottom=0 in
-        // the SPS, leaving the green padding visible in the output.
-        //
-        // The non-burn path does not hit this because scale_cuda alone
-        // preserves the 1080 display geometry end-to-end; overlay_cuda is
-        // where the crop information is lost.
-        //
-        // Fix: patch the SPS conformance crop window after encode via
-        // hevc_metadata bitstream filter. This is metadata-only — no
-        // re-encode, no performance impact. Produces a file with
-        // display_height=1080, coded_height=1088, matching how the
-        // non-burn path reports dimensions and how every legitimate
-        // 1080p HEVC file is structured.
-        //
-        // Only needed on the NVENC HEVC burn path for sources whose
-        // height is not already 16-aligned. QSV handles crop correctly
-        // via its own encoder and does not hit this bug.
+        // Leaves out the source's timecodes. Works around an ffmpeg fault:
+        // hevc_nvenc writes them in a form ffmpeg's own hevc_metadata (the
+        // crop fix below) can't read, so every frame of a film that has them
+        // fails there (measured 2026-12-16).
+        if (!useIntel && useHevc)
+            sb.Append(" -s12m_tc 0");
+
+        // The burn path hands the encoder an 8-bit picture, and -profile main10
+        // alone leaves the output 8-bit (measured 2026-12-16).
         if (!useIntel && useHevc && hasBurn)
+            sb.Append(" -highbitdepth 1");
+
+        // ── Subtitle-burn crop fix ────────────────────────────────────
+        // scale_cuda keeps its frames in buffers rounded up to 32 both ways.
+        // When overlay_cuda has to copy a frame before drawing on it, the copy
+        // takes the buffer's size, and the added lines and columns come out
+        // green: 8 lines under 1080, 16 columns beside a DVD's 720. Whether it
+        // copies depends on timing, so the bar can't be foreseen.
+        //
+        // The fix sets the stream's own crop after the encode (metadata only,
+        // no re-encode). It replaces the crop the encoder wrote rather than
+        // adding to it, so it is right with or without the bar; see BurnCrop.
+        if (!useIntel && hasBurn)
         {
-            var srcHeight = video?.SourceHeight ?? 0;
-            if (srcHeight > 0)
-            {
-                var vPad = (16 - srcHeight % 16) % 16;
-                if (vPad > 0)
-                    sb.Append($" -bsf:v hevc_metadata=crop_bottom={vPad}");
-            }
+            var crop   = new List<string>();
+            var right  = BurnCrop(video?.SourceWidth  ?? 0, useHevc);
+            var bottom = BurnCrop(video?.SourceHeight ?? 0, useHevc);
+            if (right  > 0) crop.Add($"crop_right={right}");
+            if (bottom > 0) crop.Add($"crop_bottom={bottom}");
+            if (crop.Count > 0)
+                sb.Append($" -bsf:v {(useHevc ? "hevc" : "h264")}_metadata={string.Join(":", crop)}");
         }
 
         // Preset: "None" omits the flag (NVENC auto-selects; QSV defaults to
@@ -563,6 +570,10 @@ public static class CommandBuilder
         // Without these flags, ffmpeg leaves the output untagged and
         // players fall back to SDR tone-mapping on HDR displays.
         //
+        // The mastering display and light level have no flags: the decoder
+        // reads them and the encoder writes them (on NVIDIA, HEVC output
+        // with ffmpeg 8.0 or newer).
+        //
         // DoVi is handled above via the copy path — this block is only
         // reached for SDR and HDR10/HLG sources.
         if (!string.IsNullOrWhiteSpace(video?.ColorPrimaries) &&
@@ -575,15 +586,6 @@ public static class CommandBuilder
 
             if (!string.IsNullOrWhiteSpace(video.ColorSpace))
                 sb.Append($" -colorspace {video.ColorSpace}");
-
-            // Static HDR10 SEI: mastering display color volume (SEI 137).
-            if (!string.IsNullOrWhiteSpace(video.MasterDisplay))
-                sb.Append($" -master_display \"{video.MasterDisplay}\"");
-
-            // Static HDR10 SEI: content light level (SEI 144).
-            // MaxCLL,MaxFALL — e.g. "1000,400".
-            if (!string.IsNullOrWhiteSpace(video.MaxCll))
-                sb.Append($" -max_cll \"{video.MaxCll}\"");
         }
 
         // ── Audio — per track ─────────────────────────────────────────
@@ -609,6 +611,19 @@ public static class CommandBuilder
         sb.Append($" \"{outputFile}\"");
 
         return sb.ToString();
+    }
+
+    // ── BurnCrop ──────────────────────────────────────────────────────
+    // How much of one side (width or height) of a burned picture to hide.
+    // NVENC stores HEVC in multiples of 32, so what is over is hidden whether
+    // or not the burn added it. H.264 is stored in multiples of 16: where that
+    // isn't the multiple of 32 too (720, 2160), a crop would cut into a picture
+    // that has no bar, so there is none.
+    private static int BurnCrop(int size, bool hevc)
+    {
+        int over32 = (32 - size % 32) % 32;
+        int over16 = (16 - size % 16) % 16;
+        return hevc || over16 == over32 ? over32 : 0;
     }
 
     // ── AppendAudioArgs ───────────────────────────────────────────────

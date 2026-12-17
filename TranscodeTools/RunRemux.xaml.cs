@@ -43,6 +43,9 @@ public partial class RunRemux : Window
     private bool             _cancelRequested;
     private bool             _isRunning;
 
+    // What the OUTPUT box shows (RunOutput). Any thread may add to it.
+    private readonly RunOutput _output;
+
     // Tracks which folder names had at least one file fail during a run.
     // Populated by ProcessFileAsync; read by the move worker.
     // Cleared at the start of each run so stale errors don't carry over.
@@ -57,6 +60,10 @@ public partial class RunRemux : Window
     // ConcurrentQueue is thread-safe for simultaneous enqueue (processing
     // loop) and dequeue (move worker) without needing a lock.
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _moveQueue = new();
+
+    // Folders queued or being moved, so Cancel says it is waiting for them
+    // only when it is.
+    private int _movesPending;
 
     // The long-lived move worker task, started at the same time as the
     // processing loop and awaited after it finishes.
@@ -130,6 +137,7 @@ public partial class RunRemux : Window
     public RunRemux(string inputDirectory, string outputDirectory, bool isTranscodeMode)
     {
         InitializeComponent();
+        _output = new RunOutput(OutputLog);
 
         _inputDirectory  = inputDirectory;
         _outputDirectory = outputDirectory;
@@ -146,6 +154,7 @@ public partial class RunRemux : Window
             // is gone. Release() is idempotent — safe even if no Acquire
             // happened.
             PowerKeepAwake.Release();
+            _output.Stop();
             RunCompleted?.Invoke(this, EventArgs.Empty);
         };
     }
@@ -803,7 +812,7 @@ public partial class RunRemux : Window
         StartBtn.IsEnabled      = false;
         CancelCloseBtn.Content  = "Cancel";
         ShowFilesCheckBox.IsEnabled = false;
-        OutputLog.Clear();
+        _output.Clear();
 
         // Keep system + display awake for the duration of the run.
         // Without this, Windows can sleep mid-job (idle timer fires
@@ -851,7 +860,7 @@ public partial class RunRemux : Window
             if (_cancelRequested) break;
 
             // Blank line before each file block (except the first) for readability
-            if (OutputLog.Text.Length > 0)
+            if (!_output.IsEmpty)
                 AppendLog("");
 
             AppendLog($"--- Processing: {file.FolderName}\\{file.FileName} ---");
@@ -859,13 +868,9 @@ public partial class RunRemux : Window
 
             if (_cancelRequested)
             {
-                // Cancel message depends on whether auto-move is active.
-                // When auto-move is disabled the "waiting for folder moves"
-                // wording is a lie — no worker is running, nothing to wait
-                // for. Keep the message truthful so the user isn't misled.
-                AppendLog(AppSettings.Instance.DisableMoveCompleted
-                    ? "Job cancelled."
-                    : "Job cancelled. Waiting for folder moves to complete\u2026");
+                AppendLog(Volatile.Read(ref _movesPending) > 0
+                    ? "Job cancelled. Waiting for folder moves to complete\u2026"
+                    : "Job cancelled.");
                 break;
             }
 
@@ -881,7 +886,10 @@ public partial class RunRemux : Window
                 var hasErrors = _foldersWithErrors.Contains(folder);
 
                 if (allDone && !hasErrors)
+                {
+                    Interlocked.Increment(ref _movesPending);
                     _moveQueue.Enqueue(folder);
+                }
             }
         }
 
@@ -1027,6 +1035,7 @@ public partial class RunRemux : Window
 
                 // ── Green on success, red on failure ──────────────────
                 await SetFolderColourAsync(folder, success ? "#4CAF50" : "#E53935");
+                Interlocked.Decrement(ref _movesPending);
             }
             else
             {
@@ -1046,7 +1055,7 @@ public partial class RunRemux : Window
 
     // Moves the folder's files that ran into Completed\. Stops at the first
     // file that fails; the files already moved stay moved and the log says
-    // how far it got. Runs on a worker thread — logs via the dispatcher.
+    // how far it got. Runs on a worker thread.
     private bool MoveFolderFiles(string folder, string completedRoot)
     {
         var source = Path.Combine(_inputDirectory, folder);
@@ -1101,9 +1110,8 @@ public partial class RunRemux : Window
         }
     }
 
-    // AppendLog for the move worker's thread.
-    private void AppendLogFromWorker(string message) =>
-        Dispatcher.Invoke(() => AppendLog(message));
+    // For the move worker: its lines go above the running tool's progress.
+    private void AppendLogFromWorker(string message) => _output.AddAboveProgress(message);
 
     // Sets the Background of the TreeViewItem for the given selected folder.
     // Must be called from any thread — marshals to the UI dispatcher internally.
@@ -1175,7 +1183,7 @@ public partial class RunRemux : Window
         var stagePath = StagingPath(file);
 
         // ── Prepare log file if enabled ───────────────────────────────
-        StreamWriter? logWriter = null;
+        TextWriter? logWriter = null;
         _currentLogPath = null;
 
         if (writeLog)
@@ -1190,7 +1198,9 @@ public partial class RunRemux : Window
                 _currentLogPath = logPath;
                 _lastRunLogPaths[$"{file.FolderName}\\{file.FileName}"] = logPath;
 
-                logWriter = new StreamWriter(logPath, append: false, System.Text.Encoding.UTF8);
+                // The tool's two output streams are read on threads of their own.
+                logWriter = TextWriter.Synchronized(
+                    new StreamWriter(logPath, append: false, System.Text.Encoding.UTF8));
                 logWriter.WriteLine($"TranscodeTools Log");
                 logWriter.WriteLine($"Run:  {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
                 logWriter.WriteLine($"File: {file.FolderName}\\{file.FileName}");
@@ -1542,7 +1552,7 @@ public partial class RunRemux : Window
     //   Audio:    3, AC3 stereo 224k → copy
     //   Subtitle: 4, PGS → copy
     //   Subtitle: 5, PGS → copy
-    private async Task LogTranscodeSummaryAsync(string command, StreamWriter? logWriter = null)
+    private async Task LogTranscodeSummaryAsync(string command, TextWriter? logWriter = null)
     {
         try
         {
@@ -1656,18 +1666,16 @@ public partial class RunRemux : Window
     }
 
     // ── Run an external process and stream output to the log ──────────
-    // Uses async/await so the UI stays responsive throughout.
-    // Output lines are appended to the log on the UI thread.
-    // Progress lines (frame=, Progress:, ending with %) update the
-    // last line in place rather than appending, matching the original
-    // app's intent but implemented correctly with async.
+    // Uses async/await so the UI stays responsive throughout. The tool's
+    // lines are taken as they are read, on background threads: to the log
+    // file, and to the window's output unless verbose logging is on.
     //
     // workingDirectory is optional — only needed for Transcode mode,
     // where other-transcode writes its output .mkv to the current
     // working directory rather than using an explicit --output flag.
     private async Task<int> RunProcessAsync(string exe, string args,
                                             string? workingDirectory = null,
-                                            StreamWriter? logWriter = null,
+                                            TextWriter? logWriter = null,
                                             bool verboseLogging = false)
     {
         int exitCode = -1;
@@ -1700,35 +1708,29 @@ public partial class RunRemux : Window
             tickerTask = RunTickerAsync(tickerCts.Token);
         }
 
-        _currentProcess.OutputDataReceived += (s, e) =>
+        void OnLine(object sender, DataReceivedEventArgs e)
         {
             if (e.Data == null) return;
             if (verboseLogging)
+            {
                 logWriter?.WriteLine(e.Data);
-            else
-                Dispatcher.InvokeAsync(() =>
-                {
-                    AppendLogLine(e.Data);
-                    // Strip progress lines from the log file — they flood it
-                    // with hundreds of near-identical frame= lines.
-                    if (logWriter != null && !IsProgressLine(e.Data.Trim()))
-                        logWriter.WriteLine(e.Data);
-                });
-        };
+                return;
+            }
 
-        _currentProcess.ErrorDataReceived += (s, e) =>
-        {
-            if (e.Data == null) return;
-            if (verboseLogging)
-                logWriter?.WriteLine(e.Data);
-            else
-                Dispatcher.InvokeAsync(() =>
-                {
-                    AppendLogLine(e.Data);
-                    if (logWriter != null && !IsProgressLine(e.Data.Trim()))
-                        logWriter.WriteLine(e.Data);
-                });
-        };
+            // Tools pad their lines to overwrite each other on a console.
+            var line = e.Data.Trim();
+
+            // Progress stays out of the log file: hundreds of near-identical lines.
+            if (IsProgressLine(line))
+            {
+                _output.SetProgress(line);
+                return;
+            }
+            if (line.Length > 0) _output.Add(line);
+            logWriter?.WriteLine(e.Data);
+        }
+        _currentProcess.OutputDataReceived += OnLine;
+        _currentProcess.ErrorDataReceived  += OnLine;
 
         try
         {
@@ -1738,13 +1740,6 @@ public partial class RunRemux : Window
 
             await _currentProcess.WaitForExitAsync();
             exitCode = _currentProcess.ExitCode;
-
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (!verboseLogging &&
-                    OutputLog.Text.Length > 0 && !OutputLog.Text.EndsWith('\n'))
-                    OutputLog.Text += "\n";
-            }, System.Windows.Threading.DispatcherPriority.Background);
         }
         catch (Exception ex)
         {
@@ -1761,8 +1756,7 @@ public partial class RunRemux : Window
                 tickerCts.Cancel();
                 try { await tickerTask!; } catch { }
                 tickerCts.Dispose();
-                // Clear the ticker line from the window
-                await Dispatcher.InvokeAsync(() => ClearTickerLine());
+                _output.SetProgress(null);
             }
         }
 
@@ -1771,14 +1765,13 @@ public partial class RunRemux : Window
 
     // ── Animated text ticker ──────────────────────────────────────────
     // Writes a bouncing [----      ] indicator to the output log while
-    // verbose-mode ffmpeg runs. Updates every 120ms on the UI thread.
+    // verbose-mode ffmpeg runs, as its progress line.
     private const int TickerWidth = 12;
 
     private async Task RunTickerAsync(CancellationToken ct)
     {
         int  pos       = 0;
         int  direction = 1;
-        bool firstTick = true;
         const int blockLen = 4;
 
         while (!ct.IsCancellationRequested)
@@ -1790,26 +1783,7 @@ public partial class RunRemux : Window
             var bar = new char[TickerWidth];
             for (int i = 0; i < TickerWidth; i++)
                 bar[i] = (i >= pos && i < pos + blockLen) ? '-' : ' ';
-            var ticker = $"Processing... [{new string(bar)}]  Details in log file";
-
-            await Dispatcher.InvokeAsync(() =>
-            {
-                if (firstTick)
-                {
-                    AppendLog(ticker);
-                    firstTick = false;
-                }
-                else
-                {
-                    // Replace the last line in place
-                    var text   = OutputLog.Text;
-                    var lastNl = text.LastIndexOf('\n', text.Length - 2);
-                    OutputLog.Text = lastNl >= 0
-                        ? text.Substring(0, lastNl + 1) + ticker + "\n"
-                        : ticker + "\n";
-                    OutputLog.ScrollToEnd();
-                }
-            });
+            _output.SetProgress($"Processing... [{new string(bar)}]  Details in log file");
 
             pos += direction;
             if (pos + blockLen >= TickerWidth) direction = -1;
@@ -1817,87 +1791,15 @@ public partial class RunRemux : Window
         }
     }
 
-    // Removes the ticker line when the process finishes, leaving a clean log.
-    private void ClearTickerLine()
-    {
-        var text = OutputLog.Text;
-        if (!text.Contains("Processing... [")) return;
-        var lastNl = text.LastIndexOf('\n', text.Length - 2);
-        OutputLog.Text = lastNl >= 0 ? text.Substring(0, lastNl + 1) : "";
-        OutputLog.ScrollToEnd();
-    }
-
-    // Returns true for lines that should be suppressed in the plain log file.
+    // True for a progress line: each replaces the last in the window, and
+    // none goes to the plain log file.
     private static bool IsProgressLine(string display) =>
         display.StartsWith("frame=",    StringComparison.OrdinalIgnoreCase) ||
         display.StartsWith("Progress:", StringComparison.OrdinalIgnoreCase) ||
         display.EndsWith("%");
 
-    // ── Log helpers ───────────────────────────────────────────────────
-
-    // Appends a line to the log, handling progress lines specially.
-    // Progress lines (frame=, Progress:, ending with %) update the
-    // last line in place rather than adding a new line — this avoids
-    // flooding the log with hundreds of progress updates.
-    //
-    // Robocopy uses \r to overwrite progress in a real console, which
-    // means redirected output arrives with leading/trailing whitespace.
-    // We trim for display, but use the original to detect robocopy's
-    // final progress line (ends with "%  ") and add a blank separator.
-    private void AppendLogLine(string line)
-    {
-        if (string.IsNullOrEmpty(line)) return;
-
-        // Detect robocopy completion BEFORE trimming — its final progress
-        // line ends with "% " (percent followed by trailing spaces).
-        var isRobocopyComplete = line.TrimEnd().EndsWith("%") &&
-                                 line.EndsWith("  ");
-
-        // Trim \r and surrounding whitespace for clean display
-        var display = line.Trim();
-        if (string.IsNullOrEmpty(display)) return;
-
-        var isProgress = display.StartsWith("frame=",    StringComparison.OrdinalIgnoreCase) ||
-                         display.StartsWith("Progress:", StringComparison.OrdinalIgnoreCase) ||
-                         display.EndsWith("%");
-
-        if (isProgress && OutputLog.Text.Length > 0)
-        {
-            // Replace the last line with the updated progress
-            var text   = OutputLog.Text;
-            var lastNl = text.LastIndexOf('\n');
-            OutputLog.Text = lastNl >= 0
-                ? text.Substring(0, lastNl + 1) + display
-                : display;
-
-            // Robocopy's final progress line — add a newline so the next
-            // "--- Processing ---" header starts on a fresh line with
-            // visible separation between robocopy operations.
-            if (isRobocopyComplete)
-                OutputLog.Text += "\n";
-        }
-        else
-        {
-            // Ensure a newline before appending — progress lines don't end
-            // with \n, so without this check non-progress lines run straight
-            // into them (e.g. "Progress: 100%The cue entries...").
-            if (OutputLog.Text.Length > 0 && !OutputLog.Text.EndsWith('\n'))
-                OutputLog.Text += "\n";
-            OutputLog.Text += display + "\n";
-        }
-
-        // Scroll to bottom
-        OutputLog.ScrollToEnd();
-    }
-
-    // Simple log append — used for status messages like "--- Processing ---"
-    private void AppendLog(string message)
-    {
-        if (OutputLog.Text.Length > 0 && !OutputLog.Text.EndsWith('\n'))
-            OutputLog.Text += "\n";
-        OutputLog.Text += message + "\n";
-        OutputLog.ScrollToEnd();
-    }
+    // Adds a status message, such as "--- Processing ---", to the output.
+    private void AppendLog(string message) => _output.Add(message);
 
     // ── Build the list of files to process ───────────────────────────
     // In folders-only mode: all .mkv files in checked folders.

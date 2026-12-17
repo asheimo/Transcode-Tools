@@ -95,7 +95,7 @@ Clicking **Cancel** in the Run window stops the current file straight away and s
 - **The folder that was in progress** — stays in place. The unfinished output file is deleted; files already finished are kept.
 - **Folders not yet started** — never moved.
 
-If auto-move is enabled, you'll see the message "Job cancelled. Waiting for folder moves to complete…" until any moves under way finish. The button can't be clicked until then.
+If a folder is still being moved, you'll see "Job cancelled. Waiting for folder moves to complete…", and the button can't be clicked until the move finishes. With no move under way it just says "Job cancelled."
 
 ### Multi-season TV shows
 

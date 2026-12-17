@@ -37,7 +37,7 @@ The work is done by these tools, which you install yourself. You only need the o
 | **Subtitle Edit** | | optional | | [nikse.dk](https://www.nikse.dk/subtitleedit) |
 | **Java**, 64-bit | some Blu-ray menus | | | [adoptium.net](https://adoptium.net/temurin/releases) |
 
-For FFmpeg, take the "release full" or "release essentials" build. Both support NVIDIA and Intel encoding.
+For FFmpeg, take the "release full" or "release essentials" build. Both support NVIDIA and Intel encoding. Use version 8.0 or newer: on NVIDIA, older ones leave out part of the HDR10 information.
 
 MakeMKV does DVDs for free. Blu-rays need a registration key or its free evaluation.
 

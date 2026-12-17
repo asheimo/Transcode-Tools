@@ -203,13 +203,13 @@ If you're on a system without an NVIDIA GPU at all, switch [GPU Vendor](06c-Pref
 
 If the View Command output looks right but the actual run drops tracks, that's a bug worth reporting — see [filing a bug report](#86-when-to-file-a-bug-report) below.
 
-### Subtitle burn-in produces a green bar at the bottom of the video
+### Subtitle burn-in produces a green bar on the video
 
-**Symptom:** Burned-in subtitles work, but there's a thin green bar across the bottom of the video.
+**Symptom:** Burned-in subtitles work, but there's a thin green bar across the bottom of the video or down its right side.
 
-**Cause:** A 1080-line source's height isn't 16-aligned, and the GPU pads the surface, leaving uninitialized memory visible. The app handles this automatically with a metadata crop fix.
+**Cause:** The GPU works on pictures padded to multiples of 32, and a burn can leave the padding in view. The app crops it for all HEVC output, and for H.264 output from 1080p sources. H.264 output from a DVD, 720p or 4K source can't be cropped safely, so the bar can show there.
 
-**Fix:** This shouldn't happen on default settings — the fix is built in. If you see this, you've likely overridden the burn-in pipeline or the encoder arguments. Revert to defaults. If the issue persists with default settings, file a bug.
+**Fix:** Set **Output Format** to `hevc (default)` and run the file again. If you see a bar with HEVC output, file a bug.
 
 ### Subtitles burn but appear at the wrong time
 
@@ -223,7 +223,7 @@ If the View Command output looks right but the actual run drops tracks, that's a
 
 **Symptom:** You clicked Cancel, but the Close button is disabled and the message persists.
 
-**Cause:** Auto-move is enabled and one or more folders are still in the process of being moved to `Completed\`. The app waits for these to finish before allowing close.
+**Cause:** One or more finished folders are still being moved to `Completed\`. The app waits for these to finish before allowing close.
 
 **Fix:** Wait. The folder moves usually take seconds, not minutes — though large folders on slow storage can take longer. If it appears truly stuck (10+ minutes), check that no other process has locked the source folder, then if necessary, force-close the app and verify the folder state on disk.
 

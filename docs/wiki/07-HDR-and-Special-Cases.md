@@ -28,11 +28,13 @@ What the app does behind the scenes:
 
 - ffprobe identifies HDR10 by reading the color primaries, transfer characteristics, and matrix coefficients in the source's video track
 - The app passes these flags through to ffmpeg's encoder arguments (`-color_primaries bt2020`, `-color_trc smpte2084`, `-colorspace bt2020nc`)
-- The mastering display and `MaxCLL`/`MaxFALL` values are passed on the same way
+- The mastering display and `MaxCLL`/`MaxFALL` values are read by ffmpeg's decoder and written by its encoder. On NVIDIA this needs ffmpeg 8.0 or newer; with an older one the output is still HDR10, but without those values
 
 You don't see any UI indicator for HDR10 because there's nothing actionable. The file gets transcoded with the right settings, the output plays as HDR10 on compatible displays, done.
 
 The one caveat: 10-bit HDR10 sources require a 10-bit output. The app's HEVC output is always 10-bit, so leave **Output Format** on `hevc (default)` for HDR sources. H.264 output isn't suitable for them.
+
+Burning a subtitle into an HDR source also costs some quality. The output is still 10-bit HDR, but the picture passes through 8-bit while the subtitle is drawn, which can show as banding in skies and dark scenes. Keeping the subtitle as its own track avoids it.
 
 ## 7.3 HDR10+ — Detected, Not Yet Preserved
 

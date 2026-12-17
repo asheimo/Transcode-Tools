@@ -234,9 +234,7 @@ public static class FfprobeService
         // side_data_type is "DOVI configuration record".
         // If found, the stream must be copied — NVENC cannot preserve the RPU.
         var hasDoVi      = false;
-        var hasHdr10Plus  = false;
-        var masterDisplay = "";
-        var maxCll        = "";
+        var hasHdr10Plus = false;
         var sideDataList = s["side_data_list"]?.AsArray();
         if (sideDataList != null)
         {
@@ -258,18 +256,6 @@ public static class FfprobeService
                     // Flag only — no functional effect on the encode command.
                     hasHdr10Plus = true;
                 }
-                else if (sideType.Equals("Mastering display metadata",
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    masterDisplay = BuildMasterDisplay(entry);
-                }
-                else if (sideType.Equals("Content light level metadata",
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    var maxContent = entry["max_content"]?.GetValue<int>() ?? 0;
-                    var maxAverage = entry["max_average"]?.GetValue<int>() ?? 0;
-                    maxCll = $"{maxContent},{maxAverage}";
-                }
             }
         }
 
@@ -288,12 +274,11 @@ public static class FfprobeService
             OriginalTrackIndex = index,
             CodecName      = codec,
             PixelFormat    = pixFmt,
+            SourceWidth    = s["width"]?.GetValue<int>() ?? 0,
             SourceHeight   = height,
             ColorPrimaries = colorPrimaries,
             ColorTransfer  = colorTransfer,
             ColorSpace     = colorSpace,
-            MasterDisplay  = masterDisplay,
-            MaxCll         = maxCll,
             HasDoVi        = hasDoVi,
             IsInterlaced   = isInterlaced,
             HasHdr10Plus   = hasHdr10Plus,
@@ -509,52 +494,6 @@ public static class FfprobeService
             return (bps / 1000).ToString();
 
         return "";
-    }
-
-    // Builds the mastering display string in the format ffmpeg's -master_display
-    // flag expects: G(x,y)B(x,y)R(x,y)WP(x,y)L(max,min)
-    //
-    // ffprobe reports the chromaticity coordinates as rational strings
-    // (e.g. "17000/50000") and luminance as rational strings too
-    // (e.g. "10000000/10000" for peak luminance).
-    // ffmpeg wants the raw numerator values when the denominator is 50000
-    // for chromaticity, and luminance as integers (nits * 10000 for max,
-    // nits * 10000 for min — i.e. the raw ffprobe numerator directly).
-    //
-    // Returns an empty string if any required field is missing.
-    private static string BuildMasterDisplay(JsonNode entry)
-    {
-        try
-        {
-            // Each coordinate is stored as a fraction string "num/den".
-            // We pass the raw rational string directly — ffmpeg accepts
-            // "G(17000/50000,17000/50000)..." as well as integer forms.
-            var rx = entry["red_x"]?.GetValue<string>()         ?? "";
-            var ry = entry["red_y"]?.GetValue<string>()         ?? "";
-            var gx = entry["green_x"]?.GetValue<string>()       ?? "";
-            var gy = entry["green_y"]?.GetValue<string>()       ?? "";
-            var bx = entry["blue_x"]?.GetValue<string>()        ?? "";
-            var by = entry["blue_y"]?.GetValue<string>()        ?? "";
-            var wx = entry["white_point_x"]?.GetValue<string>() ?? "";
-            var wy = entry["white_point_y"]?.GetValue<string>() ?? "";
-            var lmax = entry["max_luminance"]?.GetValue<string>() ?? "";
-            var lmin = entry["min_luminance"]?.GetValue<string>() ?? "";
-
-            // If any field is missing, don't emit a partial -master_display
-            if (string.IsNullOrEmpty(rx) || string.IsNullOrEmpty(ry) ||
-                string.IsNullOrEmpty(gx) || string.IsNullOrEmpty(gy) ||
-                string.IsNullOrEmpty(bx) || string.IsNullOrEmpty(by) ||
-                string.IsNullOrEmpty(wx) || string.IsNullOrEmpty(wy) ||
-                string.IsNullOrEmpty(lmax) || string.IsNullOrEmpty(lmin))
-                return "";
-
-            return $"G({gx},{gy})B({bx},{by})R({rx},{ry})WP({wx},{wy})L({lmax},{lmin})";
-        }
-        catch
-        {
-            // If anything goes wrong parsing the entry, skip gracefully
-            return "";
-        }
     }
 
     // Reads the container duration from the format node and returns it as
