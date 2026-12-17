@@ -191,7 +191,7 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AC-T2 | Java on PATH only | PASSED | 2026-12-15 |
 | AC-T3 | Java as normal | PASSED | 2026-12-15 |
 | AD-T1 | DVDs with our own plugin | PASSED | 2026-12-15 |
-| AD-T2 | The plugin and licenses in a publish | PENDING | |
+| AD-T2 | The plugin and licenses in a publish | PASSED | 2026-12-17 |
 | AE-T1 | The play window's controls | PASSED | 2026-12-15 |
 | AE-T2 | Audio and subtitle tracks | PASSED | 2026-12-15 |
 | AE-T3 | Another file, and closing | PASSED | 2026-12-15 |
@@ -222,6 +222,11 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AI-T5 | Purple in Remux | PASSED | 2026-12-17 |
 | AJ-T1 | More information: Preferences | PASSED | 2026-12-17 |
 | AJ-T2 | More information: no lookup source | PASSED | 2026-12-17 |
+| AK-T1 | 2.0.0: opens on a clean PC | PASSED | 2026-12-17 |
+| AK-T2 | 2.0.0: missing tools message | PASSED | 2026-12-17 |
+| AK-T3 | 2.0.0: a DVD plays | PASSED | 2026-12-17 |
+| AK-T4 | 2.0.0: a Blu-ray plays | PASSED | 2026-12-17 |
+| AK-T5 | 2.0.0: a transcode on Reliant | PASSED | 2026-12-17 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2297,7 +2302,7 @@ alone; nothing in Windows changes.
 - **Description:** what the release zip will hold.
 - **Steps:** At the release publish. Expect: libdvdnav_plugin.dll and no libdvdread_plugin.dll under
   libvlc, and licenses\ with README, LICENSE, GPL-2.0 and LGPL-2.1.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-17, on the 2.0.0 publish (commit 4ef750c)
 
 ## Group AE — The play window (Andy 2026-12-15)
 
@@ -2567,6 +2572,40 @@ down, which needs settings.json edited by hand; it uses the same box.
 - **Description:** Find with no source ticked.
 - **Steps:** Preferences, Rip, untick both sources, OK. Rip mode, Load Disc on THE_CENTENNIAL, Find. Expect: No Lookup Source, with
   the link. Tick both again.
+- **Result:** PASSED 2026-12-17
+
+## Group AK — The 2.0.0 zip (Andy 2026-12-17)
+
+`TranscodeTools-v2.0.0-win-x64.zip`, published from commit 4ef750c. T1 to T4 ran in Windows Sandbox, which has no .NET, Visual
+Studio, VLC or Java, with the tools, the backups and copies of the disc records shared in (`F:\rips\release\TranscodeTools.wsb`).
+
+### AK-T1 — Opens on a clean PC
+- **Description:** the zip needs nothing installed.
+- **Steps:** Extract the zip to the desktop. Start TranscodeTools.exe, then start it again. Expect: the app opens with the right
+  theme; the second start says Already Running.
+- **Result:** PASSED 2026-12-17
+
+### AK-T2 — Missing tools message
+- **Description:** the first folder set with no tools set up.
+- **Steps:** Remux, Input C:\Backup. Expect: a box naming mkvmerge and ffprobe. Open Preferences from it and set both paths.
+  Expect: the folder is accepted.
+- **Result:** PASSED 2026-12-17
+
+### AK-T3 — A DVD plays
+- **Description:** VLC and the DVD plugin from the zip.
+- **Steps:** Rip, Backup C:\Backup. Load Disc on THE_CENTENNIAL. Expect: the menu comes up, the arrows and Enter work it, and a
+  title plays.
+- **Result:** PASSED 2026-12-17
+
+### AK-T4 — A Blu-ray plays
+- **Description:** Blu-ray menus without and with Java.
+- **Steps:** Load Disc on SPYxFAMILY_P1_D1. Expect: it plays. Load Disc on LEGEND OF DRUNKEN MASTER. Expect: a box saying its
+  menus need Java.
+- **Result:** PASSED 2026-12-17
+
+### AK-T5 — A transcode on Reliant
+- **Description:** the release build on a real GPU, which the Sandbox doesn't have.
+- **Steps:** Extract the zip to F:\rips\release_test and run one short transcode from there. Expect: a green row.
 - **Result:** PASSED 2026-12-17
 
 ## Before this document
