@@ -115,6 +115,11 @@ public partial class RipView : UserControl
     // the latest scan.
     private int _driveRefreshTicket;
 
+    // The optical drive letters MakeMKV's drive map was last read for.
+    // The map is read again only when they change (a drive added or
+    // removed), not when a disc goes in or out (MakeMkv, drive map).
+    private string _driveMapLetters = "";
+
     // The window's message hook, used to hear about discs being inserted
     // or ejected. Held so it can be removed when the view unloads.
     private HwndSource? _hwndSource;
@@ -296,6 +301,7 @@ public partial class RipView : UserControl
     private void LoadBackup(string folder)
     {
         if (!RipToolsReady()) return;
+        MakeMkv.ReadDrivesIfNeeded(AppSettings.Instance.MakeMKV_Path);
 
         AppSettings.Instance.AddRecentRipBackup(folder);
         AppSettings.Instance.Save();
@@ -315,6 +321,7 @@ public partial class RipView : UserControl
     private void LoadOutput(string folder)
     {
         if (!RipToolsReady()) return;
+        MakeMkv.ReadDrivesIfNeeded(AppSettings.Instance.MakeMKV_Path);
 
         AppSettings.Instance.AddRecentInput(folder);
         AppSettings.Instance.Save();
@@ -378,6 +385,17 @@ public partial class RipView : UserControl
             .ToList());
 
         if (ticket != _driveRefreshTicket) return;
+
+        // MakeMKV's drive map, read in the background at the first refresh
+        // (the view loads at app start) and again when the letters change.
+        // Without MakeMKV set up yet, a Rip folder's tool check starts it.
+        var letters = string.Join(",", readings.Select(r => r.Letter).Order(StringComparer.OrdinalIgnoreCase));
+        if (readings.Count > 0 && letters != _driveMapLetters &&
+            ToolPaths.Found(AppSettings.Instance.MakeMKV_Path))
+        {
+            _driveMapLetters = letters;
+            MakeMkv.ReadDrives(AppSettings.Instance.MakeMKV_Path);
+        }
 
         // Rows are updated in place rather than rebuilt: a row carries its
         // backup, and a disc inserted in another drive must not reset it.

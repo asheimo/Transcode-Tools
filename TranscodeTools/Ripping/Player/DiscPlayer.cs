@@ -79,7 +79,7 @@ public sealed class DiscPlayer : IDisposable
         }
         else
         {
-            _picks = new DvdPicks(MediaPlayer, SendMessage);
+            _picks = new DvdPicks(MediaPlayer, SendMessage, TopMenu);
         }
         _picks.BackOnMenu += result => BackOnMenu?.Invoke(WithNames(result));
 

@@ -12,6 +12,18 @@
 // lines arrive many times a second, so they drive progress instead
 // of burying the log: the bar for the step running now and the bar
 // for the whole run, the two bars MakeMKV's own window shows.
+//
+// The drive map: which of MakeMKV's drive indexes (disc:N) is which
+// drive letter. `backup` takes only disc:N (MakeMKV 2.1.0 refuses
+// dev:, AL-T1), and the index differs from machine to machine, so it
+// is read from MakeMKV: once in the background, when Rip mode first
+// sees the drives, and again when a drive comes or goes (Andy,
+// 2026-12-18). The read runs with --noscan, so it lists the drives
+// without reading any disc; until then each backup listed them
+// itself, reading the disc in every drive, a drive already backing
+// up included. Only Backup waits for the map, and only if it is
+// still being read. A read that failed is said at Backup, and read
+// again there.
 // ============================================================
 
 using System.Diagnostics;
@@ -163,6 +175,93 @@ public static class MakeMkv
     }
 
     private static string Quote(string arg) => arg.Contains(' ') ? $"\"{arg}\"" : arg;
+
+    // ── Drive map ────────────────────────────────────────────────────
+
+    // Drive letter ("D:") to MakeMKV's index, or why it couldn't be read.
+    private sealed record DriveMap(IReadOnlyDictionary<string, int> Indexes, string? Error);
+
+    private static readonly object DriveGate = new();
+    private static Task<DriveMap>? _driveMap;
+    private static string _driveMapPath = "";
+
+    // Starts a new read of the drive map in the background, replacing the
+    // one held. Called when the drive letters change.
+    public static void ReadDrives(string makeMkvPath)
+    {
+        lock (DriveGate)
+        {
+            _driveMapPath = makeMkvPath;
+            _driveMap     = Task.Run(() => ListDrivesAsync(makeMkvPath));
+        }
+    }
+
+    // Starts a read only when no map is held for this MakeMKV (none read
+    // yet, the last one failed, or the path changed in Preferences).
+    public static void ReadDrivesIfNeeded(string makeMkvPath)
+    {
+        lock (DriveGate)
+        {
+            if (_driveMap != null && _driveMapPath.Equals(makeMkvPath, StringComparison.OrdinalIgnoreCase)) return;
+        }
+        ReadDrives(makeMkvPath);
+    }
+
+    // MakeMKV's index for the drive ("D:"), waiting for a read under way.
+    // Throws MakeMkvException when the map couldn't be read (it is read
+    // again next time) or doesn't list the drive.
+    public static async Task<int> DriveIndexAsync(string makeMkvPath, string driveLetter, CancellationToken token)
+    {
+        ReadDrivesIfNeeded(makeMkvPath);
+        Task<DriveMap> read;
+        lock (DriveGate) read = _driveMap!;
+
+        var map = await read.WaitAsync(token);
+        if (map.Error != null)
+        {
+            lock (DriveGate)
+            {
+                if (ReferenceEquals(_driveMap, read)) _driveMap = null;
+            }
+            throw new MakeMkvException($"MakeMKV's drive list could not be read: {map.Error}");
+        }
+
+        var want = driveLetter.TrimEnd('\\');
+        return map.Indexes.TryGetValue(want, out var index)
+            ? index
+            : throw new MakeMkvException($"MakeMKV did not list drive {want}.");
+    }
+
+    // DRV:index,visible,enabled,flags,"drive name","disc name","D:"
+    // The docs list six fields; the drive letter is a seventh field seen in
+    // real output. Lines with no letter (unused slots) are left out. Never
+    // throws, so a read nobody waits for can't fail unseen.
+    private static async Task<DriveMap> ListDrivesAsync(string makeMkvPath)
+    {
+        MakeMkvResult result;
+        try
+        {
+            var args = new[] { "-r", "--noscan", "--cache=1", "info", "disc:9999" };
+            result = await RunAsync(makeMkvPath, args, TextWriter.Null, progress: null, CancellationToken.None);
+        }
+        catch (MakeMkvException ex)
+        {
+            return new DriveMap(new Dictionary<string, int>(), ex.Message);
+        }
+
+        var indexes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in result.Lines.Where(l => l.StartsWith("DRV:", StringComparison.Ordinal)))
+        {
+            var fields = RobotLine.Split(line["DRV:".Length..]);
+            if (fields.Count < 7) continue;
+            var letter = fields[6].TrimEnd('\\');
+            if (letter.Length == 0 || !int.TryParse(fields[0], out var index)) continue;
+            indexes[letter] = index;
+        }
+        return indexes.Count > 0
+            ? new DriveMap(indexes, null)
+            : new DriveMap(indexes, "MakeMKV did not list any drives.");
+    }
 }
 
 // Splits the body of a robot-mode line (after "DRV:", "MSG:" ...) into

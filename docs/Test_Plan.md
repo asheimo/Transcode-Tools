@@ -227,6 +227,16 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AK-T3 | 2.0.0: a DVD plays | PASSED | 2026-12-17 |
 | AK-T4 | 2.0.0: a Blu-ray plays | PASSED | 2026-12-17 |
 | AK-T5 | 2.0.0: a transcode on Reliant | PASSED | 2026-12-17 |
+| AL-T1 | Backup by drive letter: DVD | PASSED (rerun) | 2026-12-18 |
+| AL-T2 | Backup by drive letter: Blu-ray | PASSED | 2026-12-18 |
+| AL-T3 | Backup by drive letter: two drives, both orders | PASSED (D: first only) | 2026-12-18 |
+| AL-T4 | Backup by drive letter: a drive added | PASSED | 2026-12-18 |
+| AM-T1 | DVD jump: the jump takes | PASSED | 2026-12-18 |
+| AM-T2 | DVD jump: an ignored jump goes to the menu | PASSED (rerun) | 2026-12-18 |
+| AM-T3 | DVD jump: the menu command | PASSED | 2026-12-18 |
+| AM-T4 | DVD jump: judged by the return to the menu | PENDING | |
+| AM-T5 | DVD jump: 5 s before the end (experiment) | PASSED | 2026-12-18 |
+| AM-T6 | DVD jump: 3 s before the end (experiment) | PASSED | 2026-12-18 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2607,6 +2617,141 @@ Studio, VLC or Java, with the tools, the backups and copies of the disc records 
 - **Description:** the release build on a real GPU, which the Sandbox doesn't have.
 - **Steps:** Extract the zip to F:\rips\release_test and run one short transcode from there. Expect: a green row.
 - **Result:** PASSED 2026-12-17
+
+## Group AL — Backup by drive letter (Andy 2026-12-18)
+
+A backup is one `makemkvcon -r --noscan backup --decrypt ... disc:N <iso>` run. N comes from MakeMKV's drive map, read in the
+background with `--noscan` when Rip mode first sees the drives (at app start) and again when a drive is added or removed. Before,
+each backup ran `info disc:9999` without `--noscan` first. Every makemkvcon start without `--noscan` reads the disc in every drive
+(measured 2026-12-17, MakeMKV 2.1.0); that is thought, not proven, to be why E: sat seeking while D: backed up. Run in the
+Backup folder used for the real discs.
+
+### AL-T1 — DVD
+- **Description:** a DVD backs up with the one run.
+- **Steps:** Close the app, rebuild, run. Rip, back up a DVD. Expect: it backs up; backup.log shows one command, with
+  `--noscan` and `dev:` and the drive letter, and no "is MakeMKV disc:" line; Load Disc plays it.
+- **Result:** FAILED 2026-12-18 (run on a Blu-ray, MARVEL_STUDIOS_THUNDERBOLTS, D:). MakeMKV 2.1.0 refused the source: "Backup
+  source must start with "disc:"", exit code 10. `dev:` works for `info`, not for `backup`. The same run, with `--noscan`, still
+  listed every drive with its index and letter (DRV:1 ... "D:") and left both labels blank: it listed the drives without
+  reading their discs.
+- **Remediation:** `backup` takes only `disc:N`, so the index is needed. Andy, 2026-12-18: the drive map is read once at app start in
+  the background (nothing waits on it but Backup), with `--noscan`, and again when the drive letters change; the backup runs
+  `--noscan backup ... disc:N`. Built 2026-12-18 (MakeMkv.cs, drive map).
+- **Changed steps:** Close the app, rebuild, run. Rip, back up a DVD. Expect: it backs up; backup.log shows "D: is MakeMKV disc:N"
+  and one command, `--noscan` and `disc:N`; Load Disc plays it.
+- **Rerun result:** PASSED 2026-12-18. THE_CENTENNIAL (E:, disc:0) 8,191,080,448 bytes; THE_CENTENNIAL_D2 (D:, disc:1)
+  8,096,065,536 bytes; each log has the one `--noscan ... disc:N` command. Andy closed the bug on the backups completing; Load
+  Disc was not run on them.
+
+### AL-T2 — Blu-ray
+- **Description:** a Blu-ray backs up with the one run (MakeMKV writes it as a BDMV folder).
+- **Steps:** Back up a Blu-ray. Expect: as AL-T1's changed steps.
+- **Result:** PASSED 2026-12-18. STAR TREK PICARD S1 D1 (E:) 47,934,355,911 bytes, the same as with the old code on 2026-12-17;
+  S1 D2 (D:) 49,436,324,403; S1 D3 (E:) 47,643,028,443.
+
+### AL-T3 — Two drives at once
+- **Description:** a backup started on a second drive while the first is backing up, in both orders (Andy, 2026-12-18); the
+  test of the cause. Run with a DVD in one drive and a Blu-ray in the other, it covers AL-T1 and AL-T2 as well.
+- **Steps:** (a) Start a backup on D:. While it runs, start one on E:. (b) Then the other way round: E: first, D: while it runs.
+  Expect, each time: the second drive starts backing up and its row shows progress without a long wait; the first keeps going;
+  both finish and both play.
+- **Result:** run (a), 2026-12-18: E: (STAR TREK PICARD S1 D1, Blu-ray, disc:0) started 38 s after D: with no wait and backed
+  up, 47,934,355,911 bytes, the same as on 2026-12-17. D: (DISNEYANIMCOLLECTION_VOL7, DVD, disc:1) failed past 75%: the drive
+  refused a read ("Scsi error - ILLEGAL REQUEST:INVALID FIELD IN CDB"), long after E: started. Andy judged it unrelated to the
+  change; run again with a different DVD. On 2026-12-17 the old code's E: backup stalled three times on `info disc:9999` while
+  D: backed up (cancelled each time).
+  Later runs, each DVD beside a Blu-ray: 11:39 D: Picard D2 then 11:40 E: THE_CENTENNIAL; 12:41 D: THE_CENTENNIAL_D2 then 12:43 E:
+  Picard D3. Every second drive started with no wait, all four finished. PASSED 2026-12-18 with D: started first; E: first
+  was not run.
+- **Not this change:** two Disney DVDs failed with the new command, beside a Blu-ray or alone: DISNEYANIMCOLLECTION_VOL7 (drive
+  refused a read past 75%) and Muppets_LettersToSanta_USA_DES (never started copying, 0 bytes, twice, the second time with
+  nothing else running). Both show many "BUP offset" warnings (10, 12 per run; THE_CENTENNIAL 0), which fits Disney's structure
+  protection. Left open (Andy): back them up with MakeMKV's own window to see whether they fail without the app.
+
+### AL-T4 — A drive added
+- **Description:** MakeMKV's indexes can shift when a drive comes or goes, so the map is read again when the drive letters change.
+  Needs a USB optical drive; left untested without one.
+- **Steps:** With the app open in Rip mode, plug in a USB optical drive with a disc. Expect: it joins the drive list. Back up all
+  three drives at once, starting them in different orders (Andy, 2026-12-18). Expect: each backup.log names its drive's letter
+  with an index; every drive starts without a long wait, and all finish and play.
+- **Result:** PASSED 2026-12-18. A USB drive (PLDS DS-8A5SH) plugged in while D: and E: were backing up showed as J:; backup.log
+  "J: is MakeMKV disc:2", matching MakeMKV's own list, D: and E: still 1 and 0. THE_CENTENNIAL_D3 7,982,153,728 bytes with the
+  other two running. MakeMKV warned the drive's region doesn't match the disc and worked around it.
+
+## Group AM — DVD return-to-menu jump (Andy 2026-12-18)
+
+A DVD title that starts after Enter is jumped to 1 s before its end, so the disc's own commands return to the menu. Measured
+2026-12-17 on the Looney Tunes Golden Collection discs: the disc sometimes ignores the jump and plays on from the start, not tied
+to a title (disc 1 title 3 worked 2 of 2, disc 2 title 3 failed 2 of 2). Now half a second after each jump the position is read
+and logged; in the first half of the title the jump was ignored and is sent again, up to 3 jumps; then the disc is sent to its
+menu (Andy, 2026-12-18), which is its main menu, not the one picked from. All DVDs.
+
+### AM-T1 — The jump takes
+- **Description:** a jump that works is checked once and left alone.
+- **Steps:** Close the app, rebuild, run. Load Disc on a DVD, pick a title. Expect: back on its menu as before, the Played box;
+  player.log has "skipping to", then "at ... : the jump took" (or the menu line first, when the disc was back within half a
+  second, and no check line).
+- **Result:** PASSED 2026-12-18 (Looney Tunes Golden Collection discs 1 and 2). Found on the way, not yet discussed: on titles of
+  more than one chapter the jump can land short and the title plays on, while the check calls it taken (disc 1 title 23, 4 ch:
+  at 11:04 of 12:13; title 34, 2 ch: at 5:51 of 10:01; disc 2 title 23, 4 ch: "at 17:44 of 11:47"); each was ended with M.
+
+### AM-T2 — An ignored jump is sent again
+- **Description:** the case found on Looney Tunes Golden Collection disc 2, title 3.
+- **Steps:** Load Disc on Looney Tunes Golden Collection disc 2, pick title 3 a few times (disc 1's title 32 too). Expect: each
+  time back on the menu within a few seconds, never the cartoon playing through; where a jump was ignored, player.log has "the
+  jump was ignored, sending it again" with the position, then "(try 2 of 3)".
+- **Result:** FAILED 2026-12-18. 12 picks had the first jump ignored (disc 1 titles 2, 17, 20, 28, 30, 32; disc 2 titles 6, 17 three
+  times, 18, 19); in none did a second or third jump take. The position read 0.0 or 0.5 s at every check, about 1.6 s across the
+  three, so the title wasn't moving forward. Every one came back by the menu command (AM-T3), so no cartoon played through.
+  It landed on the menu the title was picked from (Andy).
+- **Remediation:** Andy, 2026-12-18: the resends never worked, so they are dropped; an ignored jump goes straight to the menu
+  command.
+- **Changed steps:** Close the app, rebuild, run. Pick titles on Looney Tunes Golden Collection discs 1 and 2 as before. Expect: an
+  ignored jump logs "the jump was ignored, sending the disc to its menu" once, with no "try 2 of 3", and the disc is back on the
+  menu it was picked from with the Played box.
+- **Rerun result:** PASSED 2026-12-18 (disc 1, 26 picks): 10 jumps ignored (title 20 three times, 30 three times, 2, 17, 29, 32),
+  each logged once and back on the menu 0 to 0.15 s after the menu command, with no M. Title 29 was ignored this time (it took
+  earlier), so it isn't tied to a title. The only titles that needed M were 23 and 34 (item 3).
+
+### AM-T3 — The menu command
+- **Description:** three ignored jumps send the disc to its main menu. It can't be made to happen on demand; it passes the first
+  time player.log shows "ignored 3 times, sending the disc to its menu" followed by the disc on its main menu and the Played box.
+- **Steps:** None of their own; watch player.log during AM-T2 and later use.
+- **Result:** PASSED 2026-12-18: 12 of 12, each back on the menu within about 0.2 s of the command, with the Played box.
+
+### AM-T4 — Judged by the return to the menu
+- **Description:** on titles made of other titles (Looney Tunes disc 1 title 23 = 17+18+19, title 34 = 29+30) the jump lands
+  short or in another title's cartoon (34 played title 31's), while VLC reports a position in the title's second half, so the
+  position check called it taken (found in AM-T1). Andy, 2026-12-18: judge the jump by whether the disc is back on its menu
+  within 2 s, otherwise the menu command; VLC's position only goes in the log. Since AM-T6 the wait is 5 s (the 3 s left to
+  play and 2 s).
+- **Steps:** Close the app, rebuild, run. Load Disc on Looney Tunes Golden Collection disc 1. Pick title 34, then 23, then a few
+  ignored-before titles (20, 30, 2). Expect: each back on the menu it was picked from within about 2 s, with no M, and the Played
+  box; player.log has "not back on the menu 2 s after the jump (VLC reports chapter ...)". Pick a few titles whose jump works
+  (27, 29, 31). Expect: back on the menu as before, with no such line.
+- **Result:** Not triggered yet: with the jump aimed earlier (AM-T5, AM-T6) every title came back by itself, so the wait never
+  ran out. Like AM-T3, it passes the first time player.log shows "not back on the menu" followed by the disc on its menu.
+
+### AM-T5 — 5 s before the end (experiment)
+- **Description:** Andy, 2026-12-18: VLC's length runs past MakeMKV's on every title whose jump failed (0.80-0.87 s on the
+  ignored ones, 1.7-3.0 s on 23 and 34; 0.00-0.33 s on titles never ignored), so a jump 1 s before VLC's end can land at or past
+  where the video ends. The jump now aims 5 s before VLC's end; the menu command waits 7 s; player.log gives how long each title
+  took to end after the jump. Run together with AM-T4.
+- **Steps:** Close the app, rebuild, run. Looney Tunes Golden Collection disc 1: titles 34, 23, 20, 30, 2, 17, 32, then 27, 31, 3.
+  Expect, if the idea holds: each title plays its last few seconds and returns to its menu by itself, player.log "ended ... s
+  after the jump" at about 5 s, and no "not back on the menu" line.
+- **Result:** PASSED 2026-12-18 (titles 34, 23, 20, 29, 30): each returned by itself 3.8-4.4 s after the jump, no menu command.
+  Frames read from the ISO: every title ends with the copyright card and then about 2 s of pure black (11 titles: 1.9-2.4 s;
+  title 31 4.3 s); the 1 s jump landed in that black. Title 34's second part is title 30's own stretch of disc, so overshooting
+  its end ran into title 31's cartoon, stored next.
+
+### AM-T6 — 3 s before the end (experiment)
+- **Description:** Andy, 2026-12-18: 3 s before VLC's end, about 1 s ahead of the black, on the copyright card; the menu command
+  waits 5 s.
+- **Steps:** Close the app, rebuild, run. Looney Tunes Golden Collection disc 1: titles 34, 23, 20, 30, 2, 17, 32, then 27, 31, 3.
+  Expect: each ends by itself, player.log "ended ... s after the jump" at about 2 s, and no "not back on the menu" line.
+- **Result:** PASSED 2026-12-18 (titles 34, 23, 20, 30, 2, 17): each ended by itself 1.8-2.1 s after the jump; no menu command,
+  no M.
 
 ## Before this document
 
