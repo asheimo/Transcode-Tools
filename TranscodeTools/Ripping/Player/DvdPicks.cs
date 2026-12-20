@@ -31,6 +31,14 @@
 // 5 s (the 3 s left to play and 2 s), as a backstop; how long each
 // return took is logged. The second of copyright card the user sees
 // stays shown (Andy: fine as it is).
+//
+// A title the disc starts by itself after the pick (Andy, 2026-12-19):
+// on Looney Tunes Golden Collection disc 3 the last cartoon (title 15)
+// and the Play All (title 1) go on to title 24, a 32 s clip, before the
+// menu. Once the pick has a played title, a later title before the menu
+// is still skipped, but left out of what was played, so the pick stays
+// the one title the user chose. A short title ahead of the pick (under
+// MinPlayedLength, never in what was played) doesn't count.
 // ============================================================
 
 using LibVLCSharp.Shared;
@@ -53,6 +61,7 @@ internal sealed class DvdPicks : IDiscPicks
     private bool _lengthWaitLogged; // "no length yet" logged once per title
     private bool _enterPressed;  // Enter pressed since the disc was last back on the menu
     private bool _titleChosen;   // the current title started while _enterPressed was set
+    private bool _titleFollows;  // the current title started after the pick already had a played title
     private long _length;        // the current title's length, once read
     private bool _jumped;        // the jump was sent for the current title
     private DateTime _jumpSent;  // when it was sent
@@ -97,10 +106,13 @@ internal sealed class DvdPicks : IDiscPicks
             return;
         }
 
-        _titleChosen = _enterPressed;
-        _send(MessageLevel.Info, _titleChosen
-            ? $"title {title} started"
-            : $"title {title} started without Enter, left to play");
+        _titleChosen  = _enterPressed;
+        _titleFollows = _titleChosen && _played.Count > 0;
+        _send(MessageLevel.Info, !_titleChosen
+            ? $"title {title} started without Enter, left to play"
+            : _titleFollows
+                ? $"title {title} started by the disc after title {_played[^1].Number}, skipped, not part of the pick"
+                : $"title {title} started");
     }
 
     public void OnTimeTick()
@@ -127,7 +139,7 @@ internal sealed class DvdPicks : IDiscPicks
         _skipDone = true;
         _send(MessageLevel.Info, $"title {_currentTitle} length {TimeSpan.FromMilliseconds(length):hh\\:mm\\:ss}");
 
-        if (length >= MinPlayedLength)
+        if (length >= MinPlayedLength && !_titleFollows)
             _played.Add(new PlayedTitle(_currentTitle, TimeSpan.FromMilliseconds(length), ""));
 
         if (length <= JumpBeforeEnd)

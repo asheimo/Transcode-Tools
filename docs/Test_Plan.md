@@ -237,6 +237,7 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AM-T4 | DVD jump: judged by the return to the menu | PENDING | |
 | AM-T5 | DVD jump: 5 s before the end (experiment) | PASSED | 2026-12-18 |
 | AM-T6 | DVD jump: 3 s before the end (experiment) | PASSED | 2026-12-18 |
+| AM-T7 | DVD jump: a title the disc starts after the pick | PASSED | 2026-12-19 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2752,6 +2753,17 @@ menu (Andy, 2026-12-18), which is its main menu, not the one picked from. All DV
   Expect: each ends by itself, player.log "ended ... s after the jump" at about 2 s, and no "not back on the menu" line.
 - **Result:** PASSED 2026-12-18 (titles 34, 23, 20, 30, 2, 17): each ended by itself 1.8-2.1 s after the jump; no menu command,
   no M.
+
+### AM-T7 — A title the disc starts after the pick
+- **Description:** Andy, 2026-12-19: on Looney Tunes Golden Collection disc 3, title 15 (the last cartoon) and title 1 (the Play
+  All) go on to title 24, a 32 s clip, before the menu; the pick came out as two titles ("played: 15,24"), so title 15's row
+  wasn't selected. Once the pick has a played title, a title the disc starts before the menu is skipped and left out of what was
+  played. All DVDs.
+- **Steps:** Close the app, rebuild, run. Load Disc on Looney Tunes Golden Collection disc 3, pick title 15. Expect: about a second
+  of title 24 shows, then back on the menu; the Played box lists title 15 only and its row is selected; player.log has "title 24
+  started by the disc after title 15, skipped, not part of the pick" and "played: 15". Pick a few other cartoons (2, 8, 14).
+  Expect: as before, with no such line.
+- **Result:** PASSED 2026-12-19 (title 15, then 17, 18, 19, 20, 26, 27, 4).
 
 ## Before this document
 
