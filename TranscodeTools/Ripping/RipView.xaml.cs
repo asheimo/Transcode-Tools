@@ -2536,7 +2536,7 @@ public partial class RipView : UserControl
         _vlcLog     = _player.DebugLogs ? RipLog.Open(job.BackupFolder, job.Disc, RipLogKind.Vlc, output: null) : null;
         WritePlayerLog($"opened {backup}");
         job.IsPlaying = true;
-        _player.Open(backup);
+        _player.Open(backup, CheckedPlaylists(disc));
         PlayerFrame.Focus();
         _playerHasKeys = true;
     }
@@ -2823,6 +2823,20 @@ public partial class RipView : UserControl
         }
     }
 
+    // The playlists ("00800", as the player names them) of the listed
+    // titles that passed the info run's check: what BluRayPicks may take as
+    // a pick when the playlist blocks time search. A title's own playlist is
+    // MakeMKV's, or for a clip title the playlist of that clip alone
+    // (DiscPlaylist), as in TitleForPlaylist.
+    private static IReadOnlySet<string> CheckedPlaylists(DiscRecord disc) =>
+        disc.Titles
+            .Where(t => t.Verified && TitleNaming.IsListed(t, disc))
+            .Select(t => MakeMkvInfo.PlaylistFile(t.Playlist) ?? t.DiscPlaylist)
+            .OfType<string>()
+            .Select(Path.GetFileNameWithoutExtension)
+            .OfType<string>()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     // The title MakeMKV built from a Blu-ray playlist ("00800", as the
     // player names it), or null.
     // MakeMKV's own playlist first, then a title it built from the clip
@@ -2886,6 +2900,9 @@ public static class RipColors
     // row's blue doesn't mix into it (Andy, 2026-11-26).
     public static readonly SolidColorBrush RippedCell = Frozen(new SolidColorBrush(Color.FromRgb(0x2E, 0x7D, 0x32)));
     public static readonly SolidColorBrush FailedCell = Frozen(new SolidColorBrush(Color.FromRgb(0xC6, 0x28, 0x28)));
+    // Failed the info run's check: amber, with a dark number. Deeper than
+    // the Run window's yellow (0xFFC107), which means a short file there.
+    public static readonly SolidColorBrush CheckFailedCell = Frozen(new SolidColorBrush(Color.FromRgb(0xFF, 0xA0, 0x00)));
 
     private static T Frozen<T>(T brush) where T : Freezable
     {

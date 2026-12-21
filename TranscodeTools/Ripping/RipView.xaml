@@ -510,9 +510,10 @@
                       SelectionChanged="TitleList_SelectionChanged">
                 <DataGrid.Columns>
                     <!-- Solid green once the title has ripped, solid red when
-                         its rip failed (the reason is in the row's tooltip),
-                         white number. Solid, so a selected row's blue doesn't
-                         mix into it. -->
+                         its rip failed, white number; solid amber, dark
+                         number, when it failed the info run's check and can't
+                         be ripped. The reason is in the row's tooltip. Solid,
+                         so a selected row's blue doesn't mix into it. -->
                     <DataGridTextColumn Header="#" Width="50" IsReadOnly="True"
                                         Binding="{Binding Number}">
                         <DataGridTextColumn.CellStyle>
@@ -526,6 +527,10 @@
                                     <DataTrigger Binding="{Binding RipState}" Value="Failed">
                                         <Setter Property="Background" Value="{x:Static local:RipColors.FailedCell}"/>
                                         <Setter Property="Foreground" Value="White"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding RipState}" Value="CheckFailed">
+                                        <Setter Property="Background" Value="{x:Static local:RipColors.CheckFailedCell}"/>
+                                        <Setter Property="Foreground" Value="Black"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>

@@ -4,8 +4,13 @@
 // Blu-ray: picks and skips are decided per playlist, from libbluray's
 // log (BdLogReader). After Enter, the first content playlist (time
 // search allowed) is the pick; once its start position is settled it
-// is matched and skipped to 1 s before its end. Start-up asks for the
-// top menu until the disc takes it; after an Enter only while non-content
+// is matched and skipped to 1 s before its end. With none, a playlist
+// that blocks time search but is one of the record's checked titles is
+// held as the pick (the longest, if more than one plays) and skipped
+// like any other pick; it is the pick once the disc is back on a menu
+// (HeldPick). Start-up asks for the
+// top menu until the disc takes it or a playlist is seen to loop (the
+// menu is reached); after an Enter only while non-content
 // plays (warnings, logos, trailers), since a pick lands on content, and a
 // non-content playlist that blocks that call is skipped (SkipNonContent).
 // After a pick comes back, until the next Enter, a non-content playlist
@@ -27,6 +32,7 @@ internal sealed class BluRayPicks : IDiscPicks
     private readonly Action _topMenu;
     private readonly BdLogReader _bdLog;
     private readonly Dictionary<string, MplsPlaylist> _playlistInfo = new(); // every .mpls, decoded at Open
+    private readonly IReadOnlySet<string> _checkedPlaylists; // the record's titles that passed the info check
     private readonly List<PlaylistEvent> _playlists = new();
     private int _currentTitle;
     private string? _currentPlaylist;
@@ -36,6 +42,8 @@ internal sealed class BluRayPicks : IDiscPicks
     private int _playItem;          // libbluray's current play item (PSR7) in the current playlist
     private bool _pickStartPending; // the pick is waiting for its start position (first seek or play mark)
     private PickStart? _pickStart;
+    private string? _heldPick;      // a checked title that blocks time search, played since Enter (HeldPick)
+    private int _heldTitle;
     private bool _startMenuPending = true; // start-up: still asking for the top menu
     private bool _startMenuAfterEnter;     // an Enter came during start-up: ask only while non-content plays
     private bool _startMenuSent;           // a start-up menu call has been sent
@@ -52,9 +60,10 @@ internal sealed class BluRayPicks : IDiscPicks
 
     public event Action<PickResult>? BackOnMenu;
 
-    public BluRayPicks(string discPath, MediaPlayer mediaPlayer, Action<MessageLevel, string> send,
-        BdLogReader bdLog, Action topMenu)
+    public BluRayPicks(string discPath, IReadOnlySet<string> checkedPlaylists, MediaPlayer mediaPlayer,
+        Action<MessageLevel, string> send, BdLogReader bdLog, Action topMenu)
     {
+        _checkedPlaylists = checkedPlaylists;
         _mediaPlayer = mediaPlayer;
         _send = send;
         _topMenu = topMenu;
@@ -95,6 +104,7 @@ internal sealed class BluRayPicks : IDiscPicks
             // Only titles that start after Enter are counted, so the playlist list starts here too
             _enterPressed = true;
             _pickPlaylist = null;
+            _heldPick = null;
             _playlists.Clear();
         }
     }
@@ -117,6 +127,11 @@ internal sealed class BluRayPicks : IDiscPicks
             _pickTitle = title;
             _send(MessageLevel.Info, $"playlist {_pickPlaylist}: title {title} taken as the pick's title (it was 0 when the playlist started)");
         }
+        if (title != 0 && _heldPick is not null && _heldPick == _currentPlaylist && _heldTitle == 0)
+        {
+            _heldTitle = title;
+            _send(MessageLevel.Info, $"playlist {_heldPick}: title {title} taken as its title (it was 0 when the playlist started)");
+        }
         if (title != 0 || _pickPlaylist is null) return;
         if (_pickStartPending)
         {
@@ -125,15 +140,22 @@ internal sealed class BluRayPicks : IDiscPicks
         }
 
         var pick = _pickPlaylist;
-        var playlists = _playlists.ToArray();
         var start = _pickStart;
-        _enterPressed = false;
         _pickPlaylist = null;
         _pickStart = null;
+        ReportPick(pick, _pickTitle, start);
+    }
+
+    // Back on a menu: the pick is reported and the next Enter starts a new one.
+    private void ReportPick(string pick, int title, PickStart? start)
+    {
+        var playlists = _playlists.ToArray();
+        _enterPressed = false;
+        _heldPick = null;
         _playlists.Clear();
-        _send(MessageLevel.Info, $"back on the menu, picked: title {_pickTitle}, playlist {pick}");
+        _send(MessageLevel.Info, $"back on the menu, picked: title {title}, playlist {pick}");
         _afterPick = true;
-        var played = new[] { new PlayedTitle(_pickTitle, _playlistInfo[pick].Length, "") };
+        var played = new[] { new PlayedTitle(title, _playlistInfo[pick].Length, "") };
         BackOnMenu?.Invoke(new PickResult(DiscType.BluRay, played, pick, start, playlists));
     }
 
@@ -215,10 +237,17 @@ internal sealed class BluRayPicks : IDiscPicks
         MarkLoop(ended, how);
     }
 
+    // A playlist seen to loop is the menu, so start-up has reached it and stops asking. Measured
+    // 2026-12-20 on MARVEL_STUDIOS_THUNDERBOLTS_HD: the disc blocked every start-up menu call, so the
+    // asking went on after its menu 00149 was seen to loop, and the call it sent when the first extra
+    // started was accepted, sending the disc back to the menu instead of playing the extra.
     private void MarkLoop(string playlist, string how)
     {
         if (!_loops.Add(playlist)) return;
         _send(MessageLevel.Info, $"playlist {playlist} loops after its end ({how}): taken as a menu, not skipped again");
+        if (!_startMenuPending) return;
+        _startMenuPending = false;
+        _send(MessageLevel.Info, $"start-up: playlist {playlist} is the menu, no more asking");
     }
 
     private void OnPlayItem(int item)
@@ -238,6 +267,8 @@ internal sealed class BluRayPicks : IDiscPicks
         _skipTries = 0;
         _playlists.Add(new PlaylistEvent(DateTime.Now, _currentTitle, playlist));
         _send(MessageLevel.Info, $"playlist {playlist} (title {_currentTitle})");
+        if (_enterPressed)
+            HeldPickBackOnMenu(playlist); // a reported pick ends the Enter, so nothing after Enter runs
         if (_enterPressed)
             SkipAfterEnter(playlist);
         SkipStartUpToMenu(playlist);
@@ -261,11 +292,19 @@ internal sealed class BluRayPicks : IDiscPicks
         }
         if (info.BlocksTimeSearch)
         {
-            _send(MessageLevel.Info, $"playlist {playlist} left to play (non-content, time search blocked)");
+            if (_pickPlaylist is null && IsHeldPickCandidate(playlist, info))
+                HoldPick(playlist, info);
+            else
+                _send(MessageLevel.Info, $"playlist {playlist} left to play (non-content, time search blocked)");
             return;
         }
         if (_pickPlaylist is null)
         {
+            if (_heldPick is not null)
+            {
+                _send(MessageLevel.Info, $"playlist {_heldPick} no longer held: {playlist} allows time search");
+                _heldPick = null;
+            }
             _pickPlaylist = playlist;
             _pickTitle = _currentTitle;
             _pickStartPending = true;
@@ -274,6 +313,51 @@ internal sealed class BluRayPicks : IDiscPicks
             return; // skipped once the start position is settled (OnPlayPosition)
         }
         SkipToEnd(playlist);
+    }
+
+    // Held pick (Andy, 2026-12-20): on MARVEL_STUDIOS_THUNDERBOLTS_HD only 7 of 333 playlists allow
+    // time search and every extra blocks it, so no extra was ever picked. Measured the same day across
+    // the Blu-ray backups: no flag in the playlists tells an extra from an intro or a menu clip
+    // (subtitles, time search and length each fail on one disc), but the order holds - an extra plays
+    // from the menu and the disc goes back to the menu. So after Enter, a playlist that blocks time
+    // search is held as the pick when the record's info check passed it, it isn't the menu the Enter
+    // was pressed on, hasn't been seen to loop and has no menu graphics. The longest held one stands.
+    // It is skipped as soon as it is held, so it returns to the menu like every other pick (Andy,
+    // 2026-12-20: first built unskipped, which left the extras playing until S). The skip is the one
+    // for playlists that block time search (SkipNonContent: watched for the disc pushing it back,
+    // retried once, then left to play), not SkipToEnd's single jump. A held playlist that turns out to
+    // be an intro is skipped too, which is what happens to intros anyway. The pick is reported when the
+    // disc is back on a menu; a content playlist (time search allowed) after it takes the pick as before. Checked against every
+    // Blu-ray pick in the logs (29, SPYxFAMILY, Picard, Thunderbolts): none changes.
+    private bool IsHeldPickCandidate(string playlist, MplsPlaylist info) =>
+        _checkedPlaylists.Contains(playlist) && playlist != _enterPlaylist &&
+        !_loops.Contains(playlist) && !info.HasMenuGraphics;
+
+    private void HoldPick(string playlist, MplsPlaylist info)
+    {
+        if (_heldPick is { } held && _playlistInfo[held].Length >= info.Length)
+        {
+            _send(MessageLevel.Info, $"playlist {playlist} left to play (time search blocked; {held} is longer and stays held)");
+            return;
+        }
+        _heldPick = playlist;
+        _heldTitle = _currentTitle;
+        _send(MessageLevel.Info,
+            $"playlist {playlist} blocks time search but is a checked title: held as the pick (title {_currentTitle})");
+        SkipNonContent(playlist, "held pick", "held as the pick");
+    }
+
+    // A held pick is reported when a menu plays: the playlist the Enter was pressed on, one seen to
+    // loop, or one with menu graphics.
+    private void HeldPickBackOnMenu(string playlist)
+    {
+        if (_heldPick is not { } held || _pickPlaylist is not null) return;
+        if (playlist != _enterPlaylist && !_loops.Contains(playlist) &&
+            !(_playlistInfo.TryGetValue(playlist, out var info) && info.HasMenuGraphics))
+            return;
+        var start = new PickStart(0, _playlistInfo[held].Clips[0],
+            new[] { new PickCandidate(held, _playlistInfo[held].Length) });
+        ReportPick(held, _heldTitle, start);
     }
 
     private void SkipToEnd(string playlist)
@@ -328,7 +412,7 @@ internal sealed class BluRayPicks : IDiscPicks
     // the call (Drunken Master's language screen does); libbluray logs that as "UO menu call masked"
     // but logs nothing when a call is accepted, so a playlist starting after an unblocked call is what
     // ends the asking. After an Enter, a content playlist (or one not decoded, which can't be told
-    // apart) ends it too. Measured 2026-12-08 on BLUES_BROTHERS_DOM: the movie pick plays 00050, 00053,
+    // apart) ends it too, and so does a playlist seen to loop, at any time (MarkLoop). Measured 2026-12-08 on BLUES_BROTHERS_DOM: the movie pick plays 00050, 00053,
     // 00055 and 00011 (non-content) before 00800, and the disc blocked every menu call during them, so
     // the pick isn't lost there. A disc that accepted a call there would bounce that pick to the menu
     // once; the accepted call ends the asking, so picking again works.

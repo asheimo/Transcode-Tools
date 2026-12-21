@@ -12,7 +12,8 @@
 // titles by clip that a playlist does play (MakeMkvInfo). Only the titles named here are ripped, by
 // Rip Disc (MakeMkvRip), and a title left unnamed simply isn't. Once
 // ripped, or once its rip has failed, a row's # cell turns green or
-// red (RipState).
+// red (RipState). A title that failed the info run's check is amber
+// from the start, since Rip Disc will refuse it (Andy, 2026-12-20).
 //
 // The disc's name sits above the list (DiscIdentity): the movie's name,
 // typed to fix a badly labelled disc, plus the movie or show picked
@@ -418,10 +419,13 @@ public sealed class NamingRow : INotifyPropertyChanged
         }
     }
 
-    // Colours the # cell: green once ripped, red when its rip failed.
+    // Colours the # cell: green once ripped, red when its rip failed,
+    // amber when it failed the info run's check and so can't be ripped
+    // (the reason is in the tooltip).
     public RipState RipState =>
         Title.FileName != null ? RipState.Ripped
         : Title.RipError != null ? RipState.Failed
+        : !Title.Verified ? RipState.CheckFailed
         : RipState.NotRipped;
 
     // Called after a rip has set or cleared the title's file or error.
@@ -574,7 +578,7 @@ public sealed class NamingRow : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-public enum RipState { NotRipped, Ripped, Failed }
+public enum RipState { NotRipped, Ripped, Failed, CheckFailed }
 
 public static class TitleNaming
 {

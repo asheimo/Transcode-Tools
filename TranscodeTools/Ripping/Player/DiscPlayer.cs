@@ -68,13 +68,15 @@ public sealed class DiscPlayer : IDisposable
         MediaPlayer.TimeChanged += MediaPlayer_TimeChanged;
     }
 
-    public void Open(string isoPath)
+    // `checkedPlaylists`: the playlists ("00800") of the disc record's titles that passed the info
+    // run's check, for BluRayPicks; unused on a DVD.
+    public void Open(string isoPath, IReadOnlySet<string> checkedPlaylists)
     {
         // MakeMKV writes a Blu-ray backup as a BDMV folder and a DVD backup as an .iso file
         DiscType = Directory.Exists(Path.Combine(isoPath, "BDMV")) ? DiscType.BluRay : DiscType.Dvd;
         if (DiscType == DiscType.BluRay)
         {
-            _picks = new BluRayPicks(isoPath, MediaPlayer, SendMessage, _bdLog, TopMenu);
+            _picks = new BluRayPicks(isoPath, checkedPlaylists, MediaPlayer, SendMessage, _bdLog, TopMenu);
             _bdLog.Start();
         }
         else

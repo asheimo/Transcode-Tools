@@ -56,12 +56,23 @@ public sealed class MakeMkvResult
 
 public static class MakeMkv
 {
+    // How long a run's output may take to finish once makemkvcon has
+    // exited (RunAsync).
+    private static readonly TimeSpan OutputDrainTime = TimeSpan.FromSeconds(5);
+
     // Runs makemkvcon with `args`, writes its output to `log` and returns
     // what it printed. `onLine`, when given, sees each non-PRGV line as it
     // arrives, on the thread reading MakeMKV's output. Throws
     // MakeMkvException if it cannot be started, OperationCanceledException
     // on cancel (the process is killed and waited for first, so the caller
     // can clean up its files).
+    //
+    // The run ends when makemkvcon exits, not when its output closes: a
+    // process it started can keep the output open after it has gone.
+    // MEASURED 2026-12-20, MARVEL_STUDIOS_THUNDERBOLTS_HD: MakeMKV's
+    // java.exe stayed running after its info run, the output never
+    // closed, and the info step waited on it for good; ending java.exe let
+    // it go on. After the exit the output gets OutputDrainTime to finish.
     public static async Task<MakeMkvResult> RunAsync(
         string makeMkvPath,
         IReadOnlyList<string> args,
@@ -116,8 +127,15 @@ public static class MakeMkv
             }
         }
 
-        process.OutputDataReceived += (_, e) => OnLine(e.Data);
-        process.ErrorDataReceived  += (_, e) => OnLine(e.Data);
+        // Each stream's end comes as a null line.
+        var outputEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var errorEnded  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exited      = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        process.OutputDataReceived += (_, e) => { if (e.Data == null) outputEnded.TrySetResult(); else OnLine(e.Data); };
+        process.ErrorDataReceived  += (_, e) => { if (e.Data == null) errorEnded.TrySetResult();  else OnLine(e.Data); };
+        process.EnableRaisingEvents = true;
+        process.Exited += (_, _) => exited.TrySetResult();
 
         try
         {
@@ -131,21 +149,31 @@ public static class MakeMkv
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
+        // Not WaitForExitAsync: it also waits for the output to close.
         try
         {
-            await process.WaitForExitAsync(token);
+            await exited.Task.WaitAsync(token);
         }
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
             // Wait for it to be gone, so the caller can delete its files.
-            await process.WaitForExitAsync(CancellationToken.None);
+            await exited.Task;
             throw;
         }
 
-        // WaitForExitAsync returns once the process ends; this call with
-        // no timeout also waits for the redirected output to be drained.
-        process.WaitForExit();
+        try
+        {
+            await Task.WhenAll(outputEnded.Task, errorEnded.Task).WaitAsync(OutputDrainTime);
+        }
+        catch (TimeoutException)
+        {
+            process.CancelOutputRead();
+            process.CancelErrorRead();
+            lock (gate)
+                log.WriteLine($"MakeMKV exited; its output was still held open {OutputDrainTime.TotalSeconds:0} s later " +
+                              "(a process it started still has it), so the run ends without it.");
+        }
 
         result.ExitCode = process.ExitCode;
         return result;

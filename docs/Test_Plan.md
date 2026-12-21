@@ -2763,7 +2763,88 @@ menu (Andy, 2026-12-18), which is its main menu, not the one picked from. All DV
   of title 24 shows, then back on the menu; the Played box lists title 15 only and its row is selected; player.log has "title 24
   started by the disc after title 15, skipped, not part of the pick" and "played: 15". Pick a few other cartoons (2, 8, 14).
   Expect: as before, with no such line.
-- **Result:** PASSED 2026-12-19 (title 15, then 17, 18, 19, 20, 26, 27, 4).
+- **Result:** PASSED 2026-12-19 (title 15, then 17, 18, 19, 20, 26, 27, 4). Also seen on disc 4 the same night: title 15 goes on
+  to title 24 (32 s) there too; logged as started by the disc, "played: 15", the right row selected.
+
+## Group AN — Blu-ray chapter check, a playlist with no count (Andy 2026-12-20)
+
+MARVEL_STUDIOS_THUNDERBOLTS has never loaded: the info stage stopped at "mkvmerge gave no chapter count for 01129.mpls (exit 0)"
+(12-17, 12-18, 12-20). MEASURED with mkvmerge v97.0: 01129.mpls, a 1 s parental-warning clip with one mark, is read cleanly (no
+errors, no warnings, its HEVC track listed) with playlist_chapters left out; 00802.mpls, a 5 s clip laid out the same, gives 1.
+Now a playlist mkvmerge reads cleanly with no count has 0 chapters, so MakeMKV's 1 passes as its extra end chapter; a read
+mkvmerge reports errors for still fails, with mkvmerge's own error text from its JSON in the message. All Blu-rays.
+
+### AN-T1 — Thunderbolts loads
+- **Description:** the disc that found it.
+- **Steps:** Close the app, rebuild, run. Load Disc on MARVEL_STUDIOS_THUNDERBOLTS. Expect: the disc loads with its titles listed;
+  info.log's chapter check has "title 7 01129.mpls: MakeMKV 1, mkvmerge 0 (MakeMKV's extra end chapter)", titles 1–6 as before,
+  and no "Failed" line.
+- **Result:** PASSED 2026-12-20 (title 7 logged as MakeMKV's extra end chapter; 367 titles, 366 passed; the disc loaded).
+
+### AN-T2 — A title that failed the check shows amber
+- **Description:** Andy, 2026-12-20: title 177 on MARVEL_STUDIOS_THUNDERBOLTS failed the chapter check (01627.mpls: MakeMKV 2,
+  mkvmerge 251), and the only signs were the row's tooltip and a refused rip. Now a title that failed the info run's check has an
+  amber # cell (dark number) from the start; the reason stays in the tooltip. Green (ripped) and red (rip failed) are unchanged.
+  All discs.
+- **Steps:** Close the app; both Thunderbolts discs' records are cleared so their info runs again. Rebuild, run. Load Disc on
+  MARVEL_STUDIOS_THUNDERBOLTS. Expect: title 177's # cell is amber; hovering it shows "chapter mismatch: 01627.mpls has 251,
+  MakeMKV says 2"; no other title is amber (info.log: 366 of 367 passed). Load Disc on MARVEL_STUDIOS_THUNDERBOLTS_HD. Expect:
+  amber on exactly the titles info.log lists as MISMATCH, if any.
+- **Result:** PASSED 2026-12-20. Non-HD: title 177 amber. HD: title 1 amber and nothing else (its one MISMATCH, 00149.mpls:
+  MakeMKV 2, mkvmerge 301). Both are 2:01 main-menu loops; both discs' 2:06:49 main feature passed.
+
+### AN-T3 — Info finishes with MakeMKV's Java left running
+- **Description:** MARVEL_STUDIOS_THUNDERBOLTS_HD's info step sat on "running MakeMKV info" (12-20, twice): MakeMKV had exited,
+  but the java.exe it started stayed running and held its output open, and the app waited for the output to close with no
+  limit; ending java.exe let it go on. Now a MakeMKV run ends when makemkvcon exits; its output gets 5 s to finish, and if it is
+  still held open the log says so and the run goes on. All command-line MakeMKV runs (info, backup, drive map).
+- **Steps:** With AN-T2's relaunch (record cleared), before Load Disc end any leftover java.exe. Load Disc on
+  MARVEL_STUDIOS_THUNDERBOLTS_HD and leave java.exe alone. Expect: about 5 s after the listing ends the row moves on to
+  "checking chapters" and the disc loads; info.log has "MakeMKV exited; its output was still held open 5 s later ..." just
+  before "Chapter check (mkvmerge)". Load Disc on MARVEL_STUDIOS_THUNDERBOLTS. Expect: loads as in AN-T1, with no such line.
+- **Result:** PASSED 2026-12-20. HD info.log has the held-open line and the disc loaded (329 titles, 328 passed); the non-HD
+  run has no such line. The java.exe from the HD run stays running afterwards, as designed (the app no longer waits on it).
+
+### AN-T4 — Blu-ray start-up ends at the menu
+- **Description:** on MARVEL_STUDIOS_THUNDERBOLTS_HD (12-20) the disc blocked every start-up menu call, so start-up kept asking
+  after its menu 00149 was seen to loop; the call sent when the first extra (01123) started was accepted and sent the disc back to
+  the menu. Now a playlist seen to loop ends start-up ("start-up: playlist N is the menu, no more asking"). All Blu-rays.
+- **Steps:** Close the app, rebuild, run. Load Disc on MARVEL_STUDIOS_THUNDERBOLTS_HD; at the main menu go to the extras and
+  play the first one. Expect: player.log has "playlist 00149 loops after its end ... taken as a menu" followed by "start-up:
+  playlist 00149 is the menu, no more asking", and no "start-up: asking for the top menu" after it; the extra starts playing
+  instead of going back to the menu. (It is still not picked: that is the content-rule issue, not this fix.) Then Load Disc on a
+  Picard disc and pick an episode. Expect: start-up and the pick as before.
+- **Result:** PASSED 2026-12-20. HD: 00149 taken as the menu at 19:52:13, start-up ended there, 01123 played (not picked: the
+  content rule). Found: on Picard S1 D1 an S press on the 00006 logos was read as a loop ("seek or play mark"), so 00006 was
+  taken as the menu and start-up ended there; the menu 00009 came next anyway, so nothing went wrong this time.
+
+### AN-T5 — A Blu-ray extra that blocks time search is picked
+- **Description:** MARVEL_STUDIOS_THUNDERBOLTS_HD: only 7 of 333 playlists allow time search and every extra blocks it, so the
+  player called the extras non-content and never picked one. Now, after Enter, a playlist that blocks time search is held as the
+  pick when it is one of the record's checked titles, isn't the menu the Enter was pressed on, hasn't been seen to loop and has no
+  menu graphics (the longest one if several play). It is not skipped; once the disc is back on a menu it is reported as the pick.
+  Playlists that allow time search are picked as before. All Blu-rays.
+- **Steps:** Close the app, rebuild, run. Load Disc on MARVEL_STUDIOS_THUNDERBOLTS_HD. From the extras, play the first extra (title
+  96, 9:13); press S, or let it play out. Expect: player.log has "playlist 01123 blocks time search but is a checked title: held
+  as the pick", then on the return to 00149 "back on the menu, picked: title N, playlist 01123"; the Played box shows playlist
+  01123 -> title 96 and title 96's row is selected. Play two more extras (01617 -> title 321, 01618 -> title 322). Expect: each
+  picked the same way. Pick the movie. Expect: picked and skipped as before (playlist 00800, title 2). Then on a Picard disc
+  and a SPYxFAMILY disc pick two episodes each. Expect: picks and skips as before, no "held as the pick" lines.
+- **Result:** PASSED 2026-12-20. HD: 01123 -> title 96, 01617 -> title 321, 01618 -> title 322 (each held, S pressed, picked on
+  the return to 00149); the movie 00800 -> title 2 as before. Picard and SPYxFAMILY as before. Extras play until S (by design).
+
+### AN-T6 — A held pick is skipped like every other pick
+- **Description:** Andy, 2026-12-20, after AN-T5: a held pick was left to play until S, unlike every other pick. Now it is skipped
+  as soon as it is held, with the skip used for playlists that block time search (jump to 1 s before the end, watched for the
+  disc pushing it back, retried once, then left to play). All Blu-rays.
+- **Steps:** Close the app, rebuild, run. Load Disc on MARVEL_STUDIOS_THUNDERBOLTS_HD. Play the first three extras without
+  pressing S. Expect: each jumps near its end by itself and the disc goes back to the menu; player.log has "held pick: skipping
+  playlist 01123 (held as the pick) to ..., try 1" and "back on the menu, picked: ... playlist 01123", the Played box and row as
+  in AN-T5 (titles 96, 321, 322). Pick the movie. Expect: as before (00800, title 2). Then pick two episodes each on a Picard and a
+  SPYxFAMILY disc. Expect: as before.
+- **Result:** PASSED 2026-12-20. HD: 01123, 01617, 01618 each held, skipped by itself ("held pick: skipping ... try 1") and
+  picked on the return (titles 96, 321, 322); the movie was not picked again in this run (AN-T5 covers it). Picard S1 D2: 3 picks
+  (titles 4, 5, 10) and SPYxFAMILY P1 D2: 4 picks (titles 3, 5, 7, 20), all as before, no held lines.
 
 ## Before this document
 
