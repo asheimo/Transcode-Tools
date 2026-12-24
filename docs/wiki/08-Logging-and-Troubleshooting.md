@@ -139,6 +139,12 @@ If the tool is found but fails when it runs, try it in a Command Prompt: `"C:\Pr
 
 **Fix:** Click **Get Java** in that box, install the 64-bit Java runtime (JRE), and restart the app.
 
+### A Blu-ray stays on its loading screen and Stop does nothing
+
+**Cause:** A rare bug in VLC, the player Transcode Tools uses. VLC can lock up while a Blu-ray's menu is starting. Stop, Load Disc and closing the window then wait for VLC and never finish.
+
+**Fix:** If a backup or rip is running, let it finish; it isn't affected. Then open Task Manager, end Transcode Tools, start it again and load the disc again. It will usually play normally.
+
 ### Choosing Play All selects the first episode
 
 On some TV Blu-rays, Play All and episode 1 start in exactly the same place, and the app can't tell which you chose. It selects episode 1. Nothing is wrong with the disc or the rip; Play All itself is rarely worth ripping.

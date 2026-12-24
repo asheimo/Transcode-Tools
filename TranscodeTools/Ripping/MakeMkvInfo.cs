@@ -28,7 +28,11 @@
 // skipped as copies of another ("Title #36 in VTS 10 is equal to title
 // #35 and was skipped"): a skipped title has no row and gets SameAs.
 // The chapter check: MakeMKV drops the trailing menu-jump cell, so its
-// count is the title table's or one fewer.
+// count is the title table's or one fewer. MakeMKV also drops whole
+// chapters it takes for copy protection: DvdParts finds them from the
+// title's own cells, passes a title that only lost a moment of menu jump,
+// and lists one that lost more in parts. A title made of several program
+// chains has a row for each, and is listed in parts too, one per row.
 //
 // Blu-ray: there is no title table, so the titles are made from the
 // rows, one per row, keyed by field 16. The chapter check runs
@@ -47,12 +51,16 @@
 // playlist). So the disc's own playlists are read (MplsReader) and each
 // such row is matched to them: it is on a playlist (TitleRecord.
 // OnPlaylist) when any playlist plays its clip, and its own playlist
-// (DiscPlaylist) is the lowest-numbered one made of that clip alone.
+// (DiscPlaylist) is the lowest-numbered one made of that clip alone, or
+// failing that, the lowest-numbered one that clip is the main clip of
+// (MplsPlaylist.MainClip: once, its longest item, at least 95% of it;
+// STAR TREK PICARD S2 D3's features are each their clip then a 1 s clip,
+// 2026-12-22), checked against that clip's part of it.
 // Its check is by runtime, not chapters: MakeMKV reports 0 chapters for
 // every clip row (a bare clip has no marks; measured on all 182), while
 // its runtime matched its own playlist's length within 1 second on all
 // 182 (MakeMKV prints whole seconds). A clip row played only inside
-// longer playlists has nothing of its own to check against and stays
+// longer playlists it isn't the main clip of has nothing of its own to check against and stays
 // unverified, with the reason in its note and the log.
 //
 // A title that fails its check stays Verified = false and is never
@@ -99,10 +107,14 @@ public static class MakeMkvInfo
         source != null && PlaylistSource.Match(source) is { Success: true } m ? m.Groups["file"].Value : null;
 
     // One title as MakeMKV lists it. SourceTitle is field 24, which only
-    // a DVD's rows carry.
+    // a DVD's rows carry. Angle is field 15, only on a title with more than
+    // one angle (MakeMKV lists one row per angle). VideoSize is the first
+    // video stream's SINFO field 19 ("1920x1080"), "" when none is listed.
     public sealed record InfoTitle(
         int    Row,
         int?   SourceTitle,
+        int?   Angle,
+        string VideoSize,
         string Source,
         int    Chapters,
         string Duration,
@@ -116,12 +128,15 @@ public static class MakeMkvInfo
     // MakeMKV's rows. Throws MakeMkvException on failure,
     // OperationCanceledException on cancel. Anything that could not be
     // joined or checked is reported through `progress` and the log.
+    // `dvdCells`: the cells each DVD title plays, by its number (DiscTitles.
+    // ReadDvd); empty for a Blu-ray.
     public static async Task RunAsync(
         string makeMkvPath,
         string mkvMergePath,
         string backupPath,
         TextWriter log,
         DiscRecord record,
+        IReadOnlyDictionary<int, IReadOnlyList<IfoCell>> dvdCells,
         IProgress<string> progress,
         CancellationToken token)
     {
@@ -153,8 +168,11 @@ public static class MakeMkvInfo
             else
             {
                 var skipped = ParseSkipped(result.Lines, problems);
-                problems.AddRange(ApplyDvd(record, titles, skipped));
+                var notes   = new List<string>();
+                problems.AddRange(ApplyDvd(record, titles, skipped, dvdCells, notes));
+                SplitLeftOut(record, titles, dvdCells, notes);
                 log.WriteLine();
+                foreach (var note in notes) log.WriteLine(note);
                 LogContents(record, log);
             }
 
@@ -182,13 +200,27 @@ public static class MakeMkvInfo
         }
     }
 
-    // Reads the TINFO lines into one entry per row.
+    // MakeMKV's SINFO field 1 (the stream's type) code for a video stream,
+    // and field 19, its size.
+    private const string VideoStreamCode = "6201";
+    private const int    StreamTypeField = 1;
+    private const int    VideoSizeField  = 19;
+
+    // Reads the TINFO lines into one entry per row, with the size of each
+    // row's first video stream from its SINFO lines.
     public static List<InfoTitle> Parse(IEnumerable<string> lines)
     {
         var rows = new SortedDictionary<int, Dictionary<int, string>>();
+        var videoSizes = new Dictionary<int, string>();
+        var videoStreams = new HashSet<(int Row, int Stream)>();
 
         foreach (var line in lines)
         {
+            if (line.StartsWith("SINFO:", StringComparison.Ordinal))
+            {
+                ReadVideoSize(line, videoStreams, videoSizes);
+                continue;
+            }
             if (!line.StartsWith("TINFO:", StringComparison.Ordinal)) continue;
 
             var fields = RobotLine.Split(line["TINFO:".Length..]);
@@ -206,6 +238,8 @@ public static class MakeMkvInfo
             return new InfoTitle(
                 Row:         r.Key,
                 SourceTitle: int.TryParse(Get(r.Value, 24).Trim(), out var source) ? source : null,
+                Angle:       int.TryParse(Get(r.Value, 15).Trim(), out var angle) ? angle : null,
+                VideoSize:   videoSizes.GetValueOrDefault(r.Key, ""),
                 Source:      Get(r.Value, 16),
                 Chapters:    int.TryParse(Get(r.Value, 8), out var chapters) ? chapters : 0,
                 Duration:    duration,
@@ -214,6 +248,24 @@ public static class MakeMkvInfo
                 Segments:    Get(r.Value, 26),
                 RipName:     Get(r.Value, 27));
         }).ToList();
+    }
+
+    // One SINFO line: "SINFO:row,stream,field,code,value". MakeMKV lists a
+    // stream's type (field 1) before its size (field 19), so a video stream
+    // is known by the time its size comes; the first video stream's size is
+    // the row's.
+    private static void ReadVideoSize(string line, HashSet<(int, int)> videoStreams, Dictionary<int, string> videoSizes)
+    {
+        var fields = RobotLine.Split(line["SINFO:".Length..]);
+        if (fields.Count < 5 ||
+            !int.TryParse(fields[0], out var row) ||
+            !int.TryParse(fields[1], out var stream) ||
+            !int.TryParse(fields[2], out var field)) return;
+
+        if (field == StreamTypeField && fields[3] == VideoStreamCode)
+            videoStreams.Add((row, stream));
+        else if (field == VideoSizeField && videoStreams.Contains((row, stream)))
+            videoSizes.TryAdd(row, fields[4]);
     }
 
     // Reads the MSG:3027 lines into skipped title -> the title MakeMKV kept
@@ -244,10 +296,19 @@ public static class MakeMkvInfo
     // and runs the chapter check. A title MakeMKV skipped as a copy gets
     // SameAs instead of a row. Returns a line for every title or row that
     // could not be joined, and every skipped title.
-    private static List<string> ApplyDvd(DiscRecord record, List<InfoTitle> titles, Dictionary<int, int> skipped)
+    // A title with more than one angle has a row per angle (TOY_STORY_5_DISC2,
+    // 2026-12-22: title 1 as rows 0 and 1, "(angle 1)" and "(angle 2)"). Angle 1,
+    // the angle a player shows unless switched, is the title's row; the others
+    // are reported and not listed (Andy, 2026-12-22: Plex plays only a file's
+    // first video track, so a second angle would only be a file of its own).
+    // A title with more than one row besides its angles is listed in parts, a
+    // row each (DvdParts.SplitChains), with what was found in `notes`.
+    private static List<string> ApplyDvd(
+        DiscRecord record, List<InfoTitle> titles, Dictionary<int, int> skipped,
+        IReadOnlyDictionary<int, IReadOnlyList<IfoCell>> dvdCells, List<string> notes)
     {
         var problems = new List<string>();
-        var bySource = new Dictionary<int, InfoTitle>();
+        var bySource = new Dictionary<int, List<InfoTitle>>();
         foreach (var info in titles)
         {
             if (info.SourceTitle is not int number)
@@ -255,15 +316,23 @@ public static class MakeMkvInfo
                 problems.Add($"MakeMKV row {info.Row} names no DVD title");
                 continue;
             }
-            if (!bySource.TryAdd(number, info))
-                throw new MakeMkvException($"MakeMKV lists title {number} more than once.");
+            if ((info.Angle ?? 1) != 1)
+            {
+                problems.Add($"title {number}: angle {info.Angle} (MakeMKV row {info.Row}) not listed, angle 1 is used");
+                continue;
+            }
+            if (!bySource.TryGetValue(number, out var rows))
+                bySource[number] = rows = new List<InfoTitle>();
+            rows.Add(info);
         }
 
+        var listed = new List<TitleRecord>();
         foreach (var title in record.Titles)
         {
             title.SameAs = null;
-            if (!bySource.TryGetValue(title.Number, out var info))
+            if (!bySource.TryGetValue(title.Number, out var rows))
             {
+                listed.Add(title);
                 if (skipped.TryGetValue(title.Number, out var kept))
                 {
                     title.SameAs = kept;
@@ -276,15 +345,25 @@ public static class MakeMkvInfo
                 continue;
             }
 
+            if (rows.Count > 1)
+            {
+                listed.AddRange(DvdParts.SplitChains(title, rows, dvdCells[title.Number], notes));
+                continue;
+            }
+
+            var info = rows[0];
             Fill(title, info);
             title.Verified = info.Chapters == title.Chapters || info.Chapters == title.Chapters - 1;
             if (!title.Verified)
                 title.Note = $"chapter mismatch: disc says {title.Chapters}, MakeMKV says {info.Chapters}";
+            listed.Add(title);
         }
+        record.Titles = listed;
 
         var known = record.Titles.Select(t => t.Number).ToHashSet();
-        foreach (var (number, info) in bySource.Where(s => !known.Contains(s.Key)))
-            problems.Add($"MakeMKV row {info.Row} comes from title {number}, which is not in the disc's title table");
+        foreach (var (number, rows) in bySource.Where(s => !known.Contains(s.Key)))
+            foreach (var info in rows)
+                problems.Add($"MakeMKV row {info.Row} comes from title {number}, which is not in the disc's title table");
         foreach (var (copy, kept) in skipped.Where(s => !known.Contains(s.Key)))
             problems.Add($"MakeMKV says it skipped title {copy} as the same as title {kept}, " +
                          "but that title is not in the disc's title table");
@@ -292,6 +371,20 @@ public static class MakeMkvInfo
             problems.Add($"MakeMKV says it skipped title {copy}, but it also lists a row for it; the row is used");
 
         return problems;
+    }
+
+    // DVD: each title MakeMKV left chapters out of, passed or listed in parts
+    // (DvdParts.Split), with what was found in `notes`. One already in parts
+    // stays as it is.
+    private static void SplitLeftOut(
+        DiscRecord record, List<InfoTitle> titles, IReadOnlyDictionary<int, IReadOnlyList<IfoCell>> dvdCells, List<string> notes)
+    {
+        var listed = titles.ToDictionary(t => t.Row, t => t.Chapters);
+        record.Titles = record.Titles
+            .SelectMany(t => t.Part == 0 && t.MakeMkvTitle is int row && dvdCells.TryGetValue(t.Number, out var cells)
+                ? DvdParts.Split(t, cells, listed[row], notes)
+                : new[] { t })
+            .ToList();
     }
 
     // Blu-ray: one title per row, then the chapter check against mkvmerge's
@@ -430,25 +523,34 @@ public static class MakeMkvInfo
         }
 
         var own = containing.FirstOrDefault(p => p.Value.Clips.Count == 1);
+        var checkedAgainst = own.Key;
         if (own.Key == null)
         {
-            title.Note = $"built from clip {info.Source}, played only inside longer playlists " +
-                         $"({string.Join(", ", containing.Select(p => p.Key))}), so it can't be checked on its own";
-            problems.Add($"title {title.Number}: {title.Note}");
-            return;
+            own = containing.FirstOrDefault(p =>
+                p.Value.MainClip() is { } main && main.Clip.Equals(clip, StringComparison.OrdinalIgnoreCase));
+            if (own.Key == null)
+            {
+                title.Note = $"built from clip {info.Source}, played only inside longer playlists " +
+                             $"({string.Join(", ", containing.Select(p => p.Key))}), so it can't be checked on its own";
+                problems.Add($"title {title.Number}: {title.Note}");
+                return;
+            }
+            checkedAgainst = $"its clip in {own.Key}";
         }
 
         title.DiscPlaylist = own.Key;
-        var length = own.Value.Length.TotalSeconds;
+        var length = own.Value.Clips.Count == 1
+            ? own.Value.Length.TotalSeconds
+            : own.Value.MainClip()!.Value.Length.TotalSeconds;
         title.Verified = Math.Abs(info.Seconds - length) < 1;
-        log.WriteLine($"title {title.Number} {info.Source}: runtime {info.Seconds} s, {own.Key} {length:0.00} s" +
+        log.WriteLine($"title {title.Number} {info.Source}: runtime {info.Seconds} s, {checkedAgainst} {length:0.00} s" +
                       (title.Verified ? "" : " - MISMATCH"));
         if (!title.Verified)
-            title.Note = $"runtime mismatch: {own.Key} runs {length:0.00} s, MakeMKV says {info.Seconds} s";
+            title.Note = $"runtime mismatch: {checkedAgainst} runs {length:0.00} s, MakeMKV says {info.Seconds} s";
     }
 
     // What every row adds to its title, on either kind of disc.
-    private static void Fill(TitleRecord title, InfoTitle info)
+    public static void Fill(TitleRecord title, InfoTitle info)
     {
         title.MakeMkvTitle = info.Row;
         title.Playlist     = info.Source.Length > 0 ? info.Source : null;
@@ -457,6 +559,7 @@ public static class MakeMkvInfo
         title.SourceBytes  = info.SourceBytes;
         title.Segments     = info.Segments;
         title.RipName      = info.RipName;
+        title.VideoSize    = info.VideoSize.Length > 0 ? info.VideoSize : null;
     }
 
     private static string Get(Dictionary<int, string> values, int id) =>

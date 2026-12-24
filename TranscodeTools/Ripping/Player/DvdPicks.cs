@@ -39,6 +39,12 @@
 // is still skipped, but left out of what was played, so the pick stays
 // the one title the user chose. A short title ahead of the pick (under
 // MinPlayedLength, never in what was played) doesn't count.
+//
+// Which chapter the disc started the title on is kept with the pick
+// (Andy, 2026-12-23): a title can hold a video per chapter, each with its
+// own menu button (DvdParts). It is VLC's last chapter before the skip,
+// which moves the chapter itself: on Weird_Al_Yankovic's title 3, started
+// on chapter 1, the skip made it 2.
 // ============================================================
 
 using LibVLCSharp.Shared;
@@ -62,6 +68,7 @@ internal sealed class DvdPicks : IDiscPicks
     private bool _enterPressed;  // Enter pressed since the disc was last back on the menu
     private bool _titleChosen;   // the current title started while _enterPressed was set
     private bool _titleFollows;  // the current title started after the pick already had a played title
+    private int? _chapter;       // the current title's chapter, from 1, as VLC last reported it
     private long _length;        // the current title's length, once read
     private bool _jumped;        // the jump was sent for the current title
     private DateTime _jumpSent;  // when it was sent
@@ -88,6 +95,7 @@ internal sealed class DvdPicks : IDiscPicks
             _send(MessageLevel.Info, $"title {_currentTitle} ended {(DateTime.Now - _jumpSent).TotalSeconds:0.0} s after the jump");
         _currentTitle = title;
         _titleStarted = DateTime.Now;
+        _chapter = null;
         _skipDone = false;
         _lengthWaitLogged = false;
         _jumped = false;
@@ -115,6 +123,12 @@ internal sealed class DvdPicks : IDiscPicks
                 : $"title {title} started");
     }
 
+    // VLC counts chapters from 0. It sends -1 for none.
+    public void OnChapter(int chapter)
+    {
+        if (chapter >= 0) _chapter = chapter + 1;
+    }
+
     public void OnTimeTick()
     {
         if (_currentTitle == 0 || !_titleChosen) return;
@@ -137,10 +151,11 @@ internal sealed class DvdPicks : IDiscPicks
         }
 
         _skipDone = true;
-        _send(MessageLevel.Info, $"title {_currentTitle} length {TimeSpan.FromMilliseconds(length):hh\\:mm\\:ss}");
+        _send(MessageLevel.Info, $"title {_currentTitle} length {TimeSpan.FromMilliseconds(length):hh\\:mm\\:ss}, " +
+                                 (_chapter is int chapter ? $"started on chapter {chapter}" : "VLC reported no chapter"));
 
         if (length >= MinPlayedLength && !_titleFollows)
-            _played.Add(new PlayedTitle(_currentTitle, TimeSpan.FromMilliseconds(length), ""));
+            _played.Add(new PlayedTitle(_currentTitle, TimeSpan.FromMilliseconds(length), "", _chapter));
 
         if (length <= JumpBeforeEnd)
         {

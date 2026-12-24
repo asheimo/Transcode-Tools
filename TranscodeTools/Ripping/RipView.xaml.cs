@@ -75,6 +75,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -794,8 +795,6 @@ public partial class RipView : UserControl
         }
         if (job.IsPlaying || job.IsStarting)
         {
-            // A Load Disc still on its way to the player opens nothing.
-            ++_playTicket;
             job.IsStarting = false;
             ClearTitles(SelectDiscText);   // also stops the player
             JobList.SelectedItem = null;
@@ -1024,11 +1023,12 @@ public partial class RipView : UserControl
                 BluRay     = Directory.Exists(backup),
                 CreatedUtc = DateTime.UtcNow,
             };
+            var dvdCells = new Dictionary<int, IReadOnlyList<IfoCell>>();
             if (!record.BluRay)
-                record.Titles = await ReadDvdTitlesAsync(job, backup);
+                (record.Titles, dvdCells) = await ReadDvdTitlesAsync(job, backup);
 
             job.Status = "running MakeMKV info";
-            await Task.Run(() => MakeMkvInfo.RunAsync(makeMkv, mkvMerge, backup, log, record, progress, job.Token));
+            await Task.Run(() => MakeMkvInfo.RunAsync(makeMkv, mkvMerge, backup, log, record, dvdCells, progress, job.Token));
             await Task.Run(() => DiscStore.Save(job.BackupFolder, record));
 
             job.Step = NextStep(record);
@@ -1097,7 +1097,7 @@ public partial class RipView : UserControl
 
     // Mounts the DVD's ISO, reads its title table, and unmounts it again
     // before returning, so nothing after this holds the mount.
-    private async Task<List<TitleRecord>> ReadDvdTitlesAsync(RipJob job, string isoPath)
+    private async Task<DiscTitles.DvdTitles> ReadDvdTitlesAsync(RipJob job, string isoPath)
     {
         IsoMount? mount = null;
         try
@@ -1522,7 +1522,7 @@ public partial class RipView : UserControl
         {
             var notMain = disc.Titles
                 .Where(t => TitleType.SuffixOf(t.Name) != null || TitleNaming.EditionOf(t.Name) != null)
-                .Select(t => t.Number.ToString())
+                .Select(t => t.Label)
                 .ToList();
             if (notMain.Count > 0)
             {
@@ -1904,7 +1904,7 @@ public partial class RipView : UserControl
 
         var typed = TitleNaming.TypedEpisodes(
             changed.Where(r => r.Type is { IsEpisode: true })
-                   .Select(r => (r.Title.Number, TitleNaming.ParseEpisode(r.Name)!)),
+                   .Select(r => (r.Number, TitleNaming.ParseEpisode(r.Name)!)),
             identity.Episodes);
         var message = (changed.Count > 0 ? $"Save {Count(changed.Count, "name")}?"
                        : clearing.Count > 0 ? "Clear the names?"
@@ -2011,7 +2011,7 @@ public partial class RipView : UserControl
         if (fixes.Count == 0) return true;
 
         var ticked = EpisodeFixDialog.Show(Window.GetWindow(this),
-            fixes.Select(f => new EpisodeFixDialog.Item(f.Row.Title.Number, f.Row.Name, TitleNaming.EpisodeLabel(f.Suggested))).ToList());
+            fixes.Select(f => new EpisodeFixDialog.Item(f.Row.Number, f.Row.Name, TitleNaming.EpisodeLabel(f.Suggested))).ToList());
         if (ticked == null) return false;
 
         for (int i = 0; i < fixes.Count; i++)
@@ -2080,6 +2080,14 @@ public partial class RipView : UserControl
     // Queued and the rip starts by itself when a disc ahead finishes
     // (RipQueue, Andy 2026-12-01). Cancel on a queued disc takes it out of
     // line with nothing ripped; the status line says so.
+    // The file a title becomes, as far as it is known before the rip: a
+    // labelled title's label from MakeMKV's video size for it (TitleRecord.
+    // VideoSize), which a record from before 2026-12-22 lacks; null then.
+    private static string? ExpectedFile(RipItem item) =>
+        !item.Labelled ? item.Target
+        : ResolutionLabel.For(item.Title.VideoSize ?? "") is { Length: > 0 } label ? TitleNaming.WithLabel(item.Target, label)
+        : null;
+
     private async void RipDisc_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedDisc is not { } disc) return;
@@ -2103,13 +2111,14 @@ public partial class RipView : UserControl
             return;
         }
 
-        var toRip = TitleNaming.NamedNotRipped(disc).OrderBy(t => t.Number).ToList();
+        var toRip = TitleNaming.NamedNotRipped(disc).OrderBy(t => t.Number).ThenBy(t => t.Part).ToList();
 
         // Checked before any other setting is read: the box can open
         // Preferences, where the move to Completed\ can be changed. Marking a
         // disc with nothing left to rip needs no MakeMKV.
-        if (toRip.Count > 0 && !ToolsReady("Rip Disc", Tool.MakeMkv)) return;
-        var makeMkv = AppSettings.Instance.MakeMKV_Path;
+        if (toRip.Count > 0 && !ToolsReady("Rip Disc", Tool.MakeMkv, Tool.MkvMerge)) return;
+        var makeMkv  = AppSettings.Instance.MakeMKV_Path;
+        var mkvMerge = AppSettings.Instance.MKVMerge_Path;
         var moveIso = !AppSettings.Instance.DisableMoveCompleted &&
                       DiscStore.BackupExists(DiscStore.IsoPath(_backupFolder, disc.Name));
 
@@ -2156,7 +2165,7 @@ public partial class RipView : UserControl
         {
             var tvExtras = disc.Kind == MediaKind.Tv && BaseNameOf(disc).Length > 0;
             ShowMessage(
-                $"Titles {string.Join(", ", noFolder.Select(t => t.Number))} have no folder to rip into. " +
+                $"Titles {string.Join(", ", noFolder.Select(t => t.Label))} have no folder to rip into. " +
                 (tvExtras
                     ? "A TV disc's extras go in its season's folder: Find the show again to choose the season, and Apply."
                     : "Type the name above the title list, or Find it, and Apply."),
@@ -2165,27 +2174,40 @@ public partial class RipView : UserControl
         }
 
         var items = toRip
-            .Select(t => new RipItem(t, Path.Combine(output, TitleNaming.TargetFolder(t, disc), t.Name + ".mkv")))
+            .Select(t => new RipItem(t, Path.Combine(output, TitleNaming.TargetFolder(t, disc), t.Name + ".mkv"),
+                                     TitleNaming.IsLabelled(t, disc), null))
             .ToList();
 
-        // Listed as Remux and Transcode list theirs (FileListing), each by its
-        // folder under the Output folder and its file name.
-        var existing = items.Where(i => File.Exists(i.Target))
-                            .Select(i => (Path.GetRelativePath(output, Path.GetDirectoryName(i.Target)!),
-                                          Path.GetFileName(i.Target)))
+        // Every title but an extra is asked about here when its file is
+        // already there; an extra keeps the better copy when it is put in
+        // place (MakeMkvRip, Andy 2026-12-22). A labelled title's file is
+        // known here from MakeMKV's video size for it; on a record from
+        // before that was kept it isn't, and a file found there once it is
+        // ripped is kept (MakeMkvRip). Listed as Remux and Transcode list
+        // theirs (FileListing), each by its folder under the Output folder
+        // and its file name.
+        var asked = items
+            .Where(i => TitleType.SuffixOf(i.Title.Name) == null)
+            .Select(i => (Item: i, Expected: ExpectedFile(i)))
+            .Where(x => x.Expected != null && File.Exists(x.Expected))
+            .ToList();
+        var existing = asked.Select(x => (Path.GetRelativePath(output, Path.GetDirectoryName(x.Expected!)!),
+                                          Path.GetFileName(x.Expected!)))
                             .ToList();
         if (existing.Count > 0 &&
             !Confirm((existing.Count == 1 ? "1 file already exists." : $"{existing.Count} files already exist.") +
                      $" Overwrite?\n\n{FileListing.Lines(existing)}",
                      "Rip Disc", "Continue", cancelIsDefault: true))
             return;
+        var confirmed = asked.ToDictionary(x => x.Item.Title.Label, x => x.Expected);
+        items = items.Select(i => i with { Confirmed = confirmed.GetValueOrDefault(i.Title.Label) }).ToList();
 
         var folders = items.Select(i => Path.GetDirectoryName(i.Target)!)
                            .Distinct(StringComparer.OrdinalIgnoreCase)
                            .ToList();
         var unmatched = UnmatchedMovies(disc, toRip);
         var typed = TitleNaming.TypedEpisodes(
-            toRip.Where(t => t.Episode != null).Select(t => (t.Number, t.Episode!)), disc.Episodes);
+            toRip.Where(t => t.Episode != null).Select(t => (t.Label, t.Episode!)), disc.Episodes);
         var question = $"Rip {Count(items.Count, "title")} into:\n{string.Join("\n", folders)}\n\n" +
                        $"and mark {disc.Name} complete?" +
                        (moveIso ? " Its ISO will be moved to Completed." : "") +
@@ -2253,7 +2275,7 @@ public partial class RipView : UserControl
         job.Status = $"(1/{items.Count}) opening";
         try
         {
-            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, disc, backup, output, log, items,
+            await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, mkvMerge, disc, backup, output, log, items,
                 progress, TitleDone, job.Token));
         }
         catch (OperationCanceledException)
@@ -2326,7 +2348,7 @@ public partial class RipView : UserControl
 
     private static List<string> UnmatchedMovies(DiscRecord disc, IEnumerable<TitleRecord> toRip) =>
         disc.MultipleTitles
-            ? toRip.Where(t => t.Match == null).Select(t => $"  title {t.Number}  {t.Name}").ToList()
+            ? toRip.Where(t => t.Match == null).Select(t => $"  title {t.Label}  {t.Name}").ToList()
             : disc.Match == null ? new List<string> { $"  {disc.DisplayName ?? disc.Name}" } : new List<string>();
 
     // Marks the disc complete. Its backup moves from ISO\ to Completed\
@@ -2481,8 +2503,8 @@ public partial class RipView : UserControl
     // so in the player panel.
     private async Task PlayDiscAsync(RipJob job)
     {
-        var ticket = ++_playTicket;
         ClosePlayer();
+        var ticket = ++_playTicket;
 
         var disc = _records.FirstOrDefault(d => d.Name.Equals(job.Disc, StringComparison.OrdinalIgnoreCase));
         if (disc == null) return;
@@ -2556,6 +2578,7 @@ public partial class RipView : UserControl
         player.Failed       += PlayerFailed;
         player.TitlesListed += OnPlayerStarted;
         player.JavaMissing  += OnJavaMissing;
+        player.ProgramFailed += OnDiscProgramFailed;
         PlayerVideo.MediaPlayer = player.MediaPlayer;
         return player;
     }
@@ -2587,12 +2610,40 @@ public partial class RipView : UserControl
         });
     }
 
+    // The disc's own program failed and the player sent it to its menu, or couldn't (Andy, 2026-12-22:
+    // a box, as this is more serious than the failures the rows show: the player stops responding with
+    // nothing on screen saying why). The box comes after the event, as JavaMissing's does.
+    private void OnDiscProgramFailed(ProgramFailure outcome, string detail)
+    {
+        var ticket = _playTicket;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (ticket != _playTicket || _playerJob is not { } job) return;
+            var what = outcome switch
+            {
+                ProgramFailure.Returned    => "so the app sent the disc back to its main menu.",
+                ProgramFailure.MenuBlocked => "and the app asked the disc to go back to its main menu, but the disc blocked that. Stop the disc and load it again.",
+                _                          => "again after being sent back to its menu, so it was not sent again. Stop the disc and load it again.",
+            };
+            var logs = !RipLog.Enabled
+                ? "Write Log Files is off, so nothing was logged."
+                : $"Details are in player.log{(_playerLog is { Verbose: true } ? " and bd_debug.log (written when the disc is closed)" : "")} in {RipLog.Folder(job.BackupFolder, job.Disc)}.";
+            ShowMessage($"The disc's own program failed (an application exception), {what}" +
+                        (detail.Length > 0 ? $"\n\n{detail}" : "") + $"\n\n{logs}",
+                        "Player", DialogIcon.Warning);
+        });
+    }
+
     // Stops the disc and empties the panel. Safe with nothing playing. The
     // panel empties at once; VLC finishes stopping in _playerClosing.
     // With verbose logging, libbluray's lines for the disc are copied into
     // its bd_debug.log once VLC has stopped.
+    // A Load Disc still waiting for the disc before to stop opens nothing
+    // once the player is closed: the close moves the ticket on, whatever
+    // closed it (Cancel, Rip Disc, a mode switch).
     private void ClosePlayer()
     {
+        ++_playTicket;
         if (_playerDisc != null) WritePlayerLog("closed");
         var bdLogTo = _playerJob is { } playing && _playerLog is { Verbose: true }
             ? (playing.BackupFolder, playing.Disc)
@@ -2786,9 +2837,9 @@ public partial class RipView : UserControl
         else
         {
             lines = result.Played
-                .Select(p => $"Title {p.Number}  {p.Length:hh\\:mm\\:ss}  \u2192  {Describe(disc, p.Number)}")
+                .Select(p => DescribePlayed(disc, p))
                 .ToList();
-            matches = result.Played.Count == 1 && RowTitle(disc, result.Played[0].Number) is { } only
+            matches = result.Played.Count == 1 && RowTitle(disc, result.Played[0]) is { } only
                 ? new List<TitleRecord> { only }
                 : new List<TitleRecord>();
         }
@@ -2845,14 +2896,36 @@ public partial class RipView : UserControl
         disc.Titles.FirstOrDefault(t => string.Equals(t.Playlist, playlist + ".mpls", StringComparison.OrdinalIgnoreCase)) ??
         disc.Titles.FirstOrDefault(t => string.Equals(t.DiscPlaylist, playlist + ".mpls", StringComparison.OrdinalIgnoreCase));
 
-    // The title whose row a DVD title number lands on: its own, or the kept
-    // title's for a copy MakeMKV skipped. Null when it has no row.
-    private static TitleRecord? RowTitle(DiscRecord disc, int number)
+    // The title whose row a played DVD title lands on: its own, or the kept
+    // title's for a copy MakeMKV skipped; for a title listed in parts
+    // (DvdParts), the part holding the chapter the disc started it on. Null
+    // when it has no row, or the part isn't known.
+    private static TitleRecord? RowTitle(DiscRecord disc, PlayedTitle played)
     {
-        var title = disc.Titles.FirstOrDefault(t => t.Number == number);
-        if (title?.SameAs is int kept)
-            title = disc.Titles.FirstOrDefault(t => t.Number == kept);
-        return title is { RipName: not null } ? title : null;
+        var number = disc.Titles.FirstOrDefault(t => t.Number == played.Number)?.SameAs ?? played.Number;
+        return disc.Titles.FirstOrDefault(t =>
+            t.Number == number && t.RipName != null &&
+            (t.Part == 0 || (played.Chapter is int chapter && t.PartChapters.Contains(chapter))));
+    }
+
+    // A played DVD title's line in the Played box. One listed in parts reads
+    // as the part played, with that part's length; when the part isn't known,
+    // the line says so and gives them all, for the user to choose.
+    private static string DescribePlayed(DiscRecord disc, PlayedTitle played)
+    {
+        const string arrow = "\u2192";
+        if (RowTitle(disc, played) is { Part: > 0 } part)
+            return $"Title {part.Label}  {TimeSpan.FromSeconds(part.Seconds):hh\\:mm\\:ss}  {arrow}  " +
+                   (part.Name.Length > 0 ? $"\"{part.Name}\"" : part.IsLeftOut ? "not named yet" : part.RipName);
+
+        var line  = $"Title {played.Number}  {played.Length:hh\\:mm\\:ss}  {arrow}  ";
+        var parts = disc.Titles.Where(t => t.Number == played.Number && t.Part > 0).OrderBy(t => t.Part).ToList();
+        return parts.Count == 0
+            ? line + Describe(disc, played.Number)
+            : line + (played.Chapter is int chapter
+                        ? $"started on chapter {chapter}, which is in none of its parts: "
+                        : "the disc didn't say which of its parts started: ") +
+              string.Join(", ", parts.Select(p => $"{p.Label} ({p.Duration})"));
     }
 
     // A DVD title number as the record has it: its name or MakeMKV's name,
@@ -3108,20 +3181,45 @@ internal static class OpticalDrive
 // Sizes the windows VLC puts inside the player's panel window to fill it.
 // VLC lays out its video inside its own window whenever that window is
 // resized, so sizing it is enough.
+//
+// Also tells when VLC opens a top-level window for a picture (WatchStray),
+// hides and shows it (Hide, Show), and tells whether VLC still has a window
+// in the panel (HasVlcWindow), for DiscPlayer's restart into the player
+// (group AO). Never moves or sizes VLC's own window: moving it into the
+// panel was tried and fails, since VLC keeps sizing it as a framed window
+// and it grows without end (2026-12-22, 12:36).
 internal static class VideoWindow
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
 
     private delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+    private delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
 
     private const uint SwpNoZOrder   = 0x0004;
     private const uint SwpNoActivate = 0x0010;
+    private const int  GwlStyle      = -16;
+    private const long WsChild       = 0x40000000;
+    private const uint EventObjectShow      = 0x8002;
+    private const uint WinEventOutOfContext = 0;
+    private const int  ObjIdWindow          = 0;
+    private const int  SwHide               = 0;
+    private const int  SwShowNoActivate     = 4;
+
+    // VLC's video windows: "VLC video main <number>" holds "VLC video output <number>", the same
+    // class embedded or top-level (measured 2026-12-22).
+    private const string VlcClass     = "VLC";
+    private const string VlcMainClass = "VLC video main ";
 
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module, WinEventProc proc, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
 
     // `panel` is the window handle VLC was given. Only its direct children
     // are sized; VLC places the windows inside those itself.
@@ -3138,5 +3236,61 @@ internal static class VideoWindow
 
         foreach (var child in children)
             SetWindowPos(child, IntPtr.Zero, 0, 0, client.Right, client.Bottom, SwpNoZOrder | SwpNoActivate);
+    }
+
+    // Whether VLC has a window anywhere inside `panel`.
+    public static bool HasVlcWindow(IntPtr panel)
+    {
+        if (panel == IntPtr.Zero) return false;
+        var found = false;
+        EnumChildWindows(panel, (hwnd, _) =>
+        {
+            found = ClassOf(hwnd).StartsWith(VlcClass, StringComparison.Ordinal);
+            return !found;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    // For as long as the returned object lives, `found` is called with each top-level video window
+    // VLC shows in this process. Create and dispose it on the UI thread: Windows hands the events to
+    // the thread that asked for them, so `found` runs there too.
+    public static IDisposable WatchStray(Action<IntPtr> found) => new StrayWatch(found);
+
+    // Hide and show a window VLC made. Async: the request goes to the window's own thread (VLC's)
+    // and the caller doesn't wait on it, as Stop doesn't run on the UI thread (DiscPlayer.CloseAsync).
+    public static void Hide(IntPtr window) => ShowWindowAsync(window, SwHide);
+    public static void Show(IntPtr window) => ShowWindowAsync(window, SwShowNoActivate);
+
+    private static string ClassOf(IntPtr hwnd)
+    {
+        var name = new StringBuilder(256);
+        return GetClassName(hwnd, name, name.Capacity) > 0 ? name.ToString() : "";
+    }
+
+    private sealed class StrayWatch : IDisposable
+    {
+        private readonly Action<IntPtr> _found;
+        private readonly WinEventProc _proc;   // held here so it lives as long as the hook that calls it
+        private readonly IntPtr _hook;
+
+        public StrayWatch(Action<IntPtr> found)
+        {
+            _found = found;
+            _proc  = OnShow;
+            _hook  = SetWinEventHook(EventObjectShow, EventObjectShow, IntPtr.Zero, _proc,
+                                     (uint)Environment.ProcessId, 0, WinEventOutOfContext);
+        }
+
+        private void OnShow(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+        {
+            if (hwnd == IntPtr.Zero || idObject != ObjIdWindow) return;
+            if (((long)GetWindowLongPtr(hwnd, GwlStyle) & WsChild) != 0) return;
+            if (ClassOf(hwnd).StartsWith(VlcMainClass, StringComparison.Ordinal)) _found(hwnd);
+        }
+
+        public void Dispose()
+        {
+            if (_hook != IntPtr.Zero) UnhookWinEvent(_hook);
+        }
     }
 }

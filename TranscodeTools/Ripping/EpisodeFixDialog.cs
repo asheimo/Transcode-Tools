@@ -21,7 +21,7 @@ namespace TranscodeTools;
 internal static class EpisodeFixDialog
 {
     // One line: the title, what was typed, and the suggestion.
-    public sealed record Item(int Number, string Typed, string Suggested);
+    public sealed record Item(string Number, string Typed, string Suggested);
 
     // Which suggestions were ticked, in the items' order; null for Cancel,
     // Esc or closing.

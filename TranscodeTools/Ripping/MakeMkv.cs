@@ -72,7 +72,8 @@ public static class MakeMkv
     // MEASURED 2026-12-20, MARVEL_STUDIOS_THUNDERBOLTS_HD: MakeMKV's
     // java.exe stayed running after its info run, the output never
     // closed, and the info step waited on it for good; ending java.exe let
-    // it go on. After the exit the output gets OutputDrainTime to finish.
+    // it go on. So once makemkvcon has gone, whatever it left running is
+    // ended (ProcessJob), and the output gets OutputDrainTime to finish.
     public static async Task<MakeMkvResult> RunAsync(
         string makeMkvPath,
         IReadOnlyList<string> args,
@@ -145,6 +146,7 @@ public static class MakeMkv
         {
             throw new MakeMkvException($"MakeMKV could not be started from {makeMkvPath}: {ex.Message}");
         }
+        using var job = ProcessJob.Hold(process, log);
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
@@ -161,6 +163,7 @@ public static class MakeMkv
             await exited.Task;
             throw;
         }
+        job.Dispose();
 
         try
         {

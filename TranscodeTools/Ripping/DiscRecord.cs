@@ -169,6 +169,23 @@ public sealed class TitleRecord
     // DVD: the global title number from TT_SRPT, which is the number VLC
     // gives a pick. Blu-ray: MakeMKV's title number plus one.
     public int Number   { get; set; }
+
+    // DVD: a title MakeMKV leaves chapters out of, or lists more than once,
+    // is listed in parts, a record each with the same Number (DvdParts): the
+    // part's number from 1, and the title's chapters in it. 0 and empty for
+    // a whole title.
+    public int       Part         { get; set; }
+    public List<int> PartChapters { get; set; } = new();
+
+    // The number the user sees: "3", or "3.2" for a part.
+    [JsonIgnore]
+    public string Label => Part == 0 ? $"{Number}" : $"{Number}.{Part}";
+
+    // A part MakeMKV doesn't list by itself: ripped by asking it for the
+    // part's chapters (MakeMkvRip).
+    [JsonIgnore]
+    public bool IsLeftOut => Part > 0 && MakeMkvTitle == null;
+
     public int Vts      { get; set; }   // DVD: title set it lives in
     public int VtsTitle { get; set; }   // DVD: title number inside that set
     public int Angles   { get; set; }
@@ -184,7 +201,13 @@ public sealed class TitleRecord
     public int    Seconds      { get; set; }
     public string Segments     { get; set; } = "";  // TINFO field 26, e.g. "1-5,6-9"
     public long   SourceBytes  { get; set; }        // TINFO field 11: title size on the disc
-    public string? RipName     { get; set; }        // TINFO field 27: the name MakeMKV gives this title's rip
+    // TINFO field 27: the name MakeMKV gives this title's rip. A part it
+    // left out has none from it, and "title 3.2" stands in.
+    public string? RipName     { get; set; }
+    // The first video stream's size, SINFO field 19 ("1920x1080"). Rip Disc
+    // checks with it, before ripping, whether a main title's labelled file
+    // is already there; null on a record from before 2026-12-22.
+    public string? VideoSize   { get; set; }
 
     // Blu-ray: some playlist on the disc plays this title, and the playlist
     // made of exactly this title: the one MakeMKV built it from, or for a

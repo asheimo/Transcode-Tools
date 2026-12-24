@@ -22,7 +22,7 @@
 //
 // Start and Stop follow one disc at a time; the reader itself lives
 // as long as the player. libbluray writes one log for the whole app
-// session, cleared before VLC is first used (TurnOnLog), so
+// session, under a name of its own (VlcStart.BdLogPath), so
 // ReadSession hands back the part one disc wrote, for the disc's own
 // bd_debug.log with verbose logging (group M).
 // ============================================================
@@ -43,6 +43,7 @@ internal sealed class BdLogReader : IDisposable
         + @"|PSR7\s+\(PLAYITEM\) 0x[0-9a-fA-F]+ -> 0x(?<item>[0-9a-fA-F]+)"
         + @"|(?<ended>End of title)|(?<closed>close playlist)"
         + @"|(?<nojava>BD-J check: Failed to load JVM library)"
+        + @"|(?<appfail>\] Application exception)[^\r\n]*(?:\r?\n(?<appdetail>[^\r\n]*))?"
         + @"|(?<position>Seek to \d+|PlayMark \d+ reached)",
         RegexOptions.Compiled);
 
@@ -67,6 +68,10 @@ internal sealed class BdLogReader : IDisposable
     // for Java only on a disc that needs it (measured on six discs), and can
     // log the failure more than once; raised once a disc.
     public event Action? JavaMissing;
+    // The disc's Java program threw an exception it didn't catch ("[n] Application exception", then the
+    // exception on the next line, passed on when it was read with it). Seen on BLUESBROTHERS_UPK1
+    // (2026-12-22) at the end of the movie: the program died and the disc never went back to its menu.
+    public event Action<string>? ApplicationException;
     public event Action<Exception>? Failed;
 
     public BdLogReader(string path, Action<MessageLevel, string> send)
@@ -75,13 +80,10 @@ internal sealed class BdLogReader : IDisposable
         _send = send;
     }
 
-    // Has libbluray write its log to `path`, cleared of the last session's.
-    // Once per app session, before VLC is first used (VlcStart): a player
-    // made again later (verbose logging switched, RipView.PlayDiscAsync)
-    // must not delete the file libbluray may still hold open.
+    // Has libbluray write its log to `path`. Once per app session, before
+    // VLC is first used (VlcStart): libbluray reads these only as it loads.
     public static void TurnOnLog(string path)
     {
-        File.Delete(path);
         CrtEnvironment.Set("BD_DEBUG_MASK", DebugMask);
         CrtEnvironment.Set("BD_DEBUG_FILE", path);
     }
@@ -195,6 +197,8 @@ internal sealed class BdLogReader : IDisposable
                 PlaylistEnded?.Invoke(false);
             else if (match.Groups["nojava"].Success)
                 ReportJavaMissing();
+            else if (match.Groups["appfail"].Success)
+                ApplicationException?.Invoke(match.Groups["appdetail"].Value.Trim());
             else
                 PlayPosition?.Invoke();
         }

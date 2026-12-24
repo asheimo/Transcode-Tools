@@ -33,6 +33,7 @@ internal sealed class BluRayPicks : IDiscPicks
     private readonly BdLogReader _bdLog;
     private readonly Dictionary<string, MplsPlaylist> _playlistInfo = new(); // every .mpls, decoded at Open
     private readonly IReadOnlySet<string> _checkedPlaylists; // the record's titles that passed the info check
+    private readonly Dictionary<string, string> _clipMatches = new(); // playlist -> the checked one-clip playlist it plays (MatchClipPlaylists)
     private readonly List<PlaylistEvent> _playlists = new();
     private int _currentTitle;
     private string? _currentPlaylist;
@@ -69,6 +70,7 @@ internal sealed class BluRayPicks : IDiscPicks
         _topMenu = topMenu;
         _bdLog = bdLog;
         DecodePlaylists(discPath);
+        MatchClipPlaylists();
         _bdLog.PlaylistSelected += OnPlaylist;
         _bdLog.MenuCallMasked += OnMenuCallMasked;
         _bdLog.PlayItemChanged += OnPlayItem;
@@ -159,6 +161,11 @@ internal sealed class BluRayPicks : IDiscPicks
         BackOnMenu?.Invoke(new PickResult(DiscType.BluRay, played, pick, start, playlists));
     }
 
+    // A Blu-ray pick is told apart by its playlist, not its chapter
+    public void OnChapter(int chapter)
+    {
+    }
+
     // Blu-ray skips per playlist (OnPlayPosition / SkipAfterEnter), not on time
     public void OnTimeTick()
     {
@@ -202,6 +209,40 @@ internal sealed class BluRayPicks : IDiscPicks
         }
         var content = _playlistInfo.Values.Count(p => !p.BlocksTimeSearch);
         _send(MessageLevel.Info, $"decoded {_playlistInfo.Count} playlists, {content} content (time search allowed), {rejected} rejected");
+    }
+
+    // A playlist the disc plays that is essentially one checked title's clip (Andy, 2026-12-22, rule (a)).
+    // On 101_DALMATIANS_DE the first bonus feature plays from 00200 (clip 00301, 106.1 s, then clip
+    // 00007, 0.3 s), which MakeMKV doesn't list; it lists the clip as a title and the info check checks
+    // it against 00404, which plays clip 00301 alone. So 00200 wasn't a checked title and played through.
+    // A playlist counts as a checked one-clip playlist when that clip is its main clip
+    // (MplsPlaylist.MainClip: played once, its longest item, at least 95% of its length), and it plays
+    // the same part of the clip (its length within ClipPartTolerance): 101_DALMATIANS_DE's 00211-00216 each play a 3-8 min
+    // part of clip 00305, which 00210 plays whole (2,035 s), and are not 00210. Measured 2026-12-22 over
+    // the 21 Blu-ray backups: of the playlists the clip share passes, the rest of each is 0.2-7 s; the
+    // next are features after a lead-in of 18 s or more (101_DALMATIANS_DE 00271/00274/00278,
+    // HOWARDTHEDUCK 00306), left out, so those still play through; below them, menu loops and Play Alls.
+    // With the part check three playlists match on those discs: 101_DALMATIANS_DE 00200 (as 00404) and
+    // 00011 (as 00006, the clip after the language pick), JUNGLE_BOOK_DIAMOND_EDITION 00011 (as 00005).
+    private static readonly TimeSpan ClipPartTolerance = TimeSpan.FromSeconds(0.1);
+
+    private void MatchClipPlaylists()
+    {
+        var byClip = new Dictionary<string, (string Playlist, TimeSpan Length)>();
+        foreach (var playlist in _checkedPlaylists.OrderBy(p => p, StringComparer.Ordinal))
+            if (_playlistInfo.TryGetValue(playlist, out var one) && one.Clips.Count == 1)
+                byClip.TryAdd(one.Clips[0], (playlist, one.ClipLengths[0]));
+
+        foreach (var (playlist, info) in _playlistInfo.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            if (_checkedPlaylists.Contains(playlist) || info.Clips.Count < 2) continue;
+            if (info.MainClip() is not { } main || !byClip.TryGetValue(main.Clip, out var match)) continue;
+            if ((main.Length - match.Length).Duration() > ClipPartTolerance) continue;
+
+            _clipMatches[playlist] = match.Playlist;
+            _send(MessageLevel.Info,
+                $"playlist {playlist} plays {match.Playlist}'s clip {main.Clip} ({main.Length.TotalSeconds:0.0} of {info.Length.TotalSeconds:0.0} s): counts as {match.Playlist}");
+        }
     }
 
     // A playlist that ended is no longer watched: libbluray resets PSR7 to 0 when the next opens, and
@@ -329,8 +370,16 @@ internal sealed class BluRayPicks : IDiscPicks
     // be an intro is skipped too, which is what happens to intros anyway. The pick is reported when the
     // disc is back on a menu; a content playlist (time search allowed) after it takes the pick as before. Checked against every
     // Blu-ray pick in the logs (29, SPYxFAMILY, Picard, Thunderbolts): none changes.
+    // A playlist that is essentially a checked title's clip counts too (MatchClipPlaylists).
+    // Nothing is held while start-up still asks for the top menu (Andy, 2026-12-22): on G51_61173 the
+    // Enter on its language screen (00030) was followed by 00006, a 13 s clip that is a checked title,
+    // which was held and reported as a pick when the main menu came up. Measured over every player.log:
+    // the only held picks reported while start-up was still asking were those two, of G51's 00006; the
+    // other 43 came after start-up had ended. 101_DALMATIANS_DE's and JUNGLE_BOOK's 00011 are no longer
+    // held (or skipped) at start-up either, so they play their 13 s and 24 s again (Andy accepted).
     private bool IsHeldPickCandidate(string playlist, MplsPlaylist info) =>
-        _checkedPlaylists.Contains(playlist) && playlist != _enterPlaylist &&
+        !_startMenuPending &&
+        (_checkedPlaylists.Contains(playlist) || _clipMatches.ContainsKey(playlist)) && playlist != _enterPlaylist &&
         !_loops.Contains(playlist) && !info.HasMenuGraphics;
 
     private void HoldPick(string playlist, MplsPlaylist info)
@@ -342,21 +391,29 @@ internal sealed class BluRayPicks : IDiscPicks
         }
         _heldPick = playlist;
         _heldTitle = _currentTitle;
+        var asMatch = _clipMatches.TryGetValue(playlist, out var match) ? $" (as {match})" : "";
         _send(MessageLevel.Info,
-            $"playlist {playlist} blocks time search but is a checked title: held as the pick (title {_currentTitle})");
+            $"playlist {playlist} blocks time search but is a checked title: held as the pick{asMatch} (title {_currentTitle})");
         SkipNonContent(playlist, "held pick", "held as the pick");
     }
 
     // A held pick is reported when a menu plays: the playlist the Enter was pressed on, one seen to
-    // loop, or one with menu graphics.
+    // loop, or one with menu graphics. A playlist that allows time search is content, never a menu,
+    // and takes the pick from the held one (SkipAfterEnter): G51_61173's movie 00002 has menu graphics
+    // (its pop-up menu), so the held 23 s clip before it (00029) was reported as the pick and the movie
+    // played on (2026-12-22). Measured over every player.log: the only held picks reported on a
+    // content playlist were those three, all 00029 on 00002. One held as a checked playlist's clip is matched to that
+    // playlist, so the Played box finds its title (RipView.TitleForPlaylist).
     private void HeldPickBackOnMenu(string playlist)
     {
         if (_heldPick is not { } held || _pickPlaylist is not null) return;
+        if (_playlistInfo.TryGetValue(playlist, out var played) && !played.BlocksTimeSearch) return;
         if (playlist != _enterPlaylist && !_loops.Contains(playlist) &&
             !(_playlistInfo.TryGetValue(playlist, out var info) && info.HasMenuGraphics))
             return;
+        var matched = _clipMatches.GetValueOrDefault(held, held);
         var start = new PickStart(0, _playlistInfo[held].Clips[0],
-            new[] { new PickCandidate(held, _playlistInfo[held].Length) });
+            new[] { new PickCandidate(matched, _playlistInfo[matched].Length) });
         ReportPick(held, _heldTitle, start);
     }
 

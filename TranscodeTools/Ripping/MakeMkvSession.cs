@@ -21,6 +21,13 @@
 // same one for a save that was cancelled (measured 2026-12-15), so the
 // messages decide.
 //
+// A DVD can also be opened in manual mode, for chapters MakeMKV leaves out
+// of a title by itself (DvdParts): it then asks which titles to open and is
+// given a "title selection string" (www.makemkv.com/manualdvd), a token for
+// each: "3:2" is chapter 2 of title 3. It lists one title per token, in
+// their order. The question and its answers are MakeMKV's own window's
+// (mainwnd.cpp and apdefs.h in its open-source part).
+//
 // Everything here blocks its thread until MakeMKV is done, so it runs on
 // a worker thread (RipView starts MakeMkvRip on one). Cancelling the token
 // ends makemkvcon and throws OperationCanceledException.
@@ -35,7 +42,10 @@ internal sealed class MakeMkvSession : IDisposable
 {
     private const uint MinimumLengthSetting = 1;
     private const uint NoDriveScan          = 1;   // the command line's --noscan
-    private const uint OpenNormally         = 0;   // 1 is manual mode, which asks for the titles to open
+    private const uint OpenNormally         = 0;
+    private const uint OpenManually         = 1;   // asks for the titles to open
+    private const uint WhichTitlesQuestion  = 6220;
+    private const uint AnswerYes            = 0;   // with the text typed
     private const uint SelectedBit          = 1;
     private const uint NoAnswer             = 0xFFFFFFFF;
     private const double BarMaximum         = 65536;
@@ -55,6 +65,7 @@ internal sealed class MakeMkvSession : IDisposable
 
     private readonly MakeMkvLink _link;
     private readonly TextWriter _log;
+    private readonly string? _selection;
     private readonly Dictionary<uint, ulong> _titles = new();
     private readonly List<ulong> _tracks = new();
 
@@ -66,12 +77,14 @@ internal sealed class MakeMkvSession : IDisposable
     private string? _saveError;
 
     // Opens the backup: a DVD's image or a Blu-ray's folder. The title
-    // numbers are the info run's, given the same minimum length. Throws
-    // MakeMkvException when MakeMKV can't be connected to or won't open it.
+    // numbers are the info run's, given the same minimum length. With a
+    // `selection` (a DVD only) it is opened in manual mode, and the titles are
+    // the selection's, from 0. Throws MakeMkvException when MakeMKV can't be
+    // connected to or won't open it.
     public static MakeMkvSession Open(
-        string makeMkvPath, string backupPath, int minimumLength, TextWriter log, CancellationToken token)
+        string makeMkvPath, string backupPath, int minimumLength, string? selection, TextWriter log, CancellationToken token)
     {
-        var session = new MakeMkvSession(MakeMkvLink.Connect(makeMkvPath, token), log);
+        var session = new MakeMkvSession(MakeMkvLink.Connect(makeMkvPath, log, token), selection, log);
         try
         {
             session.OpenBackup(backupPath, (uint)minimumLength);
@@ -84,10 +97,11 @@ internal sealed class MakeMkvSession : IDisposable
         }
     }
 
-    private MakeMkvSession(MakeMkvLink link, TextWriter log)
+    private MakeMkvSession(MakeMkvLink link, string? selection, TextWriter log)
     {
-        _link = link;
-        _log  = log;
+        _link      = link;
+        _selection = selection;
+        _log       = log;
     }
 
     public int TitleCount => _titles.Count;
@@ -143,7 +157,8 @@ internal sealed class MakeMkvSession : IDisposable
         Call(MakeMkvCommand.UpdateAvailableDrives, new[] { NoDriveScan });
         while (_inJob) Idle();
 
-        var opened = RunJob(MakeMkvCommand.OpenFile, new[] { OpenNormally }, path, () => { });
+        var mode   = _selection == null ? OpenNormally : OpenManually;
+        var opened = RunJob(MakeMkvCommand.OpenFile, new[] { mode }, path, () => { });
         if (opened.Args.FirstOrDefault() == 0 || _titles.Count == 0)
             throw new MakeMkvException($"MakeMKV did not open {path}: {_lastMessage}");
 
@@ -257,8 +272,11 @@ internal sealed class MakeMkvSession : IDisposable
             case MakeMkvCommand.Message:
                 TakeInMessage(args[0], callback.Text);
                 return (new uint[] { 0 }, Array.Empty<byte>());
-            // A question MakeMKV's window would put to the user. With no
-            // answer it takes its own default.
+            case MakeMkvCommand.Question when args[0] == WhichTitlesQuestion && _selection != null:
+                _log.WriteLine($"MakeMKV asked which titles to open: {_selection}");
+                return (new[] { AnswerYes }, Encoding.UTF8.GetBytes(_selection + '\0'));
+            // Any other question MakeMKV's window would put to the user. With
+            // no answer it takes its own default.
             case MakeMkvCommand.Question:
                 _log.WriteLine($"MakeMKV asked (code {args[0]}) and was left to its default");
                 return (new[] { NoAnswer }, new byte[] { 0 });

@@ -238,6 +238,48 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AM-T5 | DVD jump: 5 s before the end (experiment) | PASSED | 2026-12-18 |
 | AM-T6 | DVD jump: 3 s before the end (experiment) | PASSED | 2026-12-18 |
 | AM-T7 | DVD jump: a title the disc starts after the pick | PASSED | 2026-12-19 |
+| AN-T1 | Thunderbolts loads | PASSED | 2026-12-20 |
+| AN-T2 | A title that failed the check shows amber | PASSED | 2026-12-20 |
+| AN-T3 | Info finishes with MakeMKV's Java left running | PASSED | 2026-12-20 |
+| AN-T4 | Blu-ray start-up ends at the menu | PASSED | 2026-12-20 |
+| AN-T5 | A Blu-ray extra that blocks time search is picked | PASSED | 2026-12-20 |
+| AN-T6 | A held pick is skipped like every other pick | PASSED | 2026-12-20 |
+| AO-T1 | A popped-out picture comes back by itself | PASSED | 2026-12-22 |
+| AO-T2 | The disc stays where it was | PASSED | 2026-12-22 |
+| AO-T3 | Leaving Remux closes the Play window | PENDING | |
+| AO-T4 | Both players as before | PENDING | |
+| AO-T5 | A picture left in VLC's window is shown again | PENDING | |
+| AP-T1 | 101 Dalmatians' first bonus feature is picked | PASSED | 2026-12-22 |
+| AP-T2 | 101 Dalmatians' start-up after the language pick | PASSED | 2026-12-22 |
+| AP-T3 | Picks as before | PASSED | 2026-12-22 |
+| AQ-T1 | Blues Brothers UHD's movie goes back to the menu by itself | PASSED | 2026-12-22 |
+| AQ-T2 | Other discs as before | PASSED | 2026-12-22 |
+| AQ-T3 | A blocked call, and a second failure | PENDING | |
+| AR-T1 | G51's first load shows no Played box | PASSED | 2026-12-22 |
+| AR-T2 | G51's movie is the pick | PASSED | 2026-12-22 |
+| AR-T3 | Other held picks as before | PASSED | 2026-12-22 |
+| AS-T1 | TOY_STORY_5_DISC2 loads | PASSED | 2026-12-22 |
+| AS-T2 | Other DVDs as before | PASSED | 2026-12-23 |
+| AT-T1 | Blues Brothers UHD's main title is -2160p | PENDING | |
+| AT-T2 | Blues Brothers DOM beside it | PENDING | |
+| AT-T3 | A main title already there is asked about | PASSED | 2026-12-23 |
+| AT-T4 | A TV disc as before | PASSED | 2026-12-23 |
+| AU-T1 | Rip Disc straight after Load Disc | PASSED | 2026-12-23 |
+| AU-T2 | Load and Cancel as before | PASSED | 2026-12-23 |
+| AV-T1 | Picard S2 D3's features checked | PASSED | 2026-12-23 |
+| AV-T2 | Picard S2 D3's feature picks name their titles | PASSED | 2026-12-23 |
+| AV-T3 | Rule (a) as before | PASSED | 2026-12-23 |
+| AW-T1 | Closing the app during an info run | PASSED | 2026-12-23 |
+| AW-T2 | An info run leaves no java.exe | PASSED | 2026-12-23 |
+| AW-T3 | A held Blu-ray log doesn't stop the player | PASSED | 2026-12-23 |
+| AW-T4 | Subtitle Edit stays open | PENDING | |
+| AW-T5 | A rip as before | PASSED | 2026-12-23 |
+| AX-T1 | Weird Al's title 3 listed as 3.1 and 3.2 | PASSED | 2026-12-23 |
+| AX-T2 | Each menu button picks its own part | PASSED | 2026-12-23 |
+| AX-T3 | Both parts rip | PASSED | 2026-12-23 |
+| AX-T4 | Another DVD as before | PASSED | 2026-12-23 |
+| AY-T1 | Looney Tunes discs' info completes | PASSED | 2026-12-23 |
+| AY-T2 | A cartoon picks and rips as before | PENDING | |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2845,6 +2887,419 @@ mkvmerge reports errors for still fails, with mkvmerge's own error text from its
 - **Result:** PASSED 2026-12-20. HD: 01123, 01617, 01618 each held, skipped by itself ("held pick: skipping ... try 1") and
   picked on the return (titles 96, 321, 322); the movie was not picked again in this run (AN-T5 covers it). Picard S1 D2: 3 picks
   (titles 4, 5, 10) and SPYxFAMILY P1 D2: 4 picks (titles 3, 5, 7, 20), all as before, no held lines.
+
+## Group AO — VLC's own video window restarted into the player (Andy 2026-12-22)
+
+101_DALMATIANS_DE (Rip, 2026-12-22): after the language pick the picture opened in a window of its own, "VLC (Direct3D11 output)",
+which X, close and Task Manager can't close; only Stop. MEASURED in vlc.log: at the pick, VLC's Blu-ray code shows a stand-in
+picture ("Start background") that takes the player's window while the disc's video restarts; when the video asks for the window
+the stand-in still has it ("HWND ... is busy"), so VLC gives the video a top-level window. 4 of 7 picks that day; the stand-in
+gone about 1 s later ("Stop background"), the video left in its own window. One player throughout: each Load opens one input,
+after the previous disc had stopped. Moving VLC's window into the player was tried and failed: VLC kept sizing it as a framed
+window and it grew to 65535x65535, black (12:36). Closing it does nothing: VLC ignores the close (12:50). PROBE (a temporary V
+key, 13:06): turning the video track off and on once the stand-in had gone brought the picture back into the player, the disc
+left where it was. Built (Andy, to start with): the Rip player notices a top-level VLC video window, waits up to 5 s for the
+player's window to have no VLC window in it, then turns the video track off and on; at most 3 restarts per Load Disc. The
+first run (13:15) worked, the pop-out on screen for about 1 s; Andy then had VLC's window hidden while it waits, and shown again
+when the picture is left in it. A restart on a still drops the still's frame: black until the next playlist (5 s, 13:15). Rip
+player only: the stand-in comes from VLC's Blu-ray code, and the Play window plays files only. Each mode runs on its own:
+leaving Remux closes the Play window, as leaving Rip already stops the Rip player.
+
+### AO-T1 — A popped-out picture comes back by itself
+- **Description:** the disc that found it. The pop-out may not happen on every load; a load with no pop-out shows only that
+  nothing broke.
+- **Steps:** Close the app, rebuild, run. Load Disc on 101_DALMATIANS_DE and choose the language at its language screen. Stop,
+  then load and choose again, until player.log has "VLC opened its own video window: hidden, waiting for the player's window".
+  Expect: no separate "VLC (Direct3D11 output)" window on screen (at most a flicker); the player black for about 1 s, then
+  black while the start-up still plays (about 5 s), then the disc's next picture in the player; player.log has, after the
+  waiting line, "player's window free after N ms: video restarted (track 4113, restart 1 of 3)". vlc.log shows nothing new
+  from the hide (no window state or resize events at the hiding line's time).
+- **Result:** PASSED 2026-12-22 (Andy accepted the fix). Three races (13:27:01, 13:27:27, 13:28:12), each restarted about
+  1,010 ms after it was seen (restart 1 of 3 each time), the picture back in the player; the window flashed before it was
+  hidden (Known Issues).
+
+### AO-T2 — The disc stays where it was
+- **Description:** the restart rebuilds only the picture; the disc's program is not told.
+- **Steps:** On AO-T1's restart, watch the disc. Expect: it carries on from where it was (it does not go back to the language
+  screen or the intro); player.log shows no title or playlist change caused by the restart. Then pick a title. Expect: picked
+  as before.
+- **Result:** PASSED 2026-12-22. On all three restarts (13:27:01, 13:27:27, 13:28:12) the disc carried on as if the
+  pop-out hadn't happened (Andy); player.log shows no title or playlist change from any restart.
+
+### AO-T5 — A picture left in VLC's window is shown again
+- **Description:** if the player's window stays busy past 5 s, or no video track is playing when it frees, the picture stays
+  in VLC's own window, and the hidden window is shown again, so there is still a picture. Can't be made to happen on demand:
+  checked by reading the code (DiscPlayer.RestartStrayVideoAsync), and passed if it is ever seen.
+- **Steps:** Read RestartStrayVideoAsync. Expect: each path that leaves the picture in VLC's window after hiding it shows the
+  window again and logs "shown again". If player.log ever has "still busy after 5 s" or "nothing restarted", expect the window
+  on screen with its picture.
+- **Result:** PENDING
+
+### AO-T3 — Leaving Remux closes the Play window
+- **Description:** each mode runs on its own (Andy, 2026-12-22).
+- **Steps:** In Remux, select a file and press Play; let it play. Switch to Rip. Expect: the Play window closes. Switch back to
+  Remux and Play the same file. Expect: it opens and plays. Then Play again, switch to Transcode. Expect: the Play window closes.
+- **Result:** PENDING
+
+### AO-T4 — Both players as before
+- **Description:** the Rip player watches for VLC's own window while it runs; nothing else should change.
+- **Steps:** In Remux, Play a file: seek, change audio and subtitle tracks, change the volume, close with Esc. Expect: as before.
+  In Rip, Load Disc on a Blu-ray (BLUES_BROTHERS_DOM) and a DVD; pick a title on each; Stop. Expect: picks as before; any
+  "VLC opened its own video window" line is followed by a restart, as in AO-T1. Close the app with a disc loaded. Expect: it closes as before (I-T1).
+- **Result:** PENDING
+
+## Group AP — A playlist that plays a checked clip title (Andy 2026-12-22)
+
+101_DALMATIANS_DE: the first bonus feature played through unless S was pressed. MEASURED: the menu plays 00200 (clip 00301,
+106.1 s, then clip 00007, 0.3 s); MakeMKV doesn't list 00200, it lists clip 00301 as title 78, which the info check checks against
+00404 (clip 00301 alone). 00200 wasn't a checked title, so it was left to play as non-content. Now a playlist counts as a checked
+one-clip playlist when it plays that clip once, the clip is its longest item, makes up at least 95% of it (Andy chose rule (a)
+over 50%: "not a great choice either way"), and is the same part of the clip (length within 0.1 s; 101_DALMATIANS_DE 00211-00216
+play parts of clip 00305 and must not count as 00210). Over the 21 Blu-ray backups (clip_playlists.py, then the rule run on them)
+three playlists match: 101_DALMATIANS_DE 00200 (as 00404) and 00011 (as 00006), JUNGLE_BOOK_DIAMOND_EDITION 00011 (as 00005). A
+match is held and skipped like any checked title (AN-T5), and its pick reported under the checked playlist. Features after a
+lead-in of 18 s or more (101_DALMATIANS_DE 00271/00274/00278, HOWARDTHEDUCK 00306) still play through.
+
+### AP-T1 — 101 Dalmatians' first bonus feature is picked
+- **Description:** the playlist that found it.
+- **Steps:** Close the app, rebuild, run. Load Disc on 101_DALMATIANS_DE. Expect: player.log has, after "decoded N playlists",
+  "playlist 00200 plays 00404's clip 00301 (106.1 of 106.4 s): counts as 00404", the same for 00011 (as 00006), and no line for
+  00211-00216. Pick the first bonus feature without pressing S. Expect: "playlist 00200 blocks time search but is a checked
+  title: held as the pick (as 00404)", a skip, and on the return to the menu "back on the menu, picked: ... playlist 00200"; the
+  Played box shows playlist 00404 -> title 78 and title 78's row is selected.
+- **Result:** PASSED 2026-12-22. Open logged 00011 (as 00006) and 00200 (as 00404), nothing for 00211-00216; the bonus
+  feature, picked twice (18:56:48, 18:57:26), was held as the pick (as 00404), skipped, and picked on the return; Played box
+  playlist 00404 -> title 78.
+
+### AP-T2 — 101 Dalmatians' start-up after the language pick
+- **Description:** 00011 (13.3 s, after the language pick) now counts as title 52 (00006, unnamed): it is held and skipped.
+- **Steps:** Load Disc on 101_DALMATIANS_DE and choose the language. Expect: "playlist 00011 blocks time search but is a checked
+  title: held as the pick (as 00006)" and a skip, so its 13 s is cut; the disc goes on to its menu as before (00050, 00020). Note
+  what the Played box shows when the menu is reached (title 52, or nothing) for Andy to judge.
+- **Result:** PASSED 2026-12-22. 18:56:16 00011 held (as 00006) and skipped, the next playlist 1.25 s later; Andy saw
+  little but the menu loading (slow on this disc). The Played box showed nothing at the menu: 00020 is not a menu the app
+  knows then (not the Enter's playlist, not yet seen to loop, no menu graphics). Found: 00011 stayed held until the next
+  pick, which replaced it only by being longer (raised with Andy).
+  Superseded by AR (2026-12-22): nothing is held while start-up asks, so 00011 now plays its 13 s again.
+
+### AP-T3 — Picks as before
+- **Description:** only playlists that match a checked clip are affected.
+- **Steps:** Load Disc on MARVEL_STUDIOS_THUNDERBOLTS_HD and play the first three extras. Expect: as AN-T6 (01123 -> title 96,
+  01617 -> 321, 01618 -> 322). Load Disc on BLUES_BROTHERS_DOM and pick the movie. Expect: as before (00800). Neither disc logs a
+  "counts as" line.
+- **Result:** PASSED 2026-12-22 (from the logs, 19:21-19:23). THUNDERBOLTS_HD: 01123 -> title 96, 01617 -> 321, 01618 -> 322,
+  each held and skipped. BLUES_BROTHERS_DOM: the movie picked as 00800 (title 15), "match: 00800 or 00804" as at 10:32 that
+  morning, before this change. No "counts as" line on either disc.
+
+## Group AQ — The disc's own program fails (Andy 2026-12-22)
+
+BLUESBROTHERS_UPK1: after picking the movie the player hung until M. MEASURED in bd_debug.log (19:26): the pick's skip reached
+the end of 00800 ("End of title", END_OF_PLAYLIST,800); the disc's Java program, handling the end of media, threw
+"java.lang.NullPointerException: Cannot read field "width" because "vd" is null" (libbluray's VideoControl.setClipRegion), then
+"Application exception", and did nothing more; vlc.log silent 19:26:14-19:26:31; M at 19:26:34 took the disc to its menu. The
+same at 10:25 that morning, before the day's changes. In the saved bd_debug.logs "Application exception" appears only on this
+disc. Not known: whether the 1 s skip causes it (a skip to 60 s before the end was offered as a probe; not run). Andy: on every
+Application exception the player sends the disc to its top menu, as M does, once per Enter or Load, and shows a box (more
+serious than the failures the rows show: the player stops with nothing on screen saying why). libbluray writes each line of the
+disc's Java output twice, so a second exception line while the first is handled is the same failure.
+
+### AQ-T1 — Blues Brothers UHD's movie goes back to the menu by itself
+- **Description:** the disc that found it.
+- **Steps:** Close the app, rebuild, run. Load Disc on BLUESBROTHERS_UPK1, pick the movie and press nothing. Expect: within about
+  2 s of the skip the disc is on its menu; player.log has "the disc's program failed (Application exception:
+  java.lang.NullPointerException: ...): asking for its top menu", "top menu", "back on the menu, picked: title 1, playlist
+  00800" and "menu call after the program failed: not blocked by the disc"; the Played box (00800 -> title 29) and then one
+  box "The disc's own program failed (an application exception), so the app sent the disc back to its main menu." with the
+  exception and where the logs are.
+- **Result:** PASSED 2026-12-22 (Andy; log 19:47). 19:47:44.137 "the disc's program failed (Application exception:
+  java.lang.NullPointerException: Cannot read field "width" because "vd" is null): asking for its top menu", back on the menu
+  28 ms later (picked: title 1, playlist 00800), 19:47:45.637 "not blocked by the disc"; one failure line for the doubled log.
+
+### AQ-T2 — Other discs as before
+- **Description:** only a failing disc program is acted on.
+- **Steps:** Pick the first three extras on MARVEL_STUDIOS_THUNDERBOLTS_HD, the first bonus feature on 101_DALMATIANS_DE and the
+  movie on BLUES_BROTHERS_DOM. Expect: picks as before (AN-T6, AP-T1, AP-T3), no "program failed" line and no box.
+- **Result:** PASSED 2026-12-22. THUNDERBOLTS_HD 19:48 (01123, 01617, 01618), 101_DALMATIANS_DE 19:49 (00200), BLUES_BROTHERS_DOM
+  19:51 (00800, ambiguous with 00804 as before): picks as before, no "program failed" line, no box.
+
+### AQ-T3 — A blocked call, and a second failure
+- **Description:** if the disc blocks the menu call the box says so and to Stop and load again; a failure after the disc was
+  sent to its menu, before the next Enter, is not sent again and gets one box. Can't be made to happen on demand: checked by
+  reading DiscPlayer.ReturnAfterFailureAsync and RipView.OnDiscProgramFailed, and passed if seen.
+- **Steps:** Read the two methods. Expect: blocked -> "the disc blocked the menu call ..." and the box's Stop-and-load text;
+  repeated -> "failed again ... not sent to its menu again", one box per failure run, none after the first.
+- **Result:** PENDING
+
+## Group AR — Held pick: not during start-up, and content is never a menu (Andy 2026-12-22)
+
+G51_61173 (both also at 10:35 that morning, from the 12-20 held pick, AN): (1) on first load a Played box showed "Playlist
+00006 -> title 4": the Enter on the language screen (00030, menu graphics) was followed by 00006 (13 s, checked title 4), held
+and skipped while start-up still asked for the top menu, then reported when the main menu 00003 (menu graphics) came up. (2) the
+movie returned the wrong title: 00029 (23 s, checked title 28) played first and was held, then the movie 00002 (2:39:57, time
+search allowed) started; it has menu graphics (its pop-up menu), so it was taken as a menu, 00029 was reported (title 28) and the
+movie played on until M. MEASURED over every player.log: of 45 reported held picks, the only ones made while start-up was
+asking were G51's 00006 (2), and the only ones reported on a content playlist were G51's 00029 on 00002 (3). Now nothing is held
+while start-up asks, and a playlist that allows time search is never taken as a menu (it takes the pick, as content always
+has). Andy chose to let 101_DALMATIANS_DE's 00011 play its 13 s again rather than skip it without holding it. A refactor of the
+Blu-ray pick rules is to come last, from a written list of every rule and a replay of the saved logs (Andy, 2026-12-22).
+
+### AR-T1 — G51's first load shows no Played box
+- **Description:** the start-up case.
+- **Steps:** Close the app, rebuild, run. Load Disc on G51_61173 and choose at the language screen. Expect: player.log has no
+  "held as the pick" before "no more asking", and no Played box when the main menu comes up.
+- **Result:** PASSED 2026-12-22. G51 20:04:59: nothing held before "no more asking" (20:05:10), no Played box at the menu.
+
+### AR-T2 — G51's movie is the pick
+- **Description:** the content case.
+- **Steps:** From the main menu pick the movie. Expect: "playlist 00029 ... held as the pick", then on 00002 "playlist 00029 no
+  longer held: 00002 allows time search", "playlist 00002 is the pick", a skip, and back on the menu "picked: ... playlist
+  00002"; the Played box shows 00002 -> title 1 (2:39:57).
+- **Result:** PASSED 2026-12-22. 20:06:45 00029 held, 20:06:48 "no longer held: 00002 allows time search", 00002 the pick;
+  Played box 00002 -> title 1 2:39:57.
+
+### AR-T3 — Other held picks as before
+- **Description:** only G51's cases should change.
+- **Steps:** Pick the first three extras on MARVEL_STUDIOS_THUNDERBOLTS_HD and the first bonus feature on 101_DALMATIANS_DE.
+  Expect: as AN-T6 and AP-T1. On 101_DALMATIANS_DE, after the language pick 00011 is left to play (not held) and no Played box
+  comes up at the menu.
+- **Result:** PASSED 2026-12-22. THUNDERBOLTS_HD 20:07 (01123, 01617, 01618); 101_DALMATIANS_DE 20:08 and 20:10: 00011 left to
+  play, the bonus feature picked as 00200; no box at the menu.
+
+## Group AS — DVD titles with more than one angle (Andy 2026-12-22)
+
+TOY_STORY_5_DISC2: the info stage failed on every run since 12-21 with "MakeMKV lists title 1 more than once." MEASURED in
+info.log: "Angle #2 was added for title #1"; rows 0 and 1 both come from title 1 (field 24), both 1:41:06, 37 chapters, 4.6 GB,
+field 15 angle 1 and 2, their cell lists differing in alternate cells. No other disc record has a title with more than one angle.
+Plex can't switch angles (it plays a file's first video track), so angle 1 is the title's row and other angles are reported in
+info.log and not listed (Andy chose this over listing each angle).
+
+### AS-T1 — TOY_STORY_5_DISC2 loads
+- **Description:** the disc that found it.
+- **Steps:** Close the app, rebuild, run (after the rip queue). Load Disc on TOY_STORY_5_DISC2 (run Info again if the row asks).
+  Expect: the disc loads with its titles listed; info.log has "title 1: angle 2 (MakeMKV row 1) not listed, angle 1 is used";
+  title 1 is 1:41:06 with 37 chapters, verified (chapter check as for any DVD title).
+- **Result:** PASSED 2026-12-22 (Andy). info.log run 21:17:41 has the angle 2 line for MakeMKV row 1.
+
+### AS-T2 — Other DVDs as before
+- **Description:** a title with one angle has no angle field, so nothing changes for it.
+- **Steps:** Run Info on another DVD already loaded before (any). Expect: the same titles and checks as its last info.log, no
+  "angle" line.
+- **Result:** PASSED 2026-12-23 (Andy). Weird_Al_Yankovic, info run 10:34:37: the same titles and checks as its 12-20 run (3
+  listed, 2 passed), no "angle" line; its record differs only by the video sizes now kept.
+
+## Group AT — Resolution labels on Rip's main titles, and extras from two discs (Andy 2026-12-22)
+
+BLUESBROTHERS_UPK1 (4K) and BLUES_BROTHERS_DOM (1080p) were ripped one after the other into the same movie folder under the
+same names. MEASURED in H:\Video\The Blues Brothers (1980) {tmdb-525}: the main title and the three featurettes are the 1080p
+disc's sizes (24,431,571,373 bytes main title against UPK1's 46,797,589,906 in its rip.log); only UPK1's edition survived, its
+name misspelt "Exteneded". Rip named files from the match alone and moved with overwrite, and the overwrite question only saw
+files on disk at the click. Andy chose to have Rip label main titles and editions as Remux does, over leaving naming to Remux
+(which assumes the output mirrors its input in about ten places). Extras: the copy kept goes 1080p, 2160p, 720p, 576p, 480p, a
+tie keeping the first; they are not asked about. Main titles, editions and episodes are still asked about. The label comes from
+the ripped file (mkvmerge -J); the question at Rip Disc uses MakeMKV's video size, read by the info run from now on. One
+backlog item left open: a failed final move still deletes the finished rip (Rip output safety, item 4).
+
+### AT-T1 — Blues Brothers UHD's main title is -2160p
+- **Description:** the 4K disc of the pair.
+- **Steps:** Close the app, rebuild, run (after the rip queue). Clear the movie folder's files for a clean start. Back up
+  BLUESBROTHERS_UPK1 again (so its info run keeps the video sizes), name as before and Rip Disc. Expect: rip.log has "title
+  29: video 3840x2160, 2160p" and the main title is "The Blues Brothers (1980) {tmdb-525}-2160p.mkv"; the edition likewise
+  ends "-2160p"; the featurettes have no label.
+- **Result:** PENDING
+
+### AT-T2 — Blues Brothers DOM beside it
+- **Description:** the second disc of the same movie.
+- **Steps:** Back up and name BLUES_BROTHERS_DOM again and Rip Disc. Expect: no overwrite box (nothing of its own name is
+  there); its main title and edition end "-1080p" beside the 2160p ones; for each featurette rip.log says "kept the 1080p copy
+  already at ..." or "this 1080p rip replaces the 2160p copy at ...", by the 4K disc's featurettes' size; the trailer, only on
+  this disc, is moved in. The row completes. In Plex, the movie shows two versions.
+- **Result:** PENDING
+
+### AT-T3 — A main title already there is asked about
+- **Description:** the question stays for everything but extras.
+- **Steps:** Clear one ripped main title's row (Clearing a Title) on either disc and Rip Disc again. Expect: the overwrite box
+  lists the labelled main title; Continue rips and replaces it (rip.log has no "kept" line for it).
+- **Changed steps:** HAMILTON_NTSC (one title). Its ISO was put back in ISO\ and its record edited so title 1 is named but not
+  ripped, in place of clearing it in the app (T-T1..T-T4 cover clearing).
+- **Result:** PASSED 2026-12-23 (Andy: worked as expected). The box came up; rip.log 10:28:50: title 1 720x480, 480p, ripped, no
+  "kept" line; the -480p file was replaced (written 10:28:58, 3,703,240,513 bytes) and the disc completed.
+
+### AT-T4 — A TV disc as before
+- **Description:** a TV disc's titles aren't labelled.
+- **Steps:** Rip a TV disc (episodes and an extra). Expect: names as before, no label, no "video ... p" lines for episodes;
+  existing episode files are asked about as before.
+- **Result:** PASSED 2026-12-23, from the logs and files: Picard S1 D1, D2 and D3 ripped one after another from 10:16, 31 of 31
+  titles, each at its logged size under its own name, no label on episodes or extras, no "video ... p" line for an episode; all
+  three discs complete. The question for an episode already there was not reached (nothing was there).
+
+## Group AU — A load still on its way when the player is closed (Andy 2026-12-22)
+
+Load Disc waits for the disc before to stop before opening VLC. A Rip Disc clicked in that wait
+closed nothing, and the load then opened the player anyway (BLUES_BROTHERS_DOM, 21:21). Every
+close of the player now cancels a load still waiting (`ClosePlayer` moves the play ticket on).
+
+### AU-T1 — Rip Disc straight after Load Disc
+- **Description:** a Rip Disc clicked while the player is still loading stops the load.
+- **Steps:** Load a disc and click Rip Disc at once, before the picture shows. Expect: the player
+  panel shows no disc playing and stays empty, player.log ends with no new load after it, and the rip queues.
+- **Result:** PASSED 2026-12-23 (Andy). STAR TREK PICARD S2 D3: opened 10:31:02.497, closed 10:31:04.226 at Rip Disc, no new load
+  after it, rip started 10:31:04. The click came after VLC had opened, so the short wait before it (0.6 s here) was not hit.
+
+### AU-T2 — Load and Cancel as before
+- **Description:** Cancel during a load, and a second Load Disc, still work.
+- **Steps:** Load a disc and click Cancel at once: nothing opens. Load it again and let it play: it plays.
+  Load another disc while it plays: the first closes and the second plays.
+- **Result:** PASSED 2026-12-23 (Andy). S2 D3 opened 10:30:10.567 and stopped 0.4 s later; loaded again 10:30:32 and played; S2 D1
+  loaded over it at 10:30:45, D3 closing first.
+
+## Group AV — Clip titles checked against a playlist they are the main clip of (Andy 2026-12-22)
+
+STAR TREK PICARD S2 D3: every special feature showed "not listed by MakeMKV" when picked. MEASURED: each feature's
+playlist is its clip then a 1.0 s clip 00016 (00202 = 00003 723.43 s + 00016; 00203 = 00007; 00204 = 00013; 00205 = 00014;
+00206 = 00015), and MakeMKV listed the clips (00003.m2ts ...), not the playlists, with runtimes matching the clips. With no
+playlist of the clip alone those rows stayed unverified with no playlist. A clip row's own playlist can now be one that clip
+is the main clip of (once, longest item, at least 95%: MplsPlaylist.MainClip, shared with rule (a) of group AP).
+
+### AV-T1 — Picard S2 D3's features checked
+- **Description:** the five features' rows are verified.
+- **Steps:** Rebuild, run Info again on STAR TREK PICARD S2 D3. Expect: in info.log, "title N 00003.m2ts: runtime 723 s, its
+  clip in 00202.mpls 723.43 s" and the same for 00007/00203, 00013/00204, 00014/00205, 00015/00206; those rows verified; the
+  1-53 s clip rows (00005, 00009, 00016, 00017, 00042, 00043) still unverified with their note.
+- **Result:** PASSED 2026-12-23. Info run 09:28: all five "its clip in 0020x.mpls" lines, runtimes within 0.6 s; the short clip rows still unverified.
+
+### AV-T2 — Picard S2 D3's feature picks name their titles
+- **Description:** picking a feature in the player reports its row.
+- **Steps:** Load the disc and pick each special feature. Expect: the Played box shows each as its title, never "not listed by
+  MakeMKV"; the episodes and 00201 as before.
+- **Result:** PASSED 2026-12-23 (Andy: "the extras are recognized"). player.log 09:28: 00202 -> title 33, 00203 -> title 35;
+  09:49-09:51 all five: also 00204 -> 37, 00205 -> 38, 00206 -> 39.
+
+### AV-T3 — Rule (a) as before
+- **Description:** the picks' clip match uses the shared test and behaves as before.
+- **Steps:** Load 101_DALMATIANS_DE and pick the first bonus feature. Expect: player.log has "playlist 00200 plays 00404's clip
+  00301 ... counts as 00404" and the feature is the pick (as AP-T1); 00211-00216 not matched.
+- **Result:** PASSED 2026-12-23, second try. player.log 10:52-10:53: 00200 counts as 00404 at the open, nothing for 00211-00216;
+  picked, held (as 00404), skipped, and shown as "Playlist 00404 -> title 78 0:01:46". The first try, 10:35, never reached the
+  menu: VLC locked up after the language pick, which is VLC's own bug (see Known Issues).
+
+## Group AW — The Blu-ray log, and what MakeMKV leaves running (Andy 2026-12-23)
+
+2026-12-22: the player could not start, because the Blu-ray log `bd_debug.log` was open in a java.exe MakeMKV had started and
+left running after makemkvcon and the app had closed. How java.exe came to have it open is a theory, not measured: passed on
+from the app when it started makemkvcon. Two changes: the log has its own name each time the app runs, `bd_debug_<number>.log`,
+and old ones are deleted when nothing has them open (`VlcStart`); and whatever a MakeMKV run leaves running is ended with it
+(`ProcessJob`). Also changed: how Rip Disc remembers which files were agreed to be replaced (two compile warnings).
+
+Setup, done 2026-12-23: MARVEL_STUDIOS_THUNDERBOLTS_HD.iso moved from Completed\ to ISO\, and its record renamed
+`disc.json.before-AW`, so its info runs by itself when the Backup folder loads. Both put back 2026-12-23, after AW-T1 and AW-T2 passed.
+
+### AW-T1 — Closing the app during an info run
+- **Description:** MakeMKV and its java.exe end when the app closes.
+- **Steps:** Task Manager, Details: end any java.exe and makemkvcon64.exe. Rebuild, start the app, Rip mode, Backup folder
+  F:\rips. MARVEL_STUDIOS_THUNDERBOLTS_HD starts its info run by itself. Once makemkvcon64.exe is in Task Manager, close the
+  app. Expect: makemkvcon64.exe goes, and no java.exe is left.
+- **Result:** PASSED 2026-12-23 (Andy: neither process left running). info.log: the run started 09:57:37 and stops part way
+  through MakeMKV's listing at 09:57:48.
+
+### AW-T2 — An info run leaves no java.exe
+- **Description:** what MakeMKV leaves running is ended when the run finishes.
+- **Steps:** Start the app again and let that disc's info run finish. Expect: java.exe shows in Task Manager during the run and
+  is gone once the row moves on to the chapter check; the disc ends Ready; info.log's new run lists 329 titles, 328 passed, with
+  no "its output was still held open" and no "won't be ended" line.
+- **Result:** PASSED 2026-12-23 (Andy: no java.exe left in Task Manager). Info run 09:48:11: 329 titles listed, 328 passed, no
+  "still held open" and no "won't be ended" line; the same disc's run on 12-20 had the held-open line.
+
+### AW-T3 — A held Blu-ray log doesn't stop the player
+- **Description:** the player starts while another program has an old log open; the old log is deleted once it is let go.
+- **Steps:** Close the app. Run F:\rips\AW-T3_hold_log.bat, which opens bd_debug.log beside the Debug exe as java.exe had it,
+  and leave its window open. Start the app and Load Disc on STAR TREK PICARD S2 D3. Expect: it plays, and a pick shows in the
+  Played box as before; bd_debug.log and one bd_debug_<number>.log are beside the exe. Close the app, press Enter in the
+  window, start the app and load the disc again. Expect: it plays, and only one bd_debug_<number>.log is there, with a new number.
+- **Result:** PASSED 2026-12-23 (Andy: no issues). player.log: with the log held, loaded 10:05:14 and 00101 -> title 14; let go
+  about 10:05:55; loaded again 10:06:27, 00202 -> title 33. Only bd_debug_49524.log left beside the exe.
+
+### AW-T4 — Subtitle Edit stays open
+- **Description:** a program the user works in is not ended with the app.
+- **Steps:** Remux: select a file, Open in SubtitleEdit, then close the app. Expect: Subtitle Edit stays open.
+- **Result:** PENDING
+
+### AW-T5 — A rip as before
+- **Description:** the ripping connection still works with its clean-up, and the "already exists" question still replaces the
+  files agreed to.
+- **Steps:** Covered by running AT-T3. Also expect: the agreed file is replaced; when the rip ends no makemkvcon64.exe or
+  java.exe is left; rip.log has no "won't be ended" line.
+- **Result:** PASSED 2026-12-23. Picard S1 D1-D3 ripped 31 of 31, no "won't be ended" line, and no makemkvcon64.exe or java.exe
+  afterwards (Andy); the agreed file was replaced in AT-T3.
+
+## Group AX — The chapters MakeMKV leaves out of a DVD title (Andy 2026-12-23)
+
+Weird_Al_Yankovic: title 3 plays 7:55, but its row said 4:38 and was amber. MEASURED: the title is The Tomorrow Show (chapter 1,
+278.7 s), The Weird Al Show (chapter 2, 195.4 s) and 1.3 s; the first two each end in a cell command that always jumps to title
+30, and the menu starts the second at chapter 2. MakeMKV: "Cells 2-3 were removed from title end". Its manual mode given "3:1;2"
+lists both, 4:38 and 3:15 (Andy, MakeMKV's own window, 2.1.0). Design (Andy 2026-12-23): rows 3.1 and 3.2, under 2 s left out
+passes, the parts left out ripped in manual mode, the pick told apart by the chapter it started on.
+
+Checked before the tests by running the new code on the IFOs and info of the 17 DVD backups: Weird_Al_Yankovic title 3 becomes
+3.1 0:04:38 and 3.2 0:03:15 (169,293,824 bytes, the 161.4 MB MakeMKV's window shows); SB30NNW1's 12, 43, 47 and 48 pass and its 6
+becomes 6.1 and 6.2; every other title comes out as its saved record has it.
+
+Setup, done 2026-12-23: Weird_Al_Yankovic's record (nothing named in it) renamed `disc.json.before-AX`, so its info runs by itself.
+
+### AX-T1 — Weird Al's title 3 listed as 3.1 and 3.2
+- **Description:** what MakeMKV leaves out gets a row of its own.
+- **Steps:** Close the app, rebuild, start it with Backup folder F:\rips. Weird_Al_Yankovic runs its info by itself; Load Disc.
+  Expect: rows 1 (1:25:18), 3.1 (0:04:38), 3.2 (0:03:15) and 29 (0:02:41), none amber; info.log has "title 3: MakeMKV left out
+  chapter 2. Listed as 3.1 (chapter 1, 0:04:38), 3.2 (chapter 2, 0:03:15)".
+- **Result:** PASSED 2026-12-23. Info run 16:48:08: title 3 listed as 3.1 (chapter 1, 0:04:38) and 3.2 (chapter 2, 0:03:15), 4 of 4 passed.
+
+### AX-T2 — Each menu button picks its own part
+- **Description:** the pick goes by the chapter the disc started the title on.
+- **Steps:** In the bonus menu pick The Tomorrow Show, then The Weird Al Show, then My Bologna. Expect: "Title 3.1 00:04:38", with
+  row 3.1 selected; "Title 3.2 00:03:15", with row 3.2 selected; title 29 as before. player.log has "started on chapter 1" and
+  "started on chapter 2".
+- **Result:** PASSED 2026-12-23. player.log 16:51: chapter 2 -> "Title 3.2 00:03:15", chapter 1 -> "Title 3.1 00:04:38", title 29 as
+  before. My Bologna is a hidden button on the bonus screen: Up from The Weird Al Show.
+
+### AX-T3 — Both parts rip
+- **Description:** the part MakeMKV leaves out rips through its manual mode, the rest as before.
+- **Steps:** Name all four rows and Rip Disc. Expect: 4 of 4 ripped, 3.2 last; rip.log has "MakeMKV asked which titles to open:
+  3:2"; 3.1's file plays The Tomorrow Show and 3.2's The Weird Al Show, each whole; the ISO moves to Completed.
+- **Result:** PASSED 2026-12-23. rip.log 16:56:03: 4 of 4, 3.2 last, "MakeMKV asked which titles to open: 3:2", 0.985 of its size on the
+  disc; 3.1 runs 278.98 s and 3.2 195.63 s, both read through with no errors; the ISO moved to Completed.
+
+### AX-T4 — Another DVD as before
+- **Description:** a DVD with nothing left out is listed and picked as it was.
+- **Steps:** Load WEIRD_AL_ALPOCALYPSE and play from its menu. Expect: rows 1 and 4 as before, neither amber, and the Played box names
+  title 1.
+- **Result:** PASSED 2026-12-23, on 1SCORPION_KING_2KULL_CONQUEROR instead, a DVD first loaded with the new build. Info run 17:34:58:
+  6 titles listed, 6 passed, none in parts; player.log 18:13: the pick named title 12 (1:35:16), which ripped 1 of 1. Alpocalypse
+  itself listed titles 1 and 4 and title 1 ripped, but it wasn't played from its menu with the new build.
+
+## Group AY — DVD titles MakeMKV lists more than once (Andy 2026-12-23)
+
+LOONEY_TUNES and LT_GC_Road_Runner (Golden Collection Volume 2, discs 1 and 2): the info stage failed at 17:52 with "MakeMKV lists
+title 21 more than once." MEASURED in their IFOs: title 21 has four program chains and title 23 two, one cell each, and MakeMKV has
+a row for every chain ("Title #21/1 was added"). Title 21's commands choose the chain by the player's region; frames of each show
+copyright warnings (international, Japan, Asia, Latin America), and title 23 is the FBI warning, then the Warner logo. Design
+(Andy 2026-12-23, option A): each row a part, as in group AX.
+
+Checked before the tests by running the new code on the IFOs and info of 21 DVD backups: on both discs title 21 becomes 21.1-21.4
+(0:21, 0:11, 1:06, 0:29) and title 23 becomes 23.1 and 23.2 (0:11, 0:12), every listed title passes, and the other discs come out as before.
+
+Not tested: a menu pick of such a title. The disc plays these by itself at start-up, so no button on these discs starts one.
+
+### AY-T1 — Looney Tunes discs' info completes
+- **Description:** a title listed more than once no longer stops the info stage.
+- **Steps:** Close the app, rebuild, start it. Both discs run their info by themselves; Load Disc on each. Expect: neither row red;
+  LOONEY_TUNES lists 21.1-21.4, 23.1 and 23.2 among its titles, and so does LT_GC_Road_Runner; none amber.
+- **Result:** PASSED 2026-12-23. Info runs 18:28:09: LOONEY_TUNES 29 listed, 29 passed; LT_GC_Road_Runner 27 of 27; both list 21.1-21.4,
+  23.1 and 23.2. LTGC2_DISC3 (30 of 30) and LTGC2_DISC4 (33 of 33, as 22.1-22.4, 24.1 and 24.2) are built the same way and listed too.
+
+### AY-T2 — A cartoon picks and rips as before
+- **Description:** the rest of the disc works as any DVD.
+- **Steps:** On LOONEY_TUNES, pick cartoons from the menu, name them, leave 21.1-23.2 unnamed, Rip Disc. Expect: each pick selects its own
+  row; every named title rips; the unnamed parts don't.
+- **Result:** PENDING
 
 ## Before this document
 

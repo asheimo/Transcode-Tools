@@ -17,6 +17,7 @@ internal interface IDiscPicks : IDisposable
 
     void OnEnter();
     void OnTitle(int title);
+    void OnChapter(int chapter);
     void OnTimeTick();
     void SkipPlaylist();
 }

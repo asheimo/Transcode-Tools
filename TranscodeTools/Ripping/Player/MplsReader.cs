@@ -39,7 +39,30 @@ using System.Text;
 
 namespace TranscodeTools;
 
-public sealed record MplsPlaylist(IReadOnlyList<string> Clips, TimeSpan Length, bool BlocksTimeSearch, bool HasMenuGraphics);
+// ClipLengths: each play item's length, in the order of Clips.
+public sealed record MplsPlaylist(IReadOnlyList<string> Clips, TimeSpan Length, bool BlocksTimeSearch, bool HasMenuGraphics,
+    IReadOnlyList<TimeSpan> ClipLengths)
+{
+    // How much of the playlist its main clip must make up.
+    public const double MainClipShare = 0.95;
+
+    // The clip the playlist is essentially made of, with that clip's length in it: played once, its
+    // longest item, and at least MainClipShare of its length. A playlist of one clip is that clip.
+    // Null when no clip qualifies. Used by the Blu-ray picks (rule (a), BluRayPicks.MatchClipPlaylists)
+    // and by the info check of MakeMKV's clip rows (MakeMkvInfo.CheckClip): on STAR TREK PICARD S2 D3
+    // each special feature is its clip then a 1.0 s clip 00016 (00202-00206), measured 2026-12-22.
+    public (string Clip, TimeSpan Length)? MainClip()
+    {
+        if (Clips.Count == 0 || Length <= TimeSpan.Zero) return null;
+        var longest = 0;
+        for (var i = 1; i < ClipLengths.Count; i++)
+            if (ClipLengths[i] > ClipLengths[longest]) longest = i;
+        var clip = Clips[longest];
+        if (Clips.Count(c => c == clip) != 1) return null;
+        if (ClipLengths[longest].TotalSeconds / Length.TotalSeconds < MainClipShare) return null;
+        return (clip, ClipLengths[longest]);
+    }
+}
 
 public static class MplsReader
 {
@@ -65,6 +88,7 @@ public static class MplsReader
         var count = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan((int)listPos + 6));
         var pos = listPos + 10;
         var clips = new List<string>(count);
+        var clipLengths = new List<TimeSpan>(count);
         long ticks = 0;
         var hasMenuGraphics = false;
         for (var i = 0; i < count; i++)
@@ -82,11 +106,12 @@ public static class MplsReader
             if (outTime < inTime)
                 throw new InvalidDataException($"play item {i} ends before it starts (in {inTime}, out {outTime})");
             ticks += outTime - inTime;
+            clipLengths.Add(TimeSpan.FromSeconds((outTime - inTime) / 45000.0));
             blocksTimeSearch |= (data[at + 22] & TimeSearchBit) != 0;
             hasMenuGraphics  |= IgStreams(data, at, 2 + length, i) > 0;
             pos += 2 + length;
         }
-        return new MplsPlaylist(clips, TimeSpan.FromSeconds(ticks / 45000.0), blocksTimeSearch, hasMenuGraphics);
+        return new MplsPlaylist(clips, TimeSpan.FromSeconds(ticks / 45000.0), blocksTimeSearch, hasMenuGraphics, clipLengths);
     }
 
     // The play item's IG stream count, from its STN table. `itemSize` is the item's whole size, so

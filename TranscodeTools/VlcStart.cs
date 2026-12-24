@@ -6,6 +6,12 @@
 // window (PlayWindow). VLC's Blu-ray library takes its settings when it
 // loads, so setting them later, from the player alone, would leave
 // Blu-ray picks without the log they are decided from.
+//
+// The Blu-ray log has a name of its own each time the app runs (Andy,
+// 2026-12-23). It was one fixed name, cleared at the start; when a program
+// left over from the run before still had it open, it could not be cleared
+// and the player could not start (2026-12-22). Old ones are deleted here;
+// one still held is left for the next run to delete.
 // ============================================================
 
 using System.IO;
@@ -20,17 +26,36 @@ internal static class VlcStart
     // libbluray's debug log goes in the app's folder, beside the exe (the
     // app is portable, group M). libbluray takes the path as ANSI text, so
     // a folder name outside the system code page would not reach it.
-    public static string BdLogPath => Path.Combine(App.DataFolder, "bd_debug.log");
+    public static string BdLogPath => Path.Combine(App.DataFolder, $"bd_debug_{Environment.ProcessId}.log");
+
+    // Every run's, and the fixed name used before.
+    private const string BdLogPattern = "bd_debug*.log";
 
     // Call on the UI thread before making a LibVLC. Throws when VLC's files
-    // aren't there or the old log can't be cleared.
+    // aren't there.
     public static void Prepare()
     {
         if (_ready) return;
+        DeleteOldBdLogs();
         BdLogReader.TurnOnLog(BdLogPath);
         JavaRuntime.PassToVlc();
         Core.Initialize(FindLibVlcFolder());
         _ready = true;
+    }
+
+    private static void DeleteOldBdLogs()
+    {
+        foreach (var log in Directory.GetFiles(App.DataFolder, BdLogPattern))
+        {
+            try
+            {
+                File.Delete(log);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Still open in another program; the next run tries again.
+            }
+        }
     }
 
     // Core.Initialize() alone only looks beside the exe (AppContext.BaseDirectory). A single-file

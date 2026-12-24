@@ -17,8 +17,9 @@ public sealed record PickResult(
     IReadOnlyList<PlaylistEvent> Playlists);
 
 // One title the pick played. Length: VLC's on DVD, the playlist's .mpls on Blu-ray. Name: VLC's
-// title name, added by DiscPlayer.
-public sealed record PlayedTitle(int Number, TimeSpan Length, string Name);
+// title name, added by DiscPlayer. Chapter: on DVD the title's chapter the disc started it on, from 1;
+// null when VLC reported none, and on Blu-ray.
+public sealed record PlayedTitle(int Number, TimeSpan Length, string Name, int? Chapter = null);
 
 public sealed record PlaylistEvent(DateTime At, int Title, string Playlist);
 public sealed record PickCandidate(string Playlist, TimeSpan Length);

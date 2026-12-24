@@ -25,6 +25,7 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -84,6 +85,7 @@ internal sealed class MakeMkvLink : IDisposable
     private static readonly TimeSpan ExitTimeout    = TimeSpan.FromSeconds(5);
 
     private readonly Process _process;
+    private readonly ProcessJob _job;
     private readonly CancellationToken _token;
     private readonly SafeFileHandle _section;
     private readonly SafeFileHandle _toMakeMkv;
@@ -93,8 +95,9 @@ internal sealed class MakeMkvLink : IDisposable
     // Starts makemkvcon and connects. Throws MakeMkvException when it can't
     // be started or won't connect. `token` covers the link's whole life:
     // once cancelled, the next Receive ends makemkvcon and throws
-    // OperationCanceledException.
-    public static MakeMkvLink Connect(string makeMkvPath, CancellationToken token)
+    // OperationCanceledException. Whatever makemkvcon leaves running ends
+    // with the link (ProcessJob).
+    public static MakeMkvLink Connect(string makeMkvPath, TextWriter log, CancellationToken token)
     {
         var info = new ProcessStartInfo(makeMkvPath, new[] { "guiserver", $"{ProtocolVersion}+shm" })
         {
@@ -114,20 +117,23 @@ internal sealed class MakeMkvLink : IDisposable
             throw new MakeMkvException($"MakeMKV could not be started from {makeMkvPath}: {ex.Message}");
         }
 
+        var job = ProcessJob.Hold(process, log);
         try
         {
-            return new MakeMkvLink(process, ReadAnswer(process, token), token);
+            return new MakeMkvLink(process, job, ReadAnswer(process, token), token);
         }
         catch
         {
             End(process);
+            job.Dispose();
             throw;
         }
     }
 
-    private MakeMkvLink(Process process, string answer, CancellationToken token)
+    private MakeMkvLink(Process process, ProcessJob job, string answer, CancellationToken token)
     {
         _process = process;
+        _job     = job;
         _token   = token;
 
         // "-" is MakeMKV refusing the connection.
@@ -205,6 +211,7 @@ internal sealed class MakeMkvLink : IDisposable
     {
         SetFlags(ExitFlag | 1);
         End(_process);
+        _job.Dispose();
         UnmapViewOfFile(_block);
         _section.Dispose();
         _toMakeMkv.Dispose();

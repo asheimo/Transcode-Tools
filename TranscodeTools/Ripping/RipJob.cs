@@ -238,6 +238,10 @@ public enum JobStep { Info, Naming, Complete }
 // The DVD title table, read from a mounted backup.
 public static class DiscTitles
 {
+    // The disc's titles, and the cells each one plays by its number, for the
+    // info run to find the chapters MakeMKV leaves out (DvdParts).
+    public sealed record DvdTitles(List<TitleRecord> Titles, Dictionary<int, IReadOnlyList<IfoCell>> Cells);
+
     // One title record per entry in VIDEO_TS.IFO's title table, with its
     // contents (TitleRecord.Contains): the other titles of its title set
     // whose playing cells it all plays. A playing cell is one with more
@@ -245,7 +249,7 @@ public static class DiscTitles
     // chains are each chain's own menu jump or still, play no video, and
     // would hide every composite (Andy, 2026-11-30, measured on SB30NNW1).
     // Runs on a background thread: nothing here touches the UI.
-    public static List<TitleRecord> ReadDvd(string sourcePath)
+    public static DvdTitles ReadDvd(string sourcePath)
     {
         var videoTs = IfoReader.FindVideoTs(sourcePath);
         var titles  = Ifo.ReadTitles(IfoReader.ReadVmg(videoTs), IfoReader.VmgFileName)
@@ -261,16 +265,18 @@ public static class DiscTitles
 
         var vtsIfos = new Dictionary<int, byte[]>();
         var playing = new Dictionary<TitleRecord, HashSet<string>>();
+        var cells   = new Dictionary<int, IReadOnlyList<IfoCell>>();
         foreach (var title in titles)
         {
             if (!vtsIfos.TryGetValue(title.Vts, out var ifo))
                 vtsIfos[title.Vts] = ifo = IfoReader.ReadVts(videoTs, title.Vts);
-            playing[title] = Ifo.ReadTitleCells(ifo, title.VtsTitle, IfoReader.VtsFileName(title.Vts))
+            cells[title.Number] = Ifo.ReadTitleCells(ifo, title.VtsTitle, IfoReader.VtsFileName(title.Vts));
+            playing[title] = cells[title.Number]
                 .Where(c => c.Seconds > 0)
                 .Select(c => $"{title.Vts}:{c.VobId}:{c.CellId}")
                 .ToHashSet();
         }
         MakeMkvInfo.SetContents(playing);
-        return titles;
+        return new DvdTitles(titles, cells);
     }
 }

@@ -401,7 +401,7 @@ public sealed class NamingRow : INotifyPropertyChanged
     // again - the stack overflow of 2026-11-26.
     private static readonly IReadOnlyList<TitleType> MainTitleOnly = new[] { TitleType.None, TitleType.MainTitle };
 
-    public string Number  => Title.Number.ToString();
+    public string Number  => Title.Label;
     public string Runtime => Title.Duration;
 
     // Shown as the row's tooltip: a failed rip's reason, the info run's
@@ -597,6 +597,7 @@ public static class TitleNaming
         disc.Titles
             .Where(t => IsListed(t, disc))
             .OrderBy(t => t.Number)
+            .ThenBy(t => t.Part)
             .Select(t => new NamingRow(t, shownExtras, identity))
             .ToList();
 
@@ -612,7 +613,7 @@ public static class TitleNaming
     // The listed titles never named, for rip.log: whether anything worth
     // keeping gets left unnamed is read from these on real discs.
     public static List<TitleRecord> UnnamedListed(DiscRecord disc) =>
-        disc.Titles.Where(t => IsListed(t, disc) && t.Name.Length == 0).OrderBy(t => t.Number).ToList();
+        disc.Titles.Where(t => IsListed(t, disc) && t.Name.Length == 0).OrderBy(t => t.Number).ThenBy(t => t.Part).ToList();
 
     // The folder a named title rips into, under the Output folder: the
     // movie's name, "Title (Year) {tmdb-N}" or the typed name. On a
@@ -853,7 +854,7 @@ public static class TitleNaming
     // The episodes being saved that were typed rather than picked from the
     // show's list (or typed on a disc with no match), as lines for Apply's
     // and Rip Disc's confirm. A warning, not a block (Andy, 2026-11-26).
-    public static List<string> TypedEpisodes(IEnumerable<(int Number, TvEpisode Episode)> episodes, IReadOnlyCollection<TvEpisode> showEpisodes) =>
+    public static List<string> TypedEpisodes(IEnumerable<(string Number, TvEpisode Episode)> episodes, IReadOnlyCollection<TvEpisode> showEpisodes) =>
         episodes.Where(x => !showEpisodes.Contains(x.Episode))
                 .Select(x => $"  title {x.Number}  {EpisodeLabel(x.Episode)}")
                 .ToList();
@@ -1008,6 +1009,17 @@ public static class TitleNaming
     }
 
     // The named titles with no ripped file yet.
+    // A movie's main titles and editions carry a resolution label, as Remux
+    // adds it to them (Andy, 2026-12-22); extras and a TV disc's titles
+    // don't (ResolutionLabel, MakeMkvRip).
+    public static bool IsLabelled(TitleRecord title, DiscRecord disc) =>
+        disc.Kind != MediaKind.Tv && title.Episode == null && TitleType.SuffixOf(title.Name) == null;
+
+    // `target` with its resolution label last, after any edition tag, as Plex
+    // reads it: "Title (Year) {edition-X}-1080p.mkv".
+    public static string WithLabel(string target, string label) =>
+        Path.Combine(Path.GetDirectoryName(target)!, Path.GetFileNameWithoutExtension(target) + "-" + label + ".mkv");
+
     public static List<TitleRecord> NamedNotRipped(DiscRecord disc) =>
         disc.Titles.Where(t => t.Name.Length > 0 && t.FileName == null).ToList();
 }

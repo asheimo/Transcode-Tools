@@ -154,6 +154,13 @@ public partial class MainWindow : Window
               : radio == TranscodeRadio ? UserMode.Transcode
               :                           UserMode.Remux;
 
+        // Each mode runs on its own (Andy, 2026-12-22): a player open in the
+        // mode being left closes. The Play window is Remux's; the Rip player
+        // stops when its view is hidden (RipView). With both never open at
+        // once, VLC's own window can't be caught into the wrong one
+        // (VideoWindow.CatchStray). Backups, rips and runs carry on.
+        if (previous != _mode) App.Forget(PlayWindow.CloseOpenAsync());
+
         ApplyModeLayout();
         ApplyModeWindowSize(previous);
 
@@ -945,7 +952,7 @@ public partial class MainWindow : Window
                     var video = probe.RemuxVideo.FirstOrDefault();
                     if (video == null) continue;
 
-                    var label = DeriveResolutionLabel(video.Resolution);
+                    var label = ResolutionLabel.For(video.Resolution);
                     if (string.IsNullOrEmpty(label)) continue;
 
                     // If verifying always and resolution already matches, skip
@@ -1028,29 +1035,6 @@ public partial class MainWindow : Window
             }
             catch { /* Skip folders we cannot read */ }
         }
-    }
-
-    // The label for an ffprobe resolution ("1920x1080"), or "" for none.
-    // Width counts as well as height, since a film stored without its black
-    // bars has fewer lines than its disc: 1920x800 is 1080p (Andy,
-    // 2026-12-15). The widths are a little under 3840, 1920 and 1280, for
-    // one trimmed at the sides. DVD sizes share a width, so go by height.
-    private static string DeriveResolutionLabel(string resolution)
-    {
-        var parts = resolution.Split('x');
-        if (parts.Length != 2 ||
-            !int.TryParse(parts[0], out var width) ||
-            !int.TryParse(parts[1], out var height)) return "";
-
-        return (width, height) switch
-        {
-            ( >= 3000, _) or (_, >= 2160) => "2160p",
-            ( >= 1800, _) or (_, >= 1080) => "1080p",
-            ( >= 1200, _) or (_, >= 720)  => "720p",
-            (_, >= 576)                   => "576p",
-            (_, >= 480)                   => "480p",
-            _                             => "",
-        };
     }
 
     // Searches FileTree.Items for a FileLeafNode matching the given filename.
@@ -2183,7 +2167,7 @@ public partial class MainWindow : Window
             var video = probe.RemuxVideo.FirstOrDefault();
             if (video == null) return;
 
-            var label = DeriveResolutionLabel(video.Resolution);
+            var label = ResolutionLabel.For(video.Resolution);
             if (string.IsNullOrEmpty(label)) return;
 
             var nameNoExt    = Path.GetFileNameWithoutExtension(leaf.FileName);
