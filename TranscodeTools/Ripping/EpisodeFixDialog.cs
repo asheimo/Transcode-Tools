@@ -90,6 +90,7 @@ internal static class EpisodeFixDialog
         };
         buttons.Children.Add(cancel);
         buttons.Children.Add(apply);
+        ThemedDialog.UseArrowKeys(win, startOnButtons: true, cancel, apply);
 
         var panel = new DockPanel { Margin = new Thickness(12) };
         DockPanel.SetDock(header, Dock.Top);

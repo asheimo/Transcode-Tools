@@ -7,7 +7,7 @@ The disc is backed up and its titles are listed ([Back Up and Play a Disc](02a-R
 The title list is locked until you do this.
 
 1. Check the name in the box above the list. It starts as the disc's own name, which is often something like `BLUES_BROTHERS_DOM`. Type the real name.
-2. Click **Find**.
+2. Click **Find**, or press **Alt+F**.
 3. Select the right line in the list and click **Pick**. Each line is marked Movie or TV and shows its plot, which helps when several have the same name.
 
 Find needs a key for TMDB or TheTVDB: see [Lookup Keys](02c-Lookup-Keys). With both set up, the list has a line to **search the other one**.
@@ -47,6 +47,22 @@ If you type an episode instead of choosing it, write it as `s01e03 - Title`. If 
 
 Tick **Multiple Titles**. Each main title then gets its own name and its own match: select the row, type the movie's name in it, and click **Find**. Extras can't be named on these discs.
 
+### Without the mouse
+
+After you play a title from the disc's menu, its row is selected in the list:
+
+1. **Tab** goes from the player to the title's **Name**. Type it.
+2. **Tab** goes to its **Type**. Use the arrow keys, or type the first letter, to choose.
+3. **Tab** goes back to the player.
+
+**Shift+Tab** goes the other way. That is quicker for a main title, which needs only a Type.
+
+If the Played box couldn't tie what you played to one title, no row is selected and Tab stays on the player.
+
+**Alt+F** is Find, **Alt+A** is Apply, **Alt+R** is Rip Disc and **Alt+D** goes to the disc list, where **Enter** loads or stops a disc. Hold **Alt** to see the letters where you can use them.
+
+When a box asks you something, the **left and right arrows** move between its buttons and **Enter** presses the highlighted one.
+
 ### To undo a name
 
 Choose the blank line at the top of the Type list.
@@ -54,6 +70,8 @@ Choose the blank line at the top of the Type list.
 ## Apply
 
 Click **Apply** to save the names. If something isn't right, such as two titles with the same name, the app tells you and saves nothing.
+
+If you stop the disc, load another one or close the app before you click Apply, the app warns you that the changes will be lost.
 
 Nothing is ripped yet. You can come back later: load the disc again and the names are there.
 

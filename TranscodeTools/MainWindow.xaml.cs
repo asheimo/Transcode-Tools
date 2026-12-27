@@ -276,6 +276,13 @@ public partial class MainWindow : Window
 
     protected override async void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        // Asked once: the player's release below closes the window again.
+        if (!_releasingPlayer && !RipContent.MayDropChanges())
+        {
+            e.Cancel = true;
+            return;
+        }
+
         if (RipContent.HasPlayer || PlayWindow.IsOpen)
         {
             e.Cancel = true;
@@ -840,6 +847,7 @@ public partial class MainWindow : Window
         };
         btnPanel.Children.Add(cancelBtn);
         btnPanel.Children.Add(okBtn);
+        ThemedDialog.UseArrowKeys(win, startOnButtons: true, cancelBtn, okBtn);
         Grid.SetRow(btnPanel, 4);
 
         outer.Children.Add(header);
@@ -2334,6 +2342,7 @@ public partial class MainWindow : Window
 
         buttonPanel.Children.Add(cancelBtn);
         buttonPanel.Children.Add(okBtn);
+        ThemedDialog.UseArrowKeys(win, startOnButtons: false, cancelBtn, okBtn);
         Grid.SetRow(buttonPanel, 2);
 
         grid.Children.Add(textBox);
@@ -2441,6 +2450,7 @@ public partial class MainWindow : Window
 
         buttonPanel.Children.Add(cancelBtn);
         buttonPanel.Children.Add(okBtn);
+        ThemedDialog.UseArrowKeys(win, startOnButtons: false, cancelBtn, okBtn);
         Grid.SetRow(buttonPanel, 2);
 
         grid.Children.Add(textBox);

@@ -48,6 +48,8 @@ The list on the right has every disc in the Backup Directory. Each row shows wha
 
 A red row means something failed. The reason is on the row, with a link beside it to the disc's log or output.
 
+From the keyboard, **Alt+D** goes to the list, the **up and down arrows** choose a disc, and **Enter** loads or stops it. Enter never cancels a rip.
+
 Right-click a disc for **Show Output**, **View Log**, **Open Folder in Explorer** and **Cancel**.
 
 ## Play the disc
@@ -59,7 +61,7 @@ The player takes the **keyboard only**:
 - **Arrow keys** move around the menu.
 - **Enter** chooses.
 
-If the keys stop working, click the player once. Its border is green while it has the keys.
+If the keys stop working, click the player once, or press **Tab**. Its border is green while it is selected, and stays green when you switch to another program.
 
 **Choose a title from the disc's menu.** The disc goes back to its menu, a **Played** box tells you which title it was, and that title's row is selected in the list below. That is how you find out that title 14 is the deleted scene and title 22 is the trailer. On a TV disc that has been through Find, closing the box also opens the title's name, ready for you to choose its episode.
 

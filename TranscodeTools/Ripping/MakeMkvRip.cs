@@ -58,8 +58,10 @@
 // its folder can't be made ready; MakeMKV can't be started, exits with an
 // error or says it did not save it; anything other than exactly one file
 // is left; or the file's size is out of range for the title's size on the
-// disc (TINFO field 11). The range is 0.95-1.00 on a DVD (measured
-// 0.978-0.981) and 0.85-1.10 on a Blu-ray (measured 0.914-1.068 on 26
+// disc (TINFO field 11). The range is 0.85-1.00 on a DVD (0.977-0.985
+// on nearly every title, but 0.945 on one whose video carries an audio
+// track the title doesn't offer: MakeMKV leaves it out, the disc's size
+// counts it; Andy, 2026-12-27) and 0.85-1.10 on a Blu-ray (measured 0.914-1.068 on 26
 // titles of five discs; Andy, 2026-12-15, to be adjusted if a good rip
 // falls outside it). A Blu-ray title under a minute is only logged: those
 // measured anywhere from 0.05 to 0.86. A
@@ -105,7 +107,7 @@ public static class MakeMkvRip
     private const string SavingTask = "PRGT:5024,";
 
     // The ripped file's size against the title's on the disc.
-    private static readonly (double Low, double High) DvdSizeRange    = (0.95, 1.00);
+    private static readonly (double Low, double High) DvdSizeRange    = (0.85, 1.00);
     private static readonly (double Low, double High) BluRaySizeRange = (0.85, 1.10);
 
     // A Blu-ray title shorter than this has no size range.

@@ -14,6 +14,12 @@
 // (RipLog). The player is created the first time a disc is played,
 // closed when Rip mode is left, and disposed when the app closes.
 //
+// Tab is for naming only (Andy, 2026-12-27): player, the selected title's
+// Name, its Type, back to the player; Shift+Tab goes the other way
+// (RipView_PreviewKeyDown). Alt+F, Alt+A and Alt+R are Find, Apply and
+// Rip Disc, and Alt+D goes to the disc list (AltKeys), where Enter loads
+// or stops the disc.
+//
 // The title list (a DataGrid) is where titles are named. It has one row
 // per listed title, from the disc's record (TitleNaming.BuildRows): the
 // Name cell edits in place, the Type dropdown picks Main title, Edition
@@ -197,6 +203,17 @@ public partial class RipView : UserControl
         ListFill.Attach(JobList, JobStatusColumn);
         ClearTitles(SelectDiscText);
 
+        // The player's overlay is in a window of its own, so its keys don't
+        // pass through this view.
+        PlayerOverlay.PreviewKeyDown += RipView_PreviewKeyDown;
+
+        // Not on a complete disc, where Apply reads Edit and would reopen it.
+        _ = new AltKeys(this,
+            new AltKey(Key.D, JobList, Press: FocusDiscList, When: () => Jobs.Count > 0),
+            new AltKey(Key.F, FindButton),
+            new AltKey(Key.A, ApplyButton, When: () => _selectedDisc is { Complete: false }),
+            new AltKey(Key.R, RipDiscButton));
+
         // A Rip log that can't be written stops nothing; the status line
         // says which file, once (RipLogWriter, on its own thread).
         RipLogWriter.Failed += (path, message) => Dispatcher.BeginInvoke(() =>
@@ -302,6 +319,11 @@ public partial class RipView : UserControl
     private void LoadBackup(string folder)
     {
         if (!RipToolsReady()) return;
+        if (!MayDropChanges())
+        {
+            Dispatcher.BeginInvoke(() => RefreshFolderHistory(_backupFolder, _output));
+            return;
+        }
         MakeMkv.ReadDrivesIfNeeded(AppSettings.Instance.MakeMKV_Path);
 
         AppSettings.Instance.AddRecentRipBackup(folder);
@@ -781,18 +803,52 @@ public partial class RipView : UserControl
 
     // ── Jobs ─────────────────────────────────────────────────────────
 
-    // Load Disc lists the disc's titles and plays it; Stop stops it and
-    // clears the titles, so the panel never shows a disc that isn't loaded.
     // Load Disc / Stop, or Cancel while the disc's job runs.
     private async void PlayButton_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not RipJob job) return;
 
+        if (job.IsRunning) job.Cancel();
+        else               await LoadOrStopAsync(job);
+    }
+
+    // Enter on a disc's row (Andy, 2026-12-27): Load Disc or Stop, as the
+    // button. On a disc whose job runs the button reads Cancel, and a stray
+    // Enter must not end a rip, so there it lists the titles, as a click on
+    // the row does. The row stays selected after a Stop, so Enter loads the
+    // disc again.
+    private void JobList_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || e.OriginalSource is not ListViewItem { DataContext: RipJob job }) return;
+        e.Handled = true;
+        if (e.IsRepeat) return;
+
         if (job.IsRunning)
         {
-            job.Cancel();
+            WatchJob(job);
             return;
         }
+        var stopping = job.IsPlaying || job.IsStarting;
+        App.Forget(LoadOrStopAsync(job));
+        if (stopping) JobList.SelectedItem = job;
+    }
+
+    // Alt+D: the keys go to the loaded disc's row, or the selected one, or
+    // the first.
+    private void FocusDiscList()
+    {
+        var job = _playerJob ?? JobList.SelectedItem as RipJob ?? Jobs[0];
+        JobList.SelectedItem = job;
+        JobList.ScrollIntoView(job);
+        JobList.UpdateLayout();
+        (JobList.ItemContainerGenerator.ContainerFromItem(job) as ListViewItem)?.Focus();
+    }
+
+    // Load Disc lists the disc's titles and plays it; Stop stops it and
+    // clears the titles, so the panel never shows a disc that isn't loaded.
+    private async Task LoadOrStopAsync(RipJob job)
+    {
+        if (!MayDropChanges()) return;
         if (job.IsPlaying || job.IsStarting)
         {
             job.IsStarting = false;
@@ -825,11 +881,19 @@ public partial class RipView : UserControl
     // Clicking the row of a disc whose job runs lists its titles, locked,
     // so a rip can be watched after leaving it. Its backup is busy, so it
     // is not played; Load Disc plays it once the job finishes. Any other
-    // row is only selected.
+    // row is only selected. Only a click does this: the arrow keys pass over
+    // such a row on the way to another, and listing it would close the disc
+    // in the player and drop names not yet applied.
     private void JobList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (JobList.SelectedItem is not RipJob { IsRunning: true } job) return;
+        var clicked = Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed;
+        if (clicked && JobList.SelectedItem is RipJob { IsRunning: true } job) WatchJob(job);
+    }
+
+    private void WatchJob(RipJob job)
+    {
         if (_selectedDisc?.Name.Equals(job.Disc, StringComparison.OrdinalIgnoreCase) == true) return;
+        if (!MayDropChanges()) return;
 
         ClosePlayer();
         ShowTitlesFor(job);
@@ -1258,6 +1322,102 @@ public partial class RipView : UserControl
         Process.Start("explorer.exe", $"\"{folder}\"");
     }
 
+    // ── The naming loop ──────────────────────────────────────────────
+
+    // Tab moves between the player and the selected title's Name and Type
+    // and nowhere else in Rip mode (Andy, 2026-12-27).
+    private void RipView_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Tab || Keyboard.Modifiers is not (ModifierKeys.None or ModifierKeys.Shift)) return;
+        MoveInNamingLoop(back: Keyboard.Modifiers == ModifierKeys.Shift);
+        e.Handled = true;
+    }
+
+    // Player -> Name -> Type -> player, or the other way with Shift+Tab. A
+    // Name that can't be typed is passed over. Another part of the list
+    // comes in as the player does, at its own row; anywhere else comes in at
+    // the player. With no title selected, or the list locked, Tab stays on
+    // the player.
+    private void MoveInNamingLoop(bool back)
+    {
+        var row  = TitleList.SelectedItem as NamingRow;
+        var type = TypeBox(row);
+
+        bool toName = false, toType = false;
+        if (type is { IsKeyboardFocusWithin: true })
+        {
+            KeepHighlightedType(type);
+            toName = back;
+        }
+        else if (TitleList.IsKeyboardFocusWithin && TitleList.CurrentCell.Column == NameColumn)
+        {
+            TitleList.CommitEdit(DataGridEditingUnit.Row, true);
+            toType = !back;
+        }
+        else if (TitleList.IsKeyboardFocusWithin || PlayerFrame.IsFocused)
+        {
+            toName = !back;
+            toType = true;
+        }
+
+        if (toName && EditName(row)) return;
+        if (toType && type?.Focus() == true) return;
+        FocusPlayer();
+    }
+
+    // Enter keeps a name and goes on to the row's Type, as Tab does. The
+    // grid's own Enter moves to the row below, so the next Tab would work on
+    // the wrong title. An Enter the episode picker used is already handled.
+    private void TitleRow_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || sender is not DataGridRow { Item: NamingRow row }) return;
+        e.Handled = true;
+        if (e.OriginalSource is not TextBox) return;
+        TitleList.CommitEdit(DataGridEditingUnit.Row, true);
+        TypeBox(row)?.Focus();
+    }
+
+    // The row's Type box, or null with no row. A row scrolled out of view
+    // has no controls until it is brought back.
+    private ComboBox? TypeBox(NamingRow? row)
+    {
+        if (row == null) return null;
+        TitleList.ScrollIntoView(row);
+        TitleList.UpdateLayout();
+        return TitleList.ItemContainerGenerator.ContainerFromItem(row) is { } container
+            ? FindChild<ComboBox>(container)
+            : null;
+    }
+
+    // Leaving an open Type list takes the line highlighted in it, as Enter
+    // does; WPF would close it and drop the choice.
+    private static void KeepHighlightedType(ComboBox type)
+    {
+        if (!type.IsDropDownOpen) return;
+        if (Keyboard.FocusedElement is ComboBoxItem item)
+            type.SelectedItem = type.ItemContainerGenerator.ItemFromContainer(item);
+        type.IsDropDownOpen = false;
+    }
+
+    // Opens a row's Name cell for typing. False, with the focus left where it
+    // is, with no row or a name that can't be typed (a main title's, or a
+    // locked list).
+    private bool EditName(NamingRow? row)
+    {
+        if (row is null or { IsNameLocked: true } || TitleList.IsReadOnly) return false;
+        TitleList.SelectedItem = row;
+        TitleList.CurrentCell  = new DataGridCellInfo(row, NameColumn);
+        TitleList.Focus();
+        return TitleList.BeginEdit();
+    }
+
+    // Gives the player the keys, if it has a disc to use them on.
+    private void FocusPlayer()
+    {
+        PlayerFrame.Focus();
+        _playerHasKeys = _playerDisc != null;
+    }
+
     // ── Naming ───────────────────────────────────────────────────────
 
     // Clicking into a row's Type box selects the row, so the row being
@@ -1297,7 +1457,7 @@ public partial class RipView : UserControl
         var row     = e.Row.Item as NamingRow;
         Dispatcher.InvokeAsync(() =>
         {
-            if (NameEditBox(element) is not { } box) return;
+            if (FindChild<TextBox>(element) is not { } box) return;
             box.Focus();
             box.CaretIndex = box.Text.Length;
             if (row?.Type is { IsEpisode: true })
@@ -1387,7 +1547,7 @@ public partial class RipView : UserControl
             }
             else if (a.Key == Key.Enter && list.SelectedItem is string line)
             {
-                Pick(line);   // not handled: the grid's Enter then keeps the edit,
+                Pick(line);   // not handled: TitleRow_KeyDown then keeps the edit,
                 a.Handled = line == ShowEverySeason;   // except on "Show every season"
             }
         }
@@ -1445,16 +1605,17 @@ public partial class RipView : UserControl
         _closeEpisodePicker?.Invoke();
         _closeEpisodePicker = null;
         if (e.EditAction == DataGridEditAction.Commit && e.Column == NameColumn)
-            NameEditBox(e.EditingElement)?.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            FindChild<TextBox>(e.EditingElement)?.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
         Dispatcher.InvokeAsync(UpdatePanelButtons);
     }
 
-    // The text box inside the Name cell's editing template.
-    private static TextBox? NameEditBox(DependencyObject element)
+    // The first T at or inside `element`: the text box in the Name cell's
+    // editing template, or a row's Type box.
+    private static T? FindChild<T>(DependencyObject element) where T : DependencyObject
     {
-        if (element is TextBox box) return box;
+        if (element is T match) return match;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
-            if (NameEditBox(VisualTreeHelper.GetChild(element, i)) is { } found)
+            if (FindChild<T>(VisualTreeHelper.GetChild(element, i)) is { } found)
                 return found;
         return null;
     }
@@ -1814,6 +1975,21 @@ public partial class RipView : UserControl
         UpdateMatchText();
     }
 
+    // Whether the listed disc has anything Apply would save.
+    private bool HasChanges => TitleRows.Any(r => r.HasChanges) || _identity?.HasChanges == true;
+
+    // Asked before the listed disc's titles are cleared: Stop, another disc,
+    // another Backup folder, closing the app (Andy, 2026-12-27). True to go
+    // ahead: nothing would be lost, or the user agreed to lose it. A name
+    // still being typed counts.
+    public bool MayDropChanges()
+    {
+        TitleList.CommitEdit(DataGridEditingUnit.Row, true);
+        return !HasChanges ||
+               Confirm($"{_selectedDisc?.Name} has changes that haven't been applied. They will be lost.",
+                       "Changes Not Applied", "Discard", cancelIsDefault: true);
+    }
+
     // Naming: Apply while there are changes, Rip Disc while there are none
     // and the disc has names saved by Apply (Andy, 2026-11-27: Rip Disc
     // stays off until Apply has been clicked). A complete disc: Edit, and
@@ -1824,12 +2000,13 @@ public partial class RipView : UserControl
     {
         var complete = _selectedDisc?.Complete == true;
         var busy     = _selectedDisc is { } disc && IsBusy(disc);
-        var changes  = TitleRows.Any(r => r.HasChanges) || _identity?.HasChanges == true;
+        var changes  = HasChanges;
         var named    = _selectedDisc?.Titles.Any(t => t.Name.Length > 0) == true;
         var found    = _identity is { } id && (id.Kind != null || id.Multiple);
         var open     = _identity?.NamingWaits == null;
 
         ApplyButton.Content      = complete ? "Edit" : "Apply";
+        ApplyButton.ToolTip      = complete ? null : "Alt+A";
         ApplyButton.IsEnabled    = !busy && (complete || (changes && found));
         RipDiscButton.IsEnabled = !busy && !complete && !changes && named && open;
     }
@@ -2559,8 +2736,7 @@ public partial class RipView : UserControl
         WritePlayerLog($"opened {backup}");
         job.IsPlaying = true;
         _player.Open(backup, CheckedPlaylists(disc));
-        PlayerFrame.Focus();
-        _playerHasKeys = true;
+        FocusPlayer();
     }
 
     private DiscPlayer CreatePlayer()
@@ -2746,7 +2922,9 @@ public partial class RipView : UserControl
     // top menu and S skips to 1 s before the end of the playlist playing
     // (Blu-ray), for start-up runs the disc won't leave by itself. Neither
     // is mentioned to users (Andy, 2026-12-08), and a released app takes
-    // them only with the switch (PlayerKeys).
+    // them only with the switch (PlayerKeys). A held Enter chooses once, so
+    // the Enter that loaded the disc from the list can't run on into its
+    // menu.
     private void Player_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_player == null || _playerDisc == null) return;
@@ -2765,7 +2943,7 @@ public partial class RipView : UserControl
             Key.Down  => LibVLCSharp.Shared.NavigationMode.Down,
             Key.Left  => LibVLCSharp.Shared.NavigationMode.Left,
             Key.Right => LibVLCSharp.Shared.NavigationMode.Right,
-            Key.Enter => LibVLCSharp.Shared.NavigationMode.Activate,
+            Key.Enter when !e.IsRepeat => LibVLCSharp.Shared.NavigationMode.Activate,
             _         => null,
         };
         if (mode is null) return;
@@ -2787,7 +2965,9 @@ public partial class RipView : UserControl
     // is one of the candidates and has a title, even on an ambiguous start (Andy, 2026-11-26: 1776's "Piddle, Twiddle
     // & Resolve" must select title 14, not nothing, now that its scene-alone
     // playlist resolves to a title too); otherwise the only matching row
-    // (DVD: the kept title's row for a copy MakeMKV skipped). The Play All
+    // (DVD: the kept title's row for a copy MakeMKV skipped). With no single
+    // match no row is selected, so Tab can't lead to the title picked before
+    // (Andy, 2026-12-27). The Play All
     // rule, on a TV disc only (Andy, 2026-11-27; G-T12): on an ambiguous
     // start, when the playlist that played holds two or more other titles in
     // full (TitleRecord.Contains), it is a Play All, and the pick goes to the
@@ -2844,11 +3024,11 @@ public partial class RipView : UserControl
                 : new List<TitleRecord>();
         }
 
-        if (matches.Count == 1 && ReferenceEquals(_selectedDisc, disc) &&
-            TitleRows.FirstOrDefault(r => r.Title == matches[0]) is { } row)
+        if (ReferenceEquals(_selectedDisc, disc))
         {
+            var row = matches.Count == 1 ? TitleRows.FirstOrDefault(r => r.Title == matches[0]) : null;
             TitleList.SelectedItem = row;
-            TitleList.ScrollIntoView(row);
+            if (row != null) TitleList.ScrollIntoView(row);
         }
 
         var text = string.Join(Environment.NewLine, lines);
@@ -2867,10 +3047,7 @@ public partial class RipView : UserControl
             toName.Type is null or { IsEpisode: true })
         {
             toName.Type ??= TitleType.Episode;
-            TitleList.SelectedItem = toName;
-            TitleList.CurrentCell  = new DataGridCellInfo(toName, NameColumn);
-            TitleList.Focus();
-            TitleList.BeginEdit();
+            EditName(toName);
         }
     }
 

@@ -155,6 +155,7 @@ internal static class FindPickDialog
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(cancel);
         buttons.Children.Add(pick);
+        ThemedDialog.UseArrowKeys(win, startOnButtons: false, cancel, pick);
 
         var credit = (FrameworkElement)Attribution.For(source);
         credit.Margin = new Thickness(0, 0, 0, 12);
@@ -231,18 +232,19 @@ internal static class FindPickDialog
         var cancel = new Button { Content = "Cancel", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
         cancel.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
 
-        var movie = new Button { Content = "Movie", Width = 80, Margin = new Thickness(0, 0, 8, 0) };
+        var movie = new Button { Content = "Movie", Width = 80, Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
         movie.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
         movie.Click += (_, _) => { chosen = MediaKind.Movie; win.DialogResult = true; };
 
         var tv = new Button { Content = "TV show", Width = 80 };
-        tv.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
+        tv.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
         tv.Click += (_, _) => { chosen = MediaKind.Tv; win.DialogResult = true; };
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(cancel);
         buttons.Children.Add(movie);
         buttons.Children.Add(tv);
+        ThemedDialog.UseArrowKeys(win, startOnButtons: true, cancel, movie, tv);
 
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(text);
@@ -352,6 +354,7 @@ internal static class FindPickDialog
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(cancel);
         buttons.Children.Add(ok);
+        ThemedDialog.UseArrowKeys(win, startOnButtons: false, cancel, ok);
 
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(text);

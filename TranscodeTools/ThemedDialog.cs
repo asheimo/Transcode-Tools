@@ -6,6 +6,9 @@
 // right-aligned below. One builder keeps the two boxes from drifting
 // apart in look.
 //
+// UseArrowKeys is also used by the app's other boxes, which lay
+// themselves out: Find's, Apply's Did You Mean, and Remux's.
+//
 // The icons are Windows' own, the ones MessageBox shows (Andy,
 // 2026-12-01: the boxes looked wrong without icons; Windows' icons
 // over flat ones). LoadIcon hands out shared system icons, so they
@@ -19,6 +22,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 
@@ -109,7 +113,46 @@ internal static class ThemedDialog
         panel.Children.Add(body);
         panel.Children.Add(row);
         win.Content = panel;
+        UseArrowKeys(win, startOnButtons: true, buttons);
         return win;
+    }
+
+    // Left and Right move between a box's buttons, stopping at the ends, and
+    // the accent colour goes with them (Andy, 2026-12-27): the accented
+    // button is always the one Enter clicks. That is the button with the
+    // focus or, while the focus is elsewhere in the box, the default one.
+    // startOnButtons: the box opens on its default button; false for a box
+    // that opens on its list or text box.
+    public static void UseArrowKeys(Window win, bool startOnButtons, params Button[] buttons)
+    {
+        var start    = buttons.FirstOrDefault(b => b.IsDefault) ?? buttons[0];
+        var accented = start;
+
+        void Accent(Button button)
+        {
+            if (button == accented) return;
+            accented.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
+            button.SetResourceReference(FrameworkElement.StyleProperty, "AccentButton");
+            accented = button;
+        }
+
+        win.GotKeyboardFocus += (_, e) =>
+            Accent(e.NewFocus is Button button && buttons.Contains(button) ? button : start);
+
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            int at = i;
+            buttons[i].FocusVisualStyle = null;   // the accent shows the focus
+            buttons[i].PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key is not (Key.Left or Key.Right)) return;
+                var to = at + (e.Key == Key.Right ? 1 : -1);
+                if (to >= 0 && to < buttons.Length) buttons[to].Focus();
+                e.Handled = true;
+            };
+        }
+
+        if (startOnButtons) win.Loaded += (_, _) => start.Focus();
     }
 
     // A button in the app's style. The accented one reads as the default

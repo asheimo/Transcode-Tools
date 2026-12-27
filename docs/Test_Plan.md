@@ -3299,7 +3299,169 @@ Not tested: a menu pick of such a title. The disc plays these by itself at start
 - **Description:** the rest of the disc works as any DVD.
 - **Steps:** On LOONEY_TUNES, pick cartoons from the menu, name them, leave 21.1-23.2 unnamed, Rip Disc. Expect: each pick selects its own
   row; every named title rips; the unnamed parts don't.
+- **Result:** PASSED 2026-12-27. LOONEY_TUNES 19 of 19 ripped, LT_GC_Road_Runner 18 of 18.
+
+## Group AZ — Naming with the keyboard, the player's border, the DVD size range (Andy 2026-12-27)
+
+Asked for while naming discs. Tab moves only between the player and the selected title's Type and Name; Alt+F is Find; the player's border
+is 5 px and stays green while another app is in front. The DVD size range goes from 0.95-1.00 to 0.85-1.00: LOONEYTUNES_GOLD_VOLUME6_DISC4's
+titles 4 and 12 were rejected at 0.945 and 0.946. MEASURED in the ISO: both hold a 10 MB audio track the title doesn't offer, and are 0.980
+without it.
+
+### AZ-T1 — The player's border
+- **Description:** easier to see, and green for as long as the player is the selected control.
+- **Steps:** Load a disc. Click another program, then come back. Then click the disc name box. Expect: a thicker green border, still
+  green while the other program is in front; the arrow keys work on coming back; grey once the name box is clicked. The video doesn't change size.
+- **Result:** PASSED 2026-12-27.
+
+### AZ-T2 — The naming loop
+- **Description:** Tab goes player, Type, player, with Shift+Tab from Type to Name.
+- **Steps:** On a disc that has been through Find, play an extra from the menu and close the Played box. Tab, choose a type with the keys,
+  Shift+Tab, type a name, Tab, Tab. Then click the disc name box and Tab. Expect: Type of the title played; its Name, open for typing;
+  Type; the player, green and taking the arrow keys; the name is kept. From the disc name box, Tab goes to the player.
+- **Result:** PASSED 2026-12-27.
+
+### AZ-T3 — A pick with no single title
+- **Description:** Tab can't lead to the title picked before.
+- **Steps:** Play something the Played box can't tie to one title (two titles listed, or "not listed by MakeMKV"), then Tab. Expect: no row
+  selected; Tab stays on the player. Click a row, then Tab: its Type.
+- **Result:** PENDING, waits for a disc with such a pick
+
+### AZ-T4 — Alt+F is Find
+- **Description:** Find without the mouse.
+- **Steps:** With a disc loaded, press Alt+F with the player selected, Cancel, then again from the disc name box. Press F alone in the player.
+  Expect: Find's list opens both times; F alone does nothing.
+- **Result:** PASSED 2026-12-27.
+
+### AZ-T5 — A DVD title with an audio track it doesn't offer
+- **Description:** a complete rip isn't rejected for its size.
+- **Steps:** LOONEYTUNES_GOLD_VOLUME6_DISC4 is complete, ripped 2026-12-27 from titles 24 and 25 in place of 4 and 12, so it isn't redone.
+  Runs on the next DVD with such a title. Expect: rip.log shows the title between 0.85 and 0.95 of the disc's size with no REJECTED line,
+  its # goes green, and the file plays to the end.
+- **Result:** PENDING, waits for a disc with such a title
+
+## Group BA — Alt keys for Apply and Rip Disc, and holding Alt to see them (Andy 2026-12-27)
+
+Alt+A is Apply and Alt+R is Rip Disc, beside Alt+F for Find. Holding Alt shows the letter on each button whose key would work now. Alt+F
+moved into the shared `AltKeys`, so it is tested again here.
+
+### BA-T1 — Holding Alt shows the letters
+- **Description:** a box with the letter on each button that can be used, and on no other.
+- **Steps:** Load a disc that has been through Find, change a name, click the player and hold Alt. Let go. Apply, then hold Alt again.
+  Expect: F on Find and A on Apply, none on the greyed Rip Disc; the boxes go on letting go, the File menu isn't selected and the player
+  still takes the arrow keys. After Apply: F and R, none on Apply.
+- **Result:** PASSED 2026-12-27.
+
+### BA-T2 — The three keys
+- **Description:** each clicks its button, from the player and while typing a name.
+- **Steps:** From the player press Alt+F, then Cancel. Type a name in a row and, still in the box, press Alt+A. Then press Alt+R and Cancel.
+  Expect: Find's list; the name saved; the Rip Disc confirm, and nothing ripped.
+- **Result:** PASSED 2026-12-27.
+
+### BA-T3 — Alt+Tab and a quick tap
+- **Description:** the boxes stay out of the way of what Alt already does.
+- **Steps:** Alt+Tab quickly to another program and back. Hold Alt until the boxes show, then press Tab to switch. Come back and tap Alt.
+  Expect: no boxes on the quick switch; the boxes go when the window is left; the tap selects the File menu as before.
+- **Result:** PASSED 2026-12-27.
+
+### BA-T4 — A complete disc
+- **Description:** Alt+A can't reopen a finished disc.
+- **Steps:** With a complete disc loaded (the button reads Edit), hold Alt, then press A. Expect: no boxes; nothing happens; Edit still
+  works with the mouse.
 - **Result:** PENDING
+
+## Group BB — The disc list from the keyboard (Andy 2026-12-27)
+
+Enter on a disc's row loads or stops it, and Alt+D goes to the list from anywhere, since loading a disc gives the keys to the player.
+
+### BB-T1 — Alt+D and Enter
+- **Description:** from one disc to the next without the mouse.
+- **Steps:** Load a disc. Hold Alt, then press D. Enter. Enter again. Alt+D, down arrow, Enter. Expect: a D on the disc list while Alt is
+  held; the loaded disc's row takes the keys; it stops, its row still selected; it loads again and the player takes the keys; the next
+  disc loads in its place.
+- **Result:** FAILED 2026-12-27: Alt+D a second time lit up the File menu.
+- **Remediation:** the letter was taken in WPF's Preview event, so WPF never saw it and took the release of Alt for a tap of Alt alone, which
+  opens the menu bar. The keys are now read in KeyDown and KeyUp, and the release of an Alt that was used is kept from the menu bar.
+- **Changed steps:** as above, then Alt+D several times in a row, letting go of D first and then of Alt first. Expect also: the File menu never
+  lights up.
+- **Rerun result:** PASSED 2026-12-27.
+
+### BB-T2 — A disc being ripped
+- **Description:** Enter never cancels, and the arrow keys pass over the row without closing the loaded disc.
+- **Steps:** Start a rip and load another disc. Change a name without applying it. Alt+D, then move onto the ripping disc's row and back.
+  Then move onto it and press Enter. Expect: the loaded disc keeps playing and its typed name is still there; Enter asks about the
+  unapplied name (group BD), and after Discard lists the ripping disc's titles, locked; the rip goes on.
+- **Result:** PASSED 2026-12-27.
+
+### BB-T3 — Holding Enter
+- **Description:** the Enter that loads a disc doesn't choose from its menu.
+- **Steps:** On a disc's row, press Enter and hold it until the disc is playing. Let go, then press Enter in the player. Expect: nothing is
+  chosen while it is held; the new press chooses as usual.
+- **Result:** PASSED 2026-12-27.
+
+## Group BC — Arrow keys in the app's boxes (Andy 2026-12-27)
+
+Left and Right move between a box's buttons and the blue highlight goes with them; Enter presses the highlighted one. Every box starts where
+it did before.
+
+### BC-T1 — A question box
+- **Description:** the highlight follows the arrow keys, and Enter presses it.
+- **Steps:** Alt+R on a disc ready to rip. Right, Left, Left, Enter. Then Alt+R, Right, Enter, and cancel the rip. Expect: it opens with
+  Cancel blue; Confirm turns blue and Cancel grey, then back; the last Left does nothing; Enter cancels. The second time the rip starts.
+- **Result:** PASSED 2026-12-27.
+
+### BC-T2 — Boxes with a list
+- **Description:** they open on the list as before, and the arrow keys work on the buttons.
+- **Steps:** Alt+F. Up and Down, then Tab to the buttons, Left and Right. Then pick "No match" and press Enter. Expect: the arrows move in
+  the list with Pick blue; on the buttons the blue follows; the next box has only Movie blue, and Right moves to TV show.
+- **Result:** PASSED 2026-12-27.
+
+### BC-T3 — A box with a text box
+- **Description:** typing isn't disturbed.
+- **Steps:** In Remux, rename a file. Left and Right in the name, then Tab to the buttons and Left, Right. Expect: the arrows move the caret
+  in the name with OK blue; on the buttons the blue follows.
+- **Result:** PASSED 2026-12-27.
+
+## Group BD — A warning before unapplied changes are lost (Andy 2026-12-27)
+
+Stop, loading another disc and closing the app dropped names not yet applied with no word. They now ask, only when there is something to lose.
+
+### BD-T1 — Stop and Load Disc
+- **Description:** asks, with Cancel as the default, and Cancel keeps everything.
+- **Steps:** Change a name without applying it and Stop the disc. Enter. Then Load Disc on another disc, Right, Enter. Then change nothing
+  and Stop. Expect: a box naming the disc, Cancel blue; Enter leaves the disc playing and the name there; Discard loads the other disc; the
+  last Stop doesn't ask.
+- **Result:** PASSED 2026-12-27.
+
+### BD-T2 — A name still being typed, and closing the app
+- **Description:** text in the box counts, and closing asks once.
+- **Steps:** Type in a Name cell and, without leaving it, close the app. Cancel. Close it again and Discard. Expect: the box; the app stays
+  open with the name there; the second time the app closes, with no second box.
+- **Result:** PASSED 2026-12-27.
+
+## Group BE — Tab goes player, Name, Type (Andy 2026-12-27)
+
+Changed after using the first loop (AZ-T2, player, Type, player): the new order follows the screen, and the Name the app opens itself on a TV
+disc. Shift+Tab is the reverse. Enter in a Name now stays on its row; the grid's own Enter moved to the row below.
+
+### BE-T1 — The loop on a movie disc
+- **Description:** Tab one way, Shift+Tab the other, main titles passed over.
+- **Steps:** Play an extra and close the Played box. Tab, type a name, Tab, choose a type, Tab. Then play the main movie; Shift+Tab, choose
+  Main title, Tab; then Tab again. Expect: Name, Type, then the player, with both kept; Shift+Tab goes straight to Type and Tab back to the
+  player; the last Tab passes over Name to Type.
+- **Result:** PASSED 2026-12-27.
+
+### BE-T2 — An episode picked with Enter
+- **Description:** the automatic step on a TV disc is unchanged, and Enter stays on the title.
+- **Steps:** On a TV disc play an unnamed episode and close the Played box. Pick the episode with Enter, then Tab. Do another by clicking the
+  episode in the list, then Tab, Tab. Expect: Name opens with the episode list and Type set to Episode; Enter picks it and goes to the same
+  row's Type; Tab goes to the player. After the click: Type, then the player.
+- **Result:** PASSED 2026-12-27.
+
+### BE-T3 — An episode that is a special
+- **Description:** Shift+Tab from Type reopens the Name with the right list.
+- **Steps:** On a TV disc, with Name open after a pick, Tab, choose Special, Shift+Tab. Expect: Name opens with the show's specials.
+- **Result:** PASSED 2026-12-27.
 
 ## Before this document
 

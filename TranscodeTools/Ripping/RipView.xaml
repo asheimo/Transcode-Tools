@@ -20,6 +20,12 @@
      It takes the arrow keys and Enter while it has focus; clicking it
      gives it focus.
 
+     Tab moves only between the player and the selected title's Name and
+     Type, the naming loop (RipView_PreviewKeyDown). The player is the
+     one tab stop WPF itself sees, so Tab from the mode buttons lands
+     there: the top band, the splitters and the titles' controls are
+     taken out.
+
      A drive row's button reads Backup, Cancel, Eject or Log by the
      row's backup state; the row fills green with the backup's
      progress and turns red when it fails. A job row turns red when
@@ -30,6 +36,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:TranscodeTools"
              xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
+             PreviewKeyDown="RipView_PreviewKeyDown"
              Loaded="RipView_Loaded"
              Unloaded="RipView_Unloaded">
 
@@ -57,6 +64,7 @@
                BasedOn="{StaticResource {x:Type DataGridRow}}">
             <Setter Property="ToolTip" Value="{Binding Note}"/>
             <EventSetter Event="PreviewGotKeyboardFocus" Handler="TitleRow_PreviewGotKeyboardFocus"/>
+            <EventSetter Event="KeyDown" Handler="TitleRow_KeyDown"/>
         </Style>
 
         <!-- Column header and cell text centred, for Runtime -->
@@ -140,7 +148,8 @@
         </Grid.RowDefinitions>
 
         <!-- Top band: two columns and one splitter -->
-        <Grid Grid.Row="0">
+        <Grid Grid.Row="0"
+              KeyboardNavigation.TabNavigation="None">
             <Grid.RowDefinitions>
                 <RowDefinition Height="32"/>   <!-- Backup | Output -->
                 <RowDefinition Height="8"/>
@@ -240,7 +249,7 @@
                           Template="{StaticResource GripSplitter}"/>
 
             <!-- Discs: one row per disc in the Backup folder, rebuilt from disk
-                 when a Backup folder loads. Selecting a row does nothing more
+                 when a Backup folder loads. Clicking a row does nothing more
                  than select it, except on a disc whose job runs: that lists its
                  titles below, locked, without playing it. Status is Ready or
                  Playing (a running or failed job's message while there is one,
@@ -248,13 +257,16 @@
                  width the other columns leave (ListFill), so the button sits at
                  the list's right edge. Load Disc plays the disc and lists its titles below;
                  Stop stops it; Cancel, shown while the disc's job runs, stops
-                 the job. The right-click menu opens the disc's folder or
-                 cancels its job. -->
+                 the job. Enter on a row loads or stops its disc, or lists the
+                 titles of a disc whose job runs; it never cancels. The
+                 right-click menu opens the disc's folder or cancels its
+                 job. -->
             <ListView Grid.Row="2" Grid.Column="2"
                       x:Name="JobList"
                       SelectionMode="Single"
                       ItemContainerStyle="{StaticResource JobRowStyle}"
                       SelectionChanged="JobList_SelectionChanged"
+                      PreviewKeyDown="JobList_PreviewKeyDown"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListView.View>
@@ -301,6 +313,7 @@
 
         <!-- Splitter between the drives/jobs band and the player -->
         <GridSplitter Grid.Row="1"
+                      IsTabStop="False"
                       HorizontalAlignment="Stretch"
                       VerticalAlignment="Stretch"
                       ResizeDirection="Rows"
@@ -319,7 +332,10 @@
              click that gives the player focus: fully transparent pixels of a
              layered window pass clicks through to the window below.
              The frame's border turns green while the player has the keys, the
-             same green the file list uses for a file with saved settings. It is always 2 px, so focus never resizes the video. -->
+             same green the file list uses for a file with saved settings. It
+             follows IsFocused, not IsKeyboardFocused, so it stays green while
+             another app or a message box is in front. It is always 5 px, so
+             focus never resizes the video. -->
         <Border Grid.Row="2"
                 x:Name="PlayerFrame"
                 Focusable="True"
@@ -332,9 +348,9 @@
             <Border.Style>
                 <Style TargetType="Border">
                     <Setter Property="BorderBrush" Value="{DynamicResource BorderColor}"/>
-                    <Setter Property="BorderThickness" Value="2"/>
+                    <Setter Property="BorderThickness" Value="5"/>
                     <Style.Triggers>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
+                        <Trigger Property="IsFocused" Value="True">
                             <Setter Property="BorderBrush" Value="Green"/>
                         </Trigger>
                     </Style.Triggers>
@@ -369,6 +385,7 @@
 
         <!-- Splitter between the player and the list -->
         <GridSplitter Grid.Row="3"
+                      IsTabStop="False"
                       HorizontalAlignment="Stretch"
                       VerticalAlignment="Stretch"
                       ResizeDirection="Rows"
@@ -377,7 +394,8 @@
                       Template="{StaticResource GripSplitterH}"/>
 
         <!-- The selected disc's titles -->
-        <Grid Grid.Row="4">
+        <Grid Grid.Row="4"
+              KeyboardNavigation.TabNavigation="None">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -427,6 +445,7 @@
                         Style="{StaticResource FlatButton}"
                         Padding="14,3"
                         Margin="8,0,0,0"
+                        ToolTip="Alt+F"
                         Click="Find_Click"/>
                 <CheckBox Grid.Column="2"
                           x:Name="MultipleTitlesCheck"
@@ -465,6 +484,7 @@
                         Padding="16,3"
                         Margin="8,0,0,0"
                         IsEnabled="False"
+                        ToolTip="Alt+R"
                         Click="RipDisc_Click"/>
             </Grid>
 
