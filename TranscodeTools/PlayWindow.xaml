@@ -70,6 +70,25 @@
                             IsMoveToPointEnabled="True" VerticalAlignment="Center"
                             ValueChanged="VolumeBar_ValueChanged"/>
                 </Grid>
+                <!-- Only for a joined or split title: cuts at the picture showing -->
+                <DockPanel x:Name="CutPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                    <Button Content="&#x25C0; Cut point" MinWidth="80" Style="{StaticResource FlatButton}" Click="PreviousCutPoint_Click"
+                            ToolTip="Back to the last picture a cut can fall on (Ctrl+Left)"/>
+                    <Button Content="Cut point &#x25B6;" MinWidth="80" Margin="8,0,0,0" Style="{StaticResource FlatButton}" Click="NextCutPoint_Click"
+                            ToolTip="On to the next picture a cut can fall on (Ctrl+Right)"/>
+                    <ItemsControl x:Name="CutButtons" Margin="16,0,0,0" Focusable="False">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Content="{Binding Label}" ToolTip="{Binding Tip}" MinWidth="80" Margin="8,0,0,0"
+                                        Style="{StaticResource FlatButton}" Click="Cut_Click"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="CutText" Style="{StaticResource ControlLabel}" TextWrapping="Wrap" Margin="16,0,0,0"/>
+                </DockPanel>
             </StackPanel>
         </Border>
 

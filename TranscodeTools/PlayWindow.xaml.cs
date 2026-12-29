@@ -5,9 +5,17 @@
 // a file on the app's own VLC, with every audio and subtitle track in the
 // file to choose from. One window: Play on another file reuses it, and it
 // stays open beside the main window, so tracks can be ticked while it
-// plays. Closing it lets go of the file.
+// plays. It closes when the file ends (Andy, 2026-12-28). Closing it lets
+// go of the file.
 //
-// Keys: Space plays and pauses, Left and Right skip 10 seconds, Esc closes.
+// For a joined or split title in Remux it also has buttons that cut there
+// (PlayCut): Cut everything before and after for a part, Start this file here
+// and Split here for a new file. A cut can only fall on some pictures; the Cut
+// point buttons pause and go from one of those to the next. It plays a join's
+// preview too (JoinCuts), deleting it when it lets go of it.
+//
+// Keys: Space plays and pauses, Left and Right skip 10 seconds, Ctrl+Left and
+// Ctrl+Right go to the cut points, Esc closes.
 //
 // The window asks VLC how things stand four times a second rather than
 // following its events, which come on VLC's own threads and can come very
@@ -17,6 +25,7 @@
 // ============================================================
 
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -27,6 +36,11 @@ using LibVLCSharp.Shared;
 using LibVLCSharp.Shared.Structures;
 
 namespace TranscodeTools;
+
+// A button that cuts the file at the picture showing. Forward: pressed away
+// from a cut point it takes the next one, not the last. Cut gets the cut point
+// in seconds and returns what to tell the user.
+public sealed record PlayCut(string Label, string Tip, bool Forward, Func<double, string> Cut);
 
 public partial class PlayWindow : Window
 {
@@ -46,6 +60,11 @@ public partial class PlayWindow : Window
     private readonly HashSet<ComboBox> _chosen = new();   // the boxes the user has chosen in, for this file
 
     private string _path;
+    private IReadOnlyList<PlayCut> _cuts;   // none for an ordinary file
+    private double _start;       // where it opens, in seconds
+    private bool _isPreview;
+    private double? _cutPoint;   // the cut point showing, in seconds, until it plays or moves on
+    private bool _stepping;
     private int  _ticket;        // the latest file asked for
     private Task _stopping = Task.CompletedTask;
     private bool _volumeSet;     // VLC has been given the volume for this file
@@ -55,21 +74,23 @@ public partial class PlayWindow : Window
 
     public static bool IsOpen => _open != null || !_closing.IsCompleted;
 
-    // Plays the file, in the open window when there is one.
-    public static void Play(Window owner, string path)
+    // Plays the file, in the open window when there is one. start: in seconds.
+    public static void Play(Window owner, string path, IReadOnlyList<PlayCut>? cuts = null, double start = 0,
+                            bool isPreview = false)
     {
+        cuts ??= [];
         if (_open is { } window)
         {
             if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
             window.Activate();
-            App.Forget(window.OpenAsync(path));
+            App.Forget(window.OpenAsync(path, cuts, start, isPreview));
             return;
         }
 
         try
         {
             VlcStart.Prepare();
-            _open = new PlayWindow(path) { Owner = owner };
+            _open = new PlayWindow(path, cuts, start, isPreview) { Owner = owner };
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or VLCException)
         {
@@ -87,10 +108,10 @@ public partial class PlayWindow : Window
         return _closing;
     }
 
-    private PlayWindow(string path)
+    private PlayWindow(string path, IReadOnlyList<PlayCut> cuts, double start, bool isPreview)
     {
         InitializeComponent();
-        _path = path;
+        (_path, _cuts, _start, _isPreview) = (path, cuts, start, isPreview);
         VolumeBar.Value = _volume;
 
         // Only the file's own tracks: no subtitle files lying beside it.
@@ -105,24 +126,35 @@ public partial class PlayWindow : Window
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         Video.MediaPlayer = _player;
-        App.Forget(OpenAsync(_path));
+        App.Forget(OpenAsync(_path, _cuts, _start, _isPreview));
     }
 
-    private async Task OpenAsync(string path)
+    private async Task OpenAsync(string path, IReadOnlyList<PlayCut> cuts, double start, bool isPreview)
     {
-        var ticket = ++_ticket;
-        _path = path;
+        var ticket     = ++_ticket;
+        var hadPreview = _isPreview && !isPreview;
+        (_path, _cuts, _start, _isPreview) = (path, cuts, start, isPreview);
+        CutPanel.Visibility = cuts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CutButtons.ItemsSource = cuts;
+        CutText.Text        = "";
+        _cutPoint           = null;
         Title = $"Play - {Path.GetFileName(path)}";
         _timer.Stop();
 
         await StopAsync();
+        if (hadPreview) DeletePreview();
         if (ticket != _ticket) return;   // another file, or the window closing, since
 
         _volumeSet = false;
         _chosen.Clear();
         MessageText.Text = "";
         using (var media = new Media(_vlc, path, FromType.FromPath))
+        {
+            // A little before the picture's own time, as in StepAsync.
+            if (start > 0)
+                media.AddOption(string.Create(CultureInfo.InvariantCulture, $":start-time={Math.Max(0, start - 0.005):0.###}"));
             _player.Play(media);
+        }
         _timer.Start();
         ShowState();
     }
@@ -147,6 +179,11 @@ public partial class PlayWindow : Window
         try
         {
             var state = _player.State;
+            if (state == VLCState.Ended)
+            {
+                Close();
+                return;
+            }
             if (state == VLCState.Error)
                 MessageText.Text = $"VLC could not play {Path.GetFileName(_path)}.";
             PlayButton.Content = IsRunning(state) ? "Pause" : "Play";
@@ -156,7 +193,7 @@ public partial class PlayWindow : Window
             SeekBar.Maximum = Math.Max(1, length);
             if (!_dragging)
             {
-                SeekBar.Value = state == VLCState.Ended ? length : Math.Clamp(_player.Time, 0, length);
+                SeekBar.Value = Math.Clamp(_player.Time, 0, length);
                 TimeText.Text = Clock((long)SeekBar.Value);
             }
 
@@ -210,12 +247,13 @@ public partial class PlayWindow : Window
 
     private void PlayButton_Click(object sender, RoutedEventArgs e) => TogglePlay();
 
-    // A file that has ended, or failed, is opened again from the start.
+    // A file that failed is opened again from the start.
     private void TogglePlay()
     {
+        _cutPoint = null;
         var state = _player.State;
-        if (state is VLCState.Ended or VLCState.Stopped or VLCState.Error)
-            App.Forget(OpenAsync(_path));
+        if (state is VLCState.Stopped or VLCState.Error)
+            App.Forget(OpenAsync(_path, _cuts, _start, _isPreview));
         else
             _player.SetPause(IsRunning(state));
     }
@@ -260,7 +298,71 @@ public partial class PlayWindow : Window
 
     private void SeekTo(long milliseconds)
     {
+        _cutPoint = null;
         if (_player.IsSeekable) _player.Time = Math.Clamp(milliseconds, 0, Math.Max(0, _player.Length));
+    }
+
+    private void Cut_Click(object sender, RoutedEventArgs e) =>
+        App.Forget(CutAsync((PlayCut)((FrameworkElement)sender).DataContext));
+
+    private async Task CutAsync(PlayCut cut)
+    {
+        if (_stepping) return;
+
+        // Away from a cut point, the one that leaves nothing of what is being
+        // cut: the next for a start, the last for an end. VLC's own time can be
+        // a quarter of a second behind its picture, so the nearest one could
+        // keep some (Andy, 2026-12-28). The picture moves to it, to show where
+        // the cut is.
+        if (_cutPoint == null) await StepAsync(cut.Forward, orStay: true);
+        if (_cutPoint is not { } at || !_cuts.Contains(cut)) return;
+
+        CutText.Text = cut.Cut(at);
+    }
+
+    private void PreviousCutPoint_Click(object sender, RoutedEventArgs e) => App.Forget(StepAsync(forward: false));
+
+    private void NextCutPoint_Click(object sender, RoutedEventArgs e) => App.Forget(StepAsync(forward: true));
+
+    // Pauses on the next picture a cut can fall on, or the one before. orStay:
+    // the one showing counts too.
+    private async Task StepAsync(bool forward, bool orStay = false)
+    {
+        if (_cuts.Count == 0 || _stepping || _player.Time < 0) return;
+        _stepping = true;
+        try
+        {
+            var ticket = _ticket;
+            _player.SetPause(true);
+            var point = await JoinCuts.NextStartPointAsync(_path, _cutPoint ?? _player.Time / 1000.0, forward, orStay);
+            if (point is not { } at || ticket != _ticket) return;
+            // VLC shows the first picture at or after the time, so a little
+            // before this one's own is safe from rounding.
+            _player.Time = Math.Max(0, (long)(at * 1000) - 5);
+            _cutPoint    = at;
+            CutText.Text = "";
+        }
+        catch (Exception ex)
+        {
+            // FfprobeService reports a failed probe as a plain Exception.
+            CutText.Text = $"The cut points could not be read: {ex.Message}";
+        }
+        finally
+        {
+            _stepping = false;
+        }
+    }
+
+    private static void DeletePreview()
+    {
+        try
+        {
+            JoinCuts.DeletePreview();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Still in use; the next preview clears the folder.
+        }
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -268,8 +370,11 @@ public partial class PlayWindow : Window
         // An open list has the keys.
         if (AudioBox.IsDropDownOpen || SubtitleBox.IsDropDownOpen) return;
 
+        var ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         switch (e.Key)
         {
+            case Key.Left  when ctrl: App.Forget(StepAsync(forward: false)); break;
+            case Key.Right when ctrl: App.Forget(StepAsync(forward: true)); break;
             case Key.Space:  TogglePlay(); break;
             case Key.Left:   SeekTo(_player.Time - (long)Skip.TotalMilliseconds); break;
             case Key.Right:  SeekTo(_player.Time + (long)Skip.TotalMilliseconds); break;
@@ -315,6 +420,7 @@ public partial class PlayWindow : Window
         Video.MediaPlayer = null;
         _player.Dispose();
         _vlc.Dispose();
+        if (_isPreview) DeletePreview();
         _released = true;
         Close();
     }

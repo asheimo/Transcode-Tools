@@ -10,8 +10,9 @@
 //   - small words (a, of, the, ...) are lowercase, except as the first
 //     or last word, or the first after a dash, colon or bracket
 //   - Roman numerals from II to XXXIX are uppercase
-//   - a term on the Acronym List is written as the list has it, whole
-//     words only, so AAC doesn't touch Isaac
+//   - an entry on the user's list (AppSettings.TitleCaseAcronyms) is
+//     written as the list has it, exact words only, so AAC doesn't touch
+//     Isaac. A # in an entry stands for any number: #th writes 50th
 // ============================================================
 
 using System.Globalization;
@@ -72,8 +73,7 @@ internal static class TitleCase
         title = LowerSmallWords(title);
         title = RomanNumeral.Replace(title, m => m.Value.ToUpperInvariant());
         foreach (var acronym in acronyms.Where(a => a.Length > 0))
-            title = Regex.Replace(title, WordStart + Regex.Escape(acronym) + WordEnd,
-                                  _ => acronym, RegexOptions.IgnoreCase);
+            title = WriteAsListed(title, acronym);
 
         var result = title + rest;
         foreach (var tag in tags)
@@ -94,6 +94,20 @@ internal static class TitleCase
                       name.StartsWith(title, StringComparison.OrdinalIgnoreCase) &&
                       (name.Length == title.Length || !char.IsLetterOrDigit(name[title.Length]));
         return matches ? title + name[title.Length..] : Apply(name, acronyms);
+    }
+
+    // Writes every match of one list entry the way the entry has it, with
+    // the title's own number in place of each #.
+    private static string WriteAsListed(string title, string entry)
+    {
+        var pieces  = entry.Split('#');
+        var pattern = string.Join(@"(\d+)", pieces.Select(Regex.Escape));
+        // The apostrophe of '90s doesn't make the number part of a longer word.
+        var start   = entry[0] == '#' ? @"(?<![\p{L}\p{N}])" : WordStart;
+
+        return Regex.Replace(title, start + pattern + WordEnd,
+            m => pieces[0] + string.Concat(pieces.Skip(1).Select((piece, i) => m.Groups[i + 1].Value + piece)),
+            RegexOptions.IgnoreCase);
     }
 
     private static string LowerSmallWords(string title)

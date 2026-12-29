@@ -37,6 +37,30 @@ public abstract class FileTreeNode : INotifyPropertyChanged
         set { _displayName = value; OnPropertyChanged(); }
     }
 
+    // Bound to the tree row (FileTree's ItemContainerStyle in MainWindow.xaml).
+    private bool _isExpanded;
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set { _isExpanded = value; OnPropertyChanged(); }
+    }
+
+    private bool _isSelected;
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set { _isSelected = value; OnPropertyChanged(); }
+    }
+
+    // One of several files picked with Ctrl or Shift, to join. A TreeView
+    // selects one row at a time, so these are marked beside it.
+    private bool _isMarked;
+    public bool IsMarked
+    {
+        get => _isMarked;
+        set { _isMarked = value; OnPropertyChanged(); }
+    }
+
     // Background colour — used to highlight files that have settings saved.
     // Brushes.Transparent = no highlight (default)
     // Brushes.Green = settings file exists
@@ -77,6 +101,32 @@ public class FileLeafNode : FileTreeNode
     // e.g. "deleted" for a file named "Something-deleted.mkv"
     // null for "Casino Royale (2006).mkv"
     public string? GroupKey { get; set; }
+
+    // The rows under this one, in order: the files a joined title is made from
+    // (JoinedTitles; FileName is then the name the joined file will have), or
+    // the new files a split one makes (SplitTitles). Empty for an ordinary file.
+    public ObservableCollection<FileTreeNode> Rows { get; } = new();
+
+    public List<FilePartNode>  Parts    => Rows.OfType<FilePartNode>().ToList();
+    public List<SplitFileNode> NewFiles => Rows.OfType<SplitFileNode>().ToList();
+
+    public bool HasRows  => Rows.Count > 0;
+    public bool IsJoined => HasRows && Rows[0] is FilePartNode;
+    public bool IsSplit  => HasRows && Rows[0] is SplitFileNode;
+
+    // Shows on each of a split title's rows what it holds, after any change.
+    public void ShowSplitTimes()
+    {
+        var rows = NewFiles;
+        var kept = rows.Count(row => !row.LeftOut);
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].ShowPlace(end: i + 1 < rows.Count ? rows[i + 1].Start : null,
+                              canCombine: i > 0, canLeaveOut: rows[i].LeftOut || kept > 1);
+    }
+
+    // The files on disk this title is made from.
+    public IReadOnlyList<string> SourceFiles =>
+        IsJoined ? Parts.Select(part => part.FileName).ToList() : [FileName];
 
     // Set to true when the filename has no (YYYY) year pattern.
     // Drives the warning indicator in the FileLeafNode DataTemplate.
@@ -126,6 +176,118 @@ public class FileLeafNode : FileTreeNode
         get => _resolutionMismatchTooltip;
         set { _resolutionMismatchTooltip = value; OnPropertyChanged(); }
     }
+}
+
+// ── Part node — one file of a joined title ───────────────────────────
+// Selecting it keeps the title's tracks on screen; Play plays the part.
+// Its line shows what is kept of it when it has cuts (JoinCuts).
+public class FilePartNode : FileTreeNode
+{
+    public required FileLeafNode Title { get; init; }
+
+    private string _fileName = "";
+    public string FileName
+    {
+        get => _fileName;
+        set
+        {
+            _fileName = value;
+            ShowName();
+        }
+    }
+
+    // In seconds; null for the file's own start or end.
+    public double? Start { get; private set; }
+    public double? End   { get; private set; }
+
+    public bool HasCuts => Start != null || End != null;
+
+    public void SetCuts(double? start, double? end)
+    {
+        (Start, End) = (start, end);
+        ShowName();
+        OnPropertyChanged(nameof(HasCuts));
+    }
+
+    private void ShowName()
+    {
+        var name = System.IO.Path.GetFileNameWithoutExtension(_fileName);
+        DisplayName = HasCuts
+            ? $"{name}  ({JoinCuts.Label(Start ?? 0)} - {(End is { } end ? JoinCuts.Label(end) : "end")})"
+            : name;
+    }
+}
+
+// ── Split row — one new file of a split title ────────────────────────
+// Its name is typed in the row, without the ending that makes it an extra
+// ("-featurette"), which is shown after it. Playing it opens the ripped file
+// at its start.
+public class SplitFileNode : FileTreeNode
+{
+    public FileLeafNode Title { get; }
+
+    public SplitFileNode(FileLeafNode title, string fileName, double start, bool leftOut = false)
+    {
+        Title     = title;
+        _fileName = fileName;
+        Start     = start;
+        _leftOut  = leftOut;
+    }
+
+    // With ".mkv".
+    private string _fileName;
+    public string FileName
+    {
+        get => _fileName;
+        set
+        {
+            _fileName = value;
+            OnPropertyChanged(nameof(TypedName));
+            OnPropertyChanged(nameof(Ending));
+        }
+    }
+
+    public string Ending    => SplitTitles.EndingOf(_fileName);
+    public string TypedName => System.IO.Path.GetFileNameWithoutExtension(_fileName)[..^Ending.Length];
+
+    // The file name for what was typed: it keeps this row's ending unless it
+    // was typed with one of its own.
+    public string FileNameFor(string typed) =>
+        typed + (SplitTitles.EndingOf(typed + ".mkv").Length > 0 ? "" : Ending) + ".mkv";
+
+    // Where it starts in the ripped file, in seconds.
+    public double Start { get; set; }
+
+    private bool _leftOut;
+    public bool LeftOut
+    {
+        get => _leftOut;
+        set
+        {
+            _leftOut = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsKept));
+        }
+    }
+
+    public bool IsKept => !_leftOut;
+
+    // "0:04:56 - 0:08:21", and what the row's menu offers (ShowSplitTimes).
+    public string Times       { get; private set; } = "";
+    public bool   CanCombine  { get; private set; }
+    public bool   CanLeaveOut { get; private set; }
+
+    public void ShowPlace(double? end, bool canCombine, bool canLeaveOut)
+    {
+        Times       = $"{JoinCuts.Label(Start)} - {(end is { } at ? JoinCuts.Label(at) : "end")}{(LeftOut ? "  left out" : "")}";
+        CanCombine  = canCombine;
+        CanLeaveOut = canLeaveOut;
+        OnPropertyChanged(nameof(Times));
+        OnPropertyChanged(nameof(CanCombine));
+        OnPropertyChanged(nameof(CanLeaveOut));
+    }
+
+    public SplitPart ToPart() => new(FileName, Start, LeftOut);
 }
 
 // ── FOLDER LIST NODES (left panel) ───────────────────────────────────

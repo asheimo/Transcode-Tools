@@ -950,7 +950,7 @@ public static class TitleNaming
         return null;
     }
 
-    private static string? FileNameProblem(string name)
+    internal static string? FileNameProblem(string name)
     {
         if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return "The name contains a character Windows does not allow in a file name: \\ / : * ? \" < > |";

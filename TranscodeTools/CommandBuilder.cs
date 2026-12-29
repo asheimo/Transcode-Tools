@@ -29,17 +29,22 @@ public static class CommandBuilder
     //
     // Parameters:
     //   outputFile       — the full path mkvmerge writes
-    //   inputFile        — the full path of the source .mkv
+    //   inputFiles       — the full path of the source .mkv, or of each part
+    //                      of a joined title in order (JoinedTitles)
     //   audioTracks      — current state of the audio ListView (may be reordered)
     //   subtitleTracks   — current state of the subtitle ListView
+    //   extraOptions     — a joined title's frame rate tag (JoinCheck.RatesTag)
+    //                      and cuts (JoinCuts.SplitOptionAsync), or a split
+    //                      title's new files (SplitTitles.SplitOptionAsync)
     //
     // Returns the complete mkvmerge command string, or throws an
     // InvalidOperationException if no audio tracks are selected.
     public static string BuildRemuxCommand(
         string outputFile,
-        string inputFile,
+        IReadOnlyList<string> inputFiles,
         ObservableCollection<RemuxAudioTrack> audioTracks,
-        ObservableCollection<RemuxSubtitleTrack> subtitleTracks)
+        ObservableCollection<RemuxSubtitleTrack> subtitleTracks,
+        string extraOptions = "")
     {
         // ── Validate audio selection ──────────────────────────────────
         // mkvmerge requires at least one audio track. Match the original
@@ -51,9 +56,18 @@ public static class CommandBuilder
 
         var selectedSubtitles = subtitleTracks.Where(t => t.IsSelected).ToList();
 
-        var nameNoExt    = Path.GetFileNameWithoutExtension(inputFile);
+        // The output has the title's own name, which a joined title's parts don't.
+        var nameNoExt    = Path.GetFileNameWithoutExtension(outputFile);
         var mkvMergePath = AppSettings.Instance.MKVMerge_Path;
         var options      = AppSettings.Instance.MKVMerge_Options;
+
+        // Which tracks to take from a file. mkvmerge applies these to the next
+        // file only, so a joined title repeats them for each part.
+        var tracksToKeep = $" --video-tracks 0 --audio-tracks {string.Join(",", selectedAudio.Select(t => t.OriginalTrackIndex))}" +
+            (selectedSubtitles.Count > 0
+                ? $" --subtitle-tracks {string.Join(",", selectedSubtitles.Select(t => t.OriginalTrackIndex))}"
+                // Without this flag, mkvmerge includes all subtitle tracks by default.
+                : " --no-subtitles");
 
         // StringBuilder is more efficient than string concatenation in a loop.
         // In VB.NET you would use String.Concat or &= — same idea, but
@@ -70,7 +84,6 @@ public static class CommandBuilder
         // Video is always track 0 and always included. The original always
         // hardcoded this, and we do the same.
         sb.Append(" --default-track 0");
-        sb.Append(" --video-tracks 0");
 
         // ── Default audio track ───────────────────────────────────────
         // The track marked IsDefault gets --default-track <index>.
@@ -92,35 +105,21 @@ public static class CommandBuilder
         foreach (var t in selectedSubtitles.Where(t => t.IsForced))
             sb.Append($" --forced-track {t.OriginalTrackIndex}");
 
-        // ── Audio track list ──────────────────────────────────────────
-        // "--audio-tracks 1,3,2" tells mkvmerge which audio streams to include.
-        var audioIndexes = selectedAudio.Select(t => t.OriginalTrackIndex.ToString());
-        sb.Append($" --audio-tracks {string.Join(",", audioIndexes)}");
+        // ── Tracks to keep ────────────────────────────────────────────
+        sb.Append(tracksToKeep);
 
-        // ── Subtitle track list ───────────────────────────────────────
-        if (selectedSubtitles.Count > 0)
+        // ── Subtitle track names ──────────────────────────────────────
+        // Per-track names: mkvmerge --track-name <TID>:"name" writes
+        // the Matroska "Name" header element. Only emit when the user
+        // actually has a title set — empty string means "use source
+        // value" (or, for untitled source tracks, leave it blank).
+        // Any double-quote in the title is stripped defensively since
+        // it would break argument quoting; backslash is left alone
+        // (mkvmerge treats it literally, not as an escape).
+        foreach (var t in selectedSubtitles.Where(t => !string.IsNullOrWhiteSpace(t.Title)))
         {
-            var subIndexes = selectedSubtitles.Select(t => t.OriginalTrackIndex.ToString());
-            sb.Append($" --subtitle-tracks {string.Join(",", subIndexes)}");
-
-            // Per-track names: mkvmerge --track-name <TID>:"name" writes
-            // the Matroska "Name" header element. Only emit when the user
-            // actually has a title set — empty string means "use source
-            // value" (or, for untitled source tracks, leave it blank).
-            // Any double-quote in the title is stripped defensively since
-            // it would break argument quoting; backslash is left alone
-            // (mkvmerge treats it literally, not as an escape).
-            foreach (var t in selectedSubtitles.Where(t => !string.IsNullOrWhiteSpace(t.Title)))
-            {
-                var safeTitle = t.Title.Replace("\"", "");
-                sb.Append($" --track-name {t.OriginalTrackIndex}:\"{safeTitle}\"");
-            }
-        }
-        else
-        {
-            // No subtitles selected — explicitly tell mkvmerge to drop them all.
-            // Without this flag, mkvmerge includes all subtitle tracks by default.
-            sb.Append(" --no-subtitles");
+            var safeTitle = t.Title.Replace("\"", "");
+            sb.Append($" --track-name {t.OriginalTrackIndex}:\"{safeTitle}\"");
         }
 
         // ── Track order ───────────────────────────────────────────────
@@ -147,10 +146,47 @@ public static class CommandBuilder
         if (!string.IsNullOrWhiteSpace(options))
             sb.Append($" {options.Trim()}");
 
-        // ── Input file ────────────────────────────────────────────────
-        sb.Append($" \"{inputFile}\"");
+        // ── Frame rate tag, cuts and splits ───────────────────────────
+        sb.Append(extraOptions);
+
+        // ── Input files ───────────────────────────────────────────────
+        sb.Append($" \"{inputFiles[0]}\"");
+        foreach (var part in inputFiles.Skip(1))
+            sb.Append($"{tracksToKeep} + \"{part}\"");
 
         return sb.ToString();
+    }
+
+    // Keeps every track, for a joined or split title with no saved settings: as
+    // a file with none is copied as it is.
+    public static string BuildKeepAllCommand(string outputFile, IReadOnlyList<string> inputFiles, string extraOptions = "") =>
+        $"\"{AppSettings.Instance.MKVMerge_Path}\" --output \"{outputFile}\"" +
+        $" --title \"{MetadataTitle(Path.GetFileNameWithoutExtension(outputFile))}\"" +
+        extraOptions +
+        $" {string.Join(" + ", inputFiles.Select(file => $"\"{file}\""))}";
+
+    // Gives a finished file the title from its own name, which mkvmerge can't do
+    // for each file of a split. mkvpropedit comes with mkvmerge.
+    public static string BuildTitleCommand(string file, string finalName) =>
+        $"\"{MkvPropEditPath}\" --quiet \"{file}\" --edit info --set \"title={MetadataTitle(Path.GetFileNameWithoutExtension(finalName))}\"";
+
+    public static string MkvPropEditPath =>
+        Path.Combine(Path.GetDirectoryName(AppSettings.Instance.MKVMerge_Path) ?? "", "mkvpropedit.exe");
+
+    // Splits a command into the program and its arguments. The program
+    // is quoted in every command CommandBuilder writes.
+    internal static (string Exe, string Args) SplitCommand(string command)
+    {
+        if (command.StartsWith('"'))
+        {
+            var endQuote = command.IndexOf('"', 1);
+            return (command[1..endQuote], command[(endQuote + 1)..].Trim());
+        }
+
+        var firstSpace = command.IndexOf(' ');
+        return firstSpace > 0
+            ? (command[..firstSpace], command[(firstSpace + 1)..].Trim())
+            : (command, "");
     }
 
     // ── Title metadata ────────────────────────────────────────────────
@@ -503,6 +539,12 @@ public static class CommandBuilder
         // defined above. Normal path: -map 0:v:0 maps the first video stream.
         sb.Append(hasBurn ? " -map [vout]" : " -map 0:v:0");
         sb.Append($" -c:v {encodeCodec}");
+
+        // A joined file with more than one frame rate: ffmpeg times pictures
+        // by the first rate, and drops those of a faster part. This clock has
+        // a place for every usual rate, so each picture keeps its own time.
+        if (video?.HasMixedRates == true)
+            sb.Append(" -enc_time_base:v 1/120000");
 
         // NVENC HEVC: always use -profile main10.
         // Testing confirmed -profile main10 is faster than -highbitdepth +

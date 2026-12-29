@@ -62,6 +62,8 @@ For TV shows, click the season in the left pane; its episodes are listed on the 
 
 Click any individual file to load its tracks into the bottom panels.
 
+If a title comes in parts, you can make them one file. See [Joining Files](03a-Joining-Files).
+
 ## 3.3 The Video, Audio, and Subtitle Panels
 
 When you click a file in the right pane, the bottom of the window populates with three tables, one for each track type. ffprobe analyzes the file in the background and pulls in everything it finds.
@@ -125,7 +127,7 @@ A note on persistence: subtitle titles you set during remux carry through to the
 
 Sometimes it's hard to tell from the table alone whether a track is what you think it is. Three buttons at the bottom of the window help:
 
-- **Play** — plays the selected file in the app. **Audio** and **Subtitles** lists switch between its tracks, and there is a seek bar and a volume control. Space pauses, Left and Right skip 10 seconds, Esc closes the window. While a file is open there, Windows won't let you rename it.
+- **Play** — plays the selected file in the app. **Audio** and **Subtitles** lists switch between its tracks, and there is a seek bar and a volume control. Space pauses, Left and Right skip 10 seconds, Esc closes the window. It also closes by itself when the file ends. While a file is open there, Windows won't let you rename it.
 - **Open in SubtitleEdit** — opens the file in Subtitle Edit, where you can read through a subtitle track. Greyed out until Subtitle Edit is set in [Preferences → Tool Paths](06a-Preferences-Tool-Paths).
 - **Open Folder in Explorer** — opens the source folder.
 
@@ -209,6 +211,7 @@ A few useful actions live on right-click menus:
 
 - **A movie folder (left pane)** — **Rename**. Renames the folder on disk and its settings folders.
 - **A file (right pane)** — **Rename** (renames the file and its settings file), **Delete Settings File** (asks first), **Open Settings Folder**, and **Fix Resolution Label** when the file's resolution label is wrong.
+- **Several files (right pane)** — **Join** makes them one title. A joined title also has **Preview Join** and **Separate**, and its parts have **Clear Cuts**. See [Joining Files](03a-Joining-Files).
 - **A subtitle row** — **Edit Title…**
 - **The Run window's OUTPUT pane** — **View Log**, when logging is on.
 
@@ -216,6 +219,7 @@ A few useful actions live on right-click menus:
 
 You've now got the full picture of remuxing. From here:
 
+- **[Joining Files](03a-Joining-Files)** — Make one file from a title that comes in parts.
 - **[Transcode Workflow](04-Transcode-Workflow)** — The same level of detail for the transcode side, where the file size savings happen.
 - **[File Name Corrections](05-File-Name-Corrections)** — If your folder names need cleanup, this is where the title case, resolution append, and missing year features are explained.
 - **[Auto-Move and Output Verification](09-Auto-Move)** — The full story on the `Completed\` folder, the folder colors, and the output checkmarks.

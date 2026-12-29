@@ -77,11 +77,15 @@ public partial class RunRemux : Window
 
     // Per-folder file lists — built before the loop starts, keyed on the
     // selected folder (movie folder or show season folder).
-    // _folderFiles:    the files queued for that folder.
+    // _folderFiles:    the files queued for that folder, by name.
     // _folderFileDone: incremented after each ProcessFileAsync completes.
     // When Done == the folder's file count, FinishFolder settles its move.
     private readonly Dictionary<string, List<string>> _folderFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int>          _folderFileDone = new(StringComparer.OrdinalIgnoreCase);
+
+    // The joined titles of the run: the files each is made from, by
+    // "Folder\File.mkv". They move to Completed\ in its place.
+    private readonly Dictionary<string, IReadOnlyList<string>> _joinedParts = new(StringComparer.OrdinalIgnoreCase);
 
     // Clashes with Completed\, settled by the one prompt at Start.
     // _overwriteFiles: "Folder\File.mkv" paths the user agreed to overwrite.
@@ -110,7 +114,7 @@ public partial class RunRemux : Window
     {
         Done,
         Left,     // done, but the user said No to overwriting in Completed\
-        Kept,     // a short file was kept
+        Kept,     // a short file was kept, or a join finished with a warning
         Failed,
     }
 
@@ -273,7 +277,6 @@ public partial class RunRemux : Window
         {
             if (ct.IsCancellationRequested) return;
 
-            var inputFolder  = Path.Combine(_inputDirectory,  relPath);
             var outputFolder = Path.Combine(_outputDirectory, relPath);
 
             // ── Background work: collect file name sets ───────────────
@@ -284,10 +287,8 @@ public partial class RunRemux : Window
             {
                 try
                 {
-                    inputMkvs = Directory.GetFiles(inputFolder, "*.mkv")
-                        .Select(Path.GetFileName)
-                        .Where(f => f != null)
-                        .Select(f => f!)
+                    inputMkvs = JoinedTitles.List(_inputDirectory, relPath, _isTranscodeMode)
+                        .SelectMany(title => title.OutputFiles)
                         .ToArray();
                 }
                 catch { inputMkvs = Array.Empty<string>(); }
@@ -329,7 +330,7 @@ public partial class RunRemux : Window
                 {
                     if (fileItem.Tag is RunFileNode fileNode)
                     {
-                        var exists = outputFiles!.Contains(fileNode.FileName);
+                        var exists = fileNode.OutputFiles.All(outputFiles!.Contains);
                         SetFileCheckmark(fileItem, exists);
                     }
                 }
@@ -543,18 +544,11 @@ public partial class RunRemux : Window
         if (!showFiles) return treeItem;
 
         // ── File children (show files mode only) ─────────────────────
-        var fullPath = Path.Combine(_inputDirectory, folderRelativePath);
         try
         {
-            var files = Directory.GetFiles(fullPath, "*.mkv")
-                .Select(Path.GetFileName)
-                .Where(f => f != null)
-                .OrderBy(f => f);
-
-            foreach (var fileName in files)
+            foreach (var title in JoinedTitles.List(_inputDirectory, folderRelativePath, _isTranscodeMode))
             {
-                if (fileName == null) continue;
-
+                var fileName     = title.FileName;
                 var nameNoExt    = Path.GetFileNameWithoutExtension(fileName);
                 var settingsFile = FileSettings.PathFor(_inputDirectory, _isTranscodeMode,
                                                         folderRelativePath, fileName);
@@ -565,7 +559,7 @@ public partial class RunRemux : Window
                 var fileNode = new RunFileNode
                 {
                     FolderName  = folderRelativePath,
-                    FileName    = fileName,
+                    Title       = title,
                     HasSettings = hasSettings
                 };
 
@@ -576,7 +570,7 @@ public partial class RunRemux : Window
                     Foreground = (Brush)Application.Current.FindResource("ForegroundColor"),
                     Background = blocked ? BlockedBrush : hasSettings ? Brushes.Green : Brushes.White,
                     IsEnabled  = !blocked,
-                    ToolTip    = reason,
+                    ToolTip    = reason ?? RowsTip(fileNode),
                     Tag        = fileNode
                 };
                 // A disabled control shows no tooltip unless told to.
@@ -597,6 +591,12 @@ public partial class RunRemux : Window
 
         return treeItem;
     }
+
+    // What a joined title is made from, or a split one makes.
+    private static string? RowsTip(RunFileNode file) =>
+        file.IsJoined ? "Joins:\n"       + string.Join("\n", file.SourceFiles)
+      : file.IsSplit  ? "Splits into:\n" + string.Join("\n", file.OutputFiles)
+      : null;
 
     private static readonly Brush BlockedBrush =
         new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E53935"));
@@ -619,9 +619,8 @@ public partial class RunRemux : Window
 
             foreach (var folder in selectable)
             {
-                foreach (var file in Directory.GetFiles(Path.Combine(_inputDirectory, folder), "*.mkv"))
+                foreach (var (fileName, _, _) in JoinedTitles.List(_inputDirectory, folder, _isTranscodeMode))
                 {
-                    var fileName = Path.GetFileName(file);
                     var record   = FileSettings.PathFor(_inputDirectory, _isTranscodeMode, folder, fileName);
                     if (File.Exists(record) && FileSettings.Problem(record, _isTranscodeMode) is { } problem)
                         blocked[Path.Combine(folder, fileName)] = problem;
@@ -887,6 +886,7 @@ public partial class RunRemux : Window
         // the entire run to finish.
         _folderFiles.Clear();
         _folderFileDone.Clear();
+        _joinedParts.Clear();
         _folderNodes.Clear();
 
         foreach (var file in filesToProcess)
@@ -895,6 +895,8 @@ public partial class RunRemux : Window
                 _folderFiles[file.FolderName] = files = new List<string>();
             files.Add(file.FileName);
             _folderFileDone[file.FolderName] = 0;
+            if (file.IsJoined)
+                _joinedParts[Path.Combine(file.FolderName, file.FileName)] = file.SourceFiles;
         }
 
         // Walk the live tree to populate _folderNodes with TreeItem references.
@@ -1025,11 +1027,14 @@ public partial class RunRemux : Window
     private bool ConfirmOutputOverwrites(List<RunFileNode> filesToProcess)
     {
         _overwriteOutputs.Clear();
-        var clashing = filesToProcess.Where(f => File.Exists(FinalOutputPath(f))).ToList();
+        var clashing = filesToProcess
+            .SelectMany(f => f.OutputFiles.Select(name => (f.FolderName, FileName: name)))
+            .Where(f => File.Exists(OutputPath(f.FolderName, f.FileName)))
+            .ToList();
         if (clashing.Count == 0) return true;
-        var existing = clashing.Select(FinalOutputPath).ToList();
+        var existing = clashing.Select(f => OutputPath(f.FolderName, f.FileName)).ToList();
 
-        var listed = FileListing.Lines(clashing.Select(f => (f.FolderName, f.FileName)).ToList());
+        var listed = FileListing.Lines(clashing);
 
         var heading = existing.Count == 1 ? "1 file already exists." : $"{existing.Count} files already exist.";
         if (!ConfirmDialog.Show(this, $"{heading} Overwrite?\n\n{listed}", "Files Already Exist",
@@ -1049,7 +1054,7 @@ public partial class RunRemux : Window
     {
         var completedRoot = Path.Combine(_inputDirectory, "Completed");
         var clashes = filesToProcess
-            .Select(f => Path.Combine(f.FolderName, f.FileName))
+            .SelectMany(f => f.SourceFiles.Select(name => Path.Combine(f.FolderName, name)))
             .Where(rel => File.Exists(Path.Combine(completedRoot, rel)))
             .ToList();
         if (clashes.Count == 0) return;
@@ -1120,9 +1125,10 @@ public partial class RunRemux : Window
         }
     }
 
-    // Moves the files into Completed\. Stops at the first one that fails; the
-    // files already moved stay moved. Returns how many moved and, if it
-    // stopped, what went wrong. Runs on a worker thread.
+    // Moves the files into Completed\, a joined title's parts in its place.
+    // Stops at the first one that fails; the files already moved stay moved.
+    // Returns how many of `files` moved and, if it stopped, what went wrong.
+    // Runs on a worker thread.
     private (int Moved, string? Problem) MoveFolderFiles(string folder, List<string> files, string completedRoot)
     {
         var source = Path.Combine(_inputDirectory, folder);
@@ -1134,9 +1140,10 @@ public partial class RunRemux : Window
             Directory.CreateDirectory(dest);
             foreach (var fileName in files)
             {
-                var rel = Path.Combine(folder, fileName);
-                File.Move(Path.Combine(source, fileName), Path.Combine(dest, fileName),
-                          overwrite: _overwriteFiles.Contains(rel));
+                var title = Path.Combine(folder, fileName);
+                foreach (var name in _joinedParts.GetValueOrDefault(title, [fileName]))
+                    File.Move(Path.Combine(source, name), Path.Combine(dest, name),
+                              overwrite: _overwriteFiles.Contains(Path.Combine(folder, name)));
                 moved++;
             }
         }
@@ -1358,7 +1365,8 @@ public partial class RunRemux : Window
 
     // ── Process a single file ─────────────────────────────────────────
     // A file with a settings record runs the command built from it. With
-    // no record, Remux copies the file as it is (robocopy); Transcode runs
+    // no record, Remux copies the file as it is (robocopy), or joins or splits
+    // a title with every track kept; Transcode runs
     // a command built from defaults (not saved), or copies the file too
     // when Always Convert to HEVC is off. A Test Mode file is always
     // encoded, since that is what it was ticked for.
@@ -1424,24 +1432,33 @@ public partial class RunRemux : Window
         void LogCommand(string command)
         {
             LogLine($"Command: {command}");
-            LogLine($"Output:  {finalPath}");
+            LogLine($"Output:  {(file.IsSplit ? Path.GetDirectoryName(finalPath) : finalPath)}");
             LogLine("");
         }
 
-        var succeeded  = false;
-        var keepStaged = false;
-        _failure       = writeLog ? "Failed, see the log" : "Failed, see the output";
+        var succeeded         = false;
+        var keepStaged        = false;
+        var joinedWithWarning = false;
+        var madeFiles         = new List<string>();
+        var joinOptions       = "";
+        _failure              = writeLog ? "Failed, see the log" : "Failed, see the output";
 
         try
         {
-            if (!PrepareStaging(stagePath, LogLine)) return;
+            if (!StagedFiles(file, stagePath).All(path => PrepareStaging(path, LogLine))) return;
 
-            var inputFile = Path.Combine(_inputDirectory, file.FolderName, file.FileName);
+            var inputFiles = file.SourceFiles
+                .Select(name => Path.Combine(_inputDirectory, file.FolderName, name)).ToList();
+            if (file.IsJoined)
+            {
+                if (await PrepareJoinAsync(inputFiles, stagePath, madeFiles, LogLine, logWriter) is not { } options) return;
+                joinOptions = options;
+            }
 
             var encodeFromDefaults = _isTranscodeMode && (settings.AlwaysConvertToHevc || _testMode);
-            if (File.Exists(settingsFile) || encodeFromDefaults)
+            if (File.Exists(settingsFile) || encodeFromDefaults || file.IsJoined || file.IsSplit)
             {
-                if (await BuildCommandAsync(settingsFile, inputFile, stagePath,
+                if (await BuildCommandAsync(file, settingsFile, inputFiles, stagePath, joinOptions,
                                             ffmpegVerboseLogging, mkvMergeVerbose, LogLine) is not { } run)
                     return;
 
@@ -1449,7 +1466,7 @@ public partial class RunRemux : Window
                 if (_isTranscodeMode)
                     await LogTranscodeSummaryAsync(run.Command, logWriter);
 
-                var (exe, args) = SplitCommand(run.Command);
+                var (exe, args) = CommandBuilder.SplitCommand(run.Command);
                 var (exitCode, framesWritten) = await RunProcessAsync(exe, args, logWriter: logWriter,
                                    verboseLogging: _isTranscodeMode && ffmpegVerboseLogging);
 
@@ -1459,6 +1476,7 @@ public partial class RunRemux : Window
                 var mkvMergeWarnings = !_isTranscodeMode && exitCode == MkvMergeWarningsExitCode;
                 if (mkvMergeWarnings)
                     LogLine("  mkvmerge finished with warnings (see above).");
+                joinedWithWarning = mkvMergeWarnings && file.IsJoined;
                 succeeded = exitCode == 0 || mkvMergeWarnings;
 
                 // ffmpeg ends with 0 even when a damaged file lost most of
@@ -1484,12 +1502,19 @@ public partial class RunRemux : Window
                 succeeded = exitCode is >= 0 and <= 7;
             }
 
-            if (succeeded)
+            if (succeeded && file.IsSplit)
+                (succeeded, keepStaged) = await PlaceNewFilesAsync(file, stagePath, LogLine, logWriter);
+            else if (succeeded)
                 succeeded = PlaceOutput(stagePath, finalPath, LogLine, out keepStaged);
         }
         finally
         {
-            if (succeeded)
+            if (succeeded && joinedWithWarning)
+            {
+                // Its parts stay in Input until the user has checked it.
+                SetFileRow(file, RowState.Kept, "Joined with a warning, check that it plays. Source files not moved");
+            }
+            else if (succeeded)
             {
                 SetFileRow(file, RowState.Done, "Done, source file not moved");
             }
@@ -1498,8 +1523,11 @@ public partial class RunRemux : Window
                 if (!_cancelRequested)
                     SetFileRow(file, RowState.Failed, _failure);
                 if (!keepStaged)
-                    DeleteStaged(stagePath, LogLine);
+                    foreach (var staged in StagedFiles(file, stagePath))
+                        DeleteStaged(staged, LogLine);
             }
+            foreach (var made in madeFiles)
+                DeleteStaged(made, LogLine);
             var stageFolder = Path.GetDirectoryName(stagePath)!;
             if (Directory.Exists(stageFolder))
                 RemoveEmptyFolders(stageFolder, _outputDirectory);
@@ -1555,20 +1583,102 @@ public partial class RunRemux : Window
         return false;
     }
 
+    // ── Before a join ─────────────────────────────────────────────────
+    // What a joined title's parts need first (JoinCheck):
+    //   - Different frame rates: the option that tags the joined file, for
+    //     Transcode to keep them. Returned, or "" for none.
+    //   - Different video setup data: each part has to carry it in the video
+    //     itself or the picture breaks at the join. A part that doesn't is
+    //     copied into the staging folder with it added, and the copy takes
+    //     its place in inputFiles.
+    // Files written for this are listed in madeFiles for the caller to
+    // delete. Null when something failed, logged.
+    private async Task<string?> PrepareJoinAsync(List<string> inputFiles, string stagePath, List<string> madeFiles,
+                                                 Action<string> log, TextWriter? logWriter)
+    {
+        try
+        {
+            var parts = new List<List<JoinTrack>>();
+            foreach (var path in inputFiles)
+                parts.Add(await FfprobeService.ProbeJoinTracksAsync(path));
+
+            var tagOption = "";
+            if (JoinCheck.RatesTagXml(parts) is { } tag)
+            {
+                var tagFile = Path.ChangeExtension(stagePath, ".tags.xml");
+                madeFiles.Add(tagFile);
+                await File.WriteAllTextAsync(tagFile, tag);
+                tagOption = $" --global-tags \"{tagFile}\"";
+                log("  The parts have different frame rates. Tagging the file so Transcode keeps them.");
+            }
+            if (!JoinCheck.SetupDiffers(parts)) return tagOption;
+
+            for (var i = 0; i < parts.Count; i++)
+            {
+                if (JoinCheck.VideoOf(parts[i]) is not { } video ||
+                    JoinCheck.CarriesSetup(video, await FfprobeService.ProbeFirstVideoPacketAsync(inputFiles[i]))) continue;
+
+                if (string.IsNullOrWhiteSpace(AppSettings.Instance.FFmpeg_Path))
+                {
+                    log("  Joining these files needs ffmpeg. Set its path in Preferences.");
+                    _failure = "Needs ffmpeg, set its path in Preferences";
+                    return null;
+                }
+
+                var copy = Path.ChangeExtension(stagePath, $".part{i + 1}.mkv");
+                madeFiles.Add(copy);
+                log($"  Adding the video setup data to part {i + 1}, so it plays after the join.");
+                var (exe, args) = CommandBuilder.SplitCommand(JoinCheck.AddSetupCommand(video, inputFiles[i], copy));
+                log($"Command: \"{exe}\" {args}");
+                var (exitCode, _) = await RunProcessAsync(exe, args, logWriter: logWriter);
+                if (exitCode != 0) return null;
+                inputFiles[i] = copy;
+            }
+            return tagOption;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"  Could not write to {StagingFolderName}\\: {ex.Message}");
+            _failure = "Could not write to the Output folder";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            // FfprobeService reports a failed probe as a plain Exception.
+            log($"  Could not read a part's tracks: {ex.Message}");
+            _failure = "A part could not be read";
+            return null;
+        }
+    }
+
     // ── Command from the settings record ──────────────────────────────
     // Builds the file's command from its settings record (or, for
     // Transcode with no record, from defaults), writing to stagePath. The
     // file is probed first so the record can be checked against its
     // tracks. A record saved for the other GPU, one that can't be read,
     // or one naming tracks the file doesn't have stops the file, logged.
-    // Returns null when the file can't run.
-    private async Task<RunCommand?> BuildCommandAsync(string settingsFile, string inputFile, string stagePath,
+    // Returns null when the file can't run. inputFiles is one file, or a
+    // joined title's parts, whose tracks are the first one's; extraOptions
+    // is what PrepareJoinAsync returned for them.
+    private async Task<RunCommand?> BuildCommandAsync(RunFileNode file, string settingsFile,
+        IReadOnlyList<string> inputFiles, string stagePath, string extraOptions,
         bool ffmpegVerbose, bool mkvMergeVerbose, Action<string> log)
     {
         FfprobeService.ProbeResult probe;
         try
         {
-            probe = await FfprobeService.ProbeFileAsync(inputFile);
+            probe = await FfprobeService.ProbeFileAsync(inputFiles[0]);
+            if (file.IsJoined)
+                extraOptions += await JoinCuts.SplitOptionAsync(
+                    file.Parts.Zip(inputFiles, (part, path) => new JoinInput(path, part.Start, part.End)).ToList());
+            if (file.IsSplit && !File.Exists(CommandBuilder.MkvPropEditPath))
+            {
+                log($"  Splitting needs mkvpropedit, which comes with mkvmerge. It isn't at {CommandBuilder.MkvPropEditPath}.");
+                _failure = "Needs mkvpropedit, see the output";
+                return null;
+            }
+            if (file.IsSplit)
+                extraOptions += await SplitTitles.SplitOptionAsync(inputFiles[0], file.Title.NewFiles);
         }
         catch (Exception ex)
         {
@@ -1604,7 +1714,7 @@ public partial class RunRemux : Window
                 }
 
                 var command = CommandBuilder.BuildTranscodeCommand(
-                    stagePath, inputFile, video, audio, subtitles, ffmpegVerbose, qualityFlags);
+                    stagePath, inputFiles[0], video, audio, subtitles, ffmpegVerbose, qualityFlags);
                 if (_testMode) return new RunCommand(ApplyTestMode(command));
 
                 return video.FirstOrDefault() is { } track
@@ -1614,6 +1724,12 @@ public partial class RunRemux : Window
 
             if (FileSettings.Read<RemuxSettings>(settingsFile) is not { } remux)
             {
+                if (file.IsJoined || file.IsSplit)
+                {
+                    log("  (No settings file found, so every track is kept)");
+                    var keepAll = CommandBuilder.BuildKeepAllCommand(stagePath, inputFiles, extraOptions);
+                    return new RunCommand(mkvMergeVerbose ? InjectMkvMergeVerbose(keepAll) : keepAll);
+                }
                 log($"  The settings file is no longer there: {settingsFile}");
                 return null;
             }
@@ -1623,7 +1739,7 @@ public partial class RunRemux : Window
             if (HasMissingTracks(FileSettings.ApplyRemux(remux, remuxAudio, remuxSubtitles), log))
                 return null;
 
-            var remuxCommand = CommandBuilder.BuildRemuxCommand(stagePath, inputFile, remuxAudio, remuxSubtitles);
+            var remuxCommand = CommandBuilder.BuildRemuxCommand(stagePath, inputFiles, remuxAudio, remuxSubtitles, extraOptions);
             return new RunCommand(mkvMergeVerbose ? InjectMkvMergeVerbose(remuxCommand) : remuxCommand);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -1651,17 +1767,30 @@ public partial class RunRemux : Window
     // ── Output paths ──────────────────────────────────────────────────
     // A file's finished path: <Output>\<folder>\<file>, the same name as
     // the source. Test mode adds its [test-nvenc] / [test-qsv] moniker.
-    private string FinalOutputPath(RunFileNode file)
+    private string FinalOutputPath(RunFileNode file) => OutputPath(file.FolderName, file.FileName);
+
+    private string OutputPath(string folder, string fileName)
     {
-        var path = Path.Combine(_outputDirectory, file.FolderName, file.FileName);
+        var path = Path.Combine(_outputDirectory, folder, fileName);
         return _testMode ? TestModePath(path) : path;
     }
 
     // Where the file is written while it runs:
-    // <Output>\Processing\<folder>\<file>, under its finished name.
+    // <Output>\Processing\<folder>\<file>, under its finished name. The new
+    // files of a split title get theirs once they are written (StagedFiles).
     private string StagingPath(RunFileNode file) =>
         Path.Combine(_outputDirectory, StagingFolderName, file.FolderName,
-                     Path.GetFileName(FinalOutputPath(file)));
+                     file.IsSplit ? "split.mkv" : Path.GetFileName(FinalOutputPath(file)));
+
+    // The files a run of this one leaves in the staging folder, in order.
+    // mkvmerge writes a split's as split-001.mkv, split-002.mkv, or as
+    // split.mkv when there is only one. Its own numbering is used: told where
+    // to put the number (%03d), it crashes on a folder name with a Plex tag in
+    // braces (measured 2026-12-28, mkvmerge 82).
+    private static List<string> StagedFiles(RunFileNode file, string stagePath) =>
+        file.OutputFiles.Count == 1
+            ? [stagePath]
+            : file.OutputFiles.Select((_, i) => Path.ChangeExtension(stagePath, null) + $"-{i + 1:000}.mkv").ToList();
 
     // Creates the staging folder and clears anything a crashed run left
     // at the staging path, so the one file there is this run's.
@@ -1715,6 +1844,41 @@ public partial class RunRemux : Window
         }
     }
 
+    // Gives a split title's new files their titles, then puts them in place
+    // under their own names. All or none are started on: a file missing from
+    // what mkvmerge wrote fails the split before any is placed. KeepStaged: one
+    // could not be placed, so what is still in the staging folder is kept.
+    private async Task<(bool Succeeded, bool KeepStaged)> PlaceNewFilesAsync(
+        RunFileNode file, string stagePath, Action<string> log, TextWriter? logWriter)
+    {
+        var staged  = StagedFiles(file, stagePath);
+        var written = staged.Count(File.Exists);
+        if (written < staged.Count)
+        {
+            log($"  Only {written} of {staged.Count} new files were written.");
+            return (false, false);
+        }
+
+        foreach (var (path, name) in staged.Zip(file.OutputFiles))
+        {
+            var (exe, args) = CommandBuilder.SplitCommand(CommandBuilder.BuildTitleCommand(path, name));
+            var (exitCode, _) = await RunProcessAsync(exe, args, logWriter: logWriter);
+            if (exitCode is not (0 or MkvMergeWarningsExitCode))
+            {
+                log($"  Could not write the title into {name}.");
+                return (false, false);
+            }
+        }
+
+        foreach (var (path, name) in staged.Zip(file.OutputFiles))
+        {
+            var finalPath = OutputPath(file.FolderName, name);
+            if (!PlaceOutput(path, finalPath, log, out var keepStaged)) return (false, keepStaged);
+            log($"  New file: {finalPath}");
+        }
+        return (true, false);
+    }
+
     // Deletes a cancelled or failed file's partial output.
     private static void DeleteStaged(string stagePath, Action<string> log)
     {
@@ -1726,22 +1890,6 @@ public partial class RunRemux : Window
         {
             log($"  Could not remove the partial file {stagePath}: {ex.Message}");
         }
-    }
-
-    // Splits a command into the program and its arguments. The program
-    // is quoted in every command CommandBuilder writes.
-    private static (string Exe, string Args) SplitCommand(string command)
-    {
-        if (command.StartsWith('"'))
-        {
-            var endQuote = command.IndexOf('"', 1);
-            return (command[1..endQuote], command[(endQuote + 1)..].Trim());
-        }
-
-        var firstSpace = command.IndexOf(' ');
-        return firstSpace > 0
-            ? (command[..firstSpace], command[(firstSpace + 1)..].Trim())
-            : (command, "");
     }
 
     // Injects "-v " right after the quoted mkvmerge executable path so
@@ -2111,23 +2259,16 @@ public partial class RunRemux : Window
         }
         else if (folderCb.IsChecked == true)
         {
-            var fullPath = Path.Combine(_inputDirectory, folderNode.FolderName);
             try
             {
-                var files = Directory.GetFiles(fullPath, "*.mkv")
-                    .Select(Path.GetFileName)
-                    .Where(f => f != null)
-                    .OrderBy(f => f);
-
-                foreach (var fileName in files)
+                foreach (var title in JoinedTitles.List(_inputDirectory, folderNode.FolderName, _isTranscodeMode))
                 {
-                    if (fileName == null) continue;
                     var settingsFile = FileSettings.PathFor(_inputDirectory, _isTranscodeMode,
-                                                            folderNode.FolderName, fileName);
+                                                            folderNode.FolderName, title.FileName);
                     result.Add(new RunFileNode
                     {
                         FolderName  = folderNode.FolderName,
-                        FileName    = fileName,
+                        Title       = title,
                         HasSettings = File.Exists(settingsFile)
                     });
                 }
@@ -2179,10 +2320,27 @@ public class RunFolderNode
     public TreeViewItem? TreeItem { get; set; }
 }
 
-// Represents an individual .mkv file
-public class RunFileNode
+// Represents an individual .mkv file, or a joined or split title
+internal class RunFileNode
 {
     public string FolderName  { get; set; } = "";
-    public string FileName    { get; set; } = "";
     public bool   HasSettings { get; set; }
+
+    public required TitleFile Title { get; init; }
+
+    // The .mkv file, or the name a joined title's file will have.
+    public string FileName => Title.FileName;
+
+    // A joined title's files, in order, with their cuts (JoinedTitles).
+    public IReadOnlyList<JoinPart> Parts => Title.Parts;
+
+    public bool IsJoined => Parts.Count > 0;
+    public bool IsSplit  => Title.NewFiles.Count > 0;
+
+    // The files this one writes.
+    public IReadOnlyList<string> OutputFiles => Title.OutputFiles;
+
+    // The files in Input this one is made from.
+    public IReadOnlyList<string> SourceFiles =>
+        IsJoined ? Parts.Select(part => part.File).ToList() : [FileName];
 }

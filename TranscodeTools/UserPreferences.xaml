@@ -532,16 +532,17 @@
                         <TextBlock Style="{StaticResource HintText}"
                                    Text="Corrects folder and file display names to Title Case on load. A confirmation dialog lets you review and selectively apply each rename."/>
 
-                        <TextBlock Text="Acronym List (comma-separated):"
+                        <TextBlock Text="Write these exactly as shown (comma-separated):"
                                    Foreground="{DynamicResource ForegroundColor}"
                                    FontSize="12"
                                    Margin="22,0,0,4"/>
                         <TextBox x:Name="TbxAcronyms"
                                  Margin="22,0,0,4"
+                                 TextWrapping="Wrap"
                                  VerticalContentAlignment="Center"/>
                         <TextBlock Style="{StaticResource HintText}"
                                    Margin="22,0,0,16"
-                                   Text="Terms that remain fully uppercase (e.g. HDR, UHD, IMAX, DTS)."/>
+                                   Text="Entries match exact words only. For example, St changes &quot;St&quot; but not &quot;Street&quot;. Capitalization is ignored when matching. Use # for any number: #th writes 50th, and pt# writes pt2."/>
 
                         <Border Height="1" Background="{DynamicResource SeparatorColor}" Margin="0,0,0,16"/>
 

@@ -8,7 +8,7 @@ Default **on**. When you choose an input folder in Remux, the app lists the movi
 
 When to turn it off: if you'd rather name everything yourself.
 
-## Acronym List
+## Write these exactly as shown
 
 Words the app writes exactly as they are in this list, such as `HDR` and `WarGames`. One box, with commas between the entries:
 
@@ -17,7 +17,8 @@ HDR, UHD, DTS, IMAX, WarGames, McDonald
 ```
 
 - Upper and lower case don't matter when the app looks for a word, only in what it writes. `WarGames` in the list turns "wargames" and "WARGAMES" into `WarGames`.
-- Only whole words count. `HD` doesn't change "shed".
+- Entries match exact words only. For example, `St` changes "St" but not "Street".
+- `#` stands for any number: `#th` writes `50th`, and `pt#` writes `pt2`.
 - Small words ("of", "the") and Roman numerals are handled already, so they don't need to be here.
 
 ## Auto-Append Resolution to Movie Filenames

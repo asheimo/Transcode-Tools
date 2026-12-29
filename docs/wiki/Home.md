@@ -18,6 +18,7 @@ If you're brand new, start with the **Quick Start**. If you've used the app for 
 - **[Rip: Find, Name and Rip](02b-Rip-Find-Name-and-Rip)** — Match the disc to its movie or show, name the titles and rip them.
 - **[Lookup Keys](02c-Lookup-Keys)** — Get the TMDB or TheTVDB key that Find needs.
 - **[Remux Workflow](03-Remux-Workflow)** — Step-by-step walkthrough of the remux side.
+- **[Joining Files](03a-Joining-Files)** — Make one file from a title that comes in parts, and cut out the credits between them.
 - **[Transcode Workflow](04-Transcode-Workflow)** — Step-by-step walkthrough of the transcode side.
 
 ## Reference

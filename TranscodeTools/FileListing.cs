@@ -13,6 +13,7 @@
 //   edition    1776 (1972) - Director's Cut
 //   main title 1776 (1972)
 //   episode    SPY x FAMILY (2022) - s01e01 - OPERATION STRIX
+//   any other  1776 (1972) - Molasses to Rum
 // ============================================================
 
 using System.IO;
@@ -47,7 +48,10 @@ internal static class FileListing
             return $"{title} - {name[..lastDash].Trim()}";
 
         var edition = EditionTag.Match(name);
-        return edition.Success ? $"{title} - {edition.Groups[1].Value}" : title;
+        if (edition.Success) return $"{title} - {edition.Groups[1].Value}";
+
+        var bare = MainWindow.ResolutionSuffix.Replace(PlexTags.Replace(name, ""), "").Trim();
+        return bare.StartsWith(title, StringComparison.OrdinalIgnoreCase) ? bare : $"{title} - {bare}";
     }
 
     // The files' display names, one per line, the first MaxLines then

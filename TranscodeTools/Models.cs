@@ -236,6 +236,10 @@ public class TranscodeVideoTrack : ObservableBase
     public bool   StoredAsFields { get; set; }
     public double SourceSeconds  { get; set; }
 
+    // Whether the file was joined here from parts with different frame rates
+    // (JoinCheck.RatesTag). Not shown in the UI.
+    public bool HasMixedRates { get; set; }
+
     // HDR color metadata — read from ffprobe stream fields.
     // Passed through verbatim to ffmpeg color flags when the source is HDR.
     // e.g. ColorPrimaries = "bt2020", ColorTransfer = "smpte2084", ColorSpace = "bt2020nc"

@@ -1031,6 +1031,11 @@ public partial class MainWindow : Window
                             renamedLeaf.DisplayName           = newNameNoExt;
                             renamedLeaf.HasResolutionMismatch = false;
                         }
+                        else if (Titles().SelectMany(title => title.Parts)
+                                         .FirstOrDefault(p => p.FileName == fileName) is { } renamedPart)
+                        {
+                            renamedPart.FileName = newFileName;
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -1047,21 +1052,8 @@ public partial class MainWindow : Window
 
     // Searches FileTree.Items for a FileLeafNode matching the given filename.
     // Checks root-level leaves first, then children of FileGroupNodes.
-    private FileLeafNode? FindLeafByFileName(string fileName)
-    {
-        foreach (var item in FileTree.Items)
-        {
-            if (item is FileLeafNode leaf && leaf.FileName == fileName)
-                return leaf;
-
-            if (item is FileGroupNode group)
-            {
-                var child = group.Children.FirstOrDefault(c => c.FileName == fileName);
-                if (child != null) return child;
-            }
-        }
-        return null;
-    }
+    private FileLeafNode? FindLeafByFileName(string fileName) =>
+        Titles().FirstOrDefault(leaf => leaf.FileName == fileName);
 
     // Renames matching settings records in both Remux and Transcode
     // folders when a .mkv file is renamed. Shared by title case and
@@ -1070,6 +1062,10 @@ public partial class MainWindow : Window
         string rootPath, string folderName,
         string oldFileName, string newFileName)
     {
+        // The file may be part of a joined title, or split.
+        JoinedTitles.RenamePart(rootPath, folderName, oldFileName, newFileName);
+        SplitTitles.Rename(rootPath, folderName, oldFileName, newFileName);
+
         var oldRecord = Path.GetFileNameWithoutExtension(oldFileName) + FileSettings.Extension;
         var newRecord = Path.GetFileNameWithoutExtension(newFileName) + FileSettings.Extension;
 
@@ -1139,19 +1135,18 @@ public partial class MainWindow : Window
             ApplyResolutionAppendAsync(_inputDirectory, new List<FolderNode> { selectedMovieNode });
         }
 
+        ListFiles(folderPath, isTvSeason);
+    }
+
+    // Fills the file tree with the folder's titles: its .mkv files, and in
+    // Remux its joined titles (JoinedTitles) and split ones (SplitTitles).
+    private void ListFiles(string folderPath, bool isTvSeason)
+    {
+        FileTree.Items.Clear();
         try
         {
-            // Get all .mkv files in the folder, sorted alphabetically
-            var files = Directory.GetFiles(fullFolderPath, "*.mkv")
-                .Select(Path.GetFileName)
-                .Where(f => f != null)
-                .OrderBy(f => f)
-                .ToList();
-
-            foreach (var fileName in files)
+            foreach (var (fileName, parts, newFiles) in JoinedTitles.List(_inputDirectory, folderPath, _isTranscodeMode))
             {
-                if (fileName == null) continue;
-
                 var nameNoExt = Path.GetFileNameWithoutExtension(fileName);
 
                 // Determine the category by splitting on the LAST dash.
@@ -1191,6 +1186,16 @@ public partial class MainWindow : Window
                     // the "Title (YYYY)" movie naming convention.
                     HasYearWarning = !isTvSeason && category == null && !YearPattern.IsMatch(nameNoExt)
                 };
+                foreach (var part in parts)
+                {
+                    var node = new FilePartNode { Title = leaf, FileName = part.File };
+                    node.SetCuts(part.Start, part.End);
+                    leaf.Rows.Add(node);
+                }
+                foreach (var part in newFiles)
+                    leaf.Rows.Add(new SplitFileNode(leaf, part.File, part.Start, part.LeftOut));
+                leaf.ShowSplitTimes();
+                leaf.IsExpanded = leaf.HasRows;
                 MarkSettingsProblem(leaf, hasSettings ? FileSettings.Problem(settingsPath, _isTranscodeMode) : null);
 
                 if (category == null)
@@ -1284,13 +1289,16 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Only respond to leaf nodes (actual files)
-        if (e.NewValue is not FileLeafNode leaf) return;
+        ClearMarks();
+
+        // A joined or split title and its rows share the title's tracks. Moving
+        // between them leaves the tables, and any choices not saved yet, as they are.
+        if (TitleOf(e.NewValue) is not { } leaf || TitleOf(e.OldValue) == leaf) return;
 
         // Remux View Command is only offered when the file has saved settings.
         ViewRemuxCommandBtn.IsEnabled = leaf.HasSettings;
 
-        var fullPath = Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.FileName);
+        var fullPath = Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.SourceFiles[0]);
         ShowSelectedFileBar(Path.GetFileNameWithoutExtension(leaf.FileName));
 
         await PopulateTracksForFileAsync(fullPath);
@@ -1363,7 +1371,7 @@ public partial class MainWindow : Window
 
             // If a settings file exists for this file, load it to restore
             // previously saved track selections and order.
-            if (FileTree.SelectedItem is FileLeafNode leaf)
+            if (SelectedTitle is { } leaf)
                 LoadSettingsForFile(leaf);
 
             // ── Auto-select single audio track ────────────────────────
@@ -1830,7 +1838,23 @@ public partial class MainWindow : Window
     {
         var path = GetSelectedFilePath();
         if (path == null) return;
-        PlayWindow.Play(this, path);
+
+        if (SelectedTitle is { IsSplit: true } split)
+        {
+            var row = FileTree.SelectedItem as SplitFileNode;
+            PlayWindow.Play(this, path, SplitCuts(split, row), row?.Start ?? 0);
+            return;
+        }
+
+        // A part of a joined title can have its start and end cut off.
+        var part = FileTree.SelectedItem as FilePartNode ?? SelectedTitle?.Parts.FirstOrDefault();
+        var (inputDirectory, folder) = (_inputDirectory, _selectedMovieFolder);
+        PlayWindow.Play(this, path, part == null
+            ? null
+            : [new PlayCut("Cut everything before", "This picture is the first one kept",
+                           Forward: true,  at => SetCut(inputDirectory, folder, part, isStart: true, at)),
+               new PlayCut("Cut everything after", "This picture and what follows it are left out",
+                           Forward: false, at => SetCut(inputDirectory, folder, part, isStart: false, at))]);
     }
 
     private void OpenInSubtitleEdit_Click(object sender, RoutedEventArgs e)
@@ -1937,6 +1961,12 @@ public partial class MainWindow : Window
         // that a case-only rename — e.g. "movie.mkv" → "Movie.mkv" — is allowed through).
         if (newFileName.Equals(oldFileName, StringComparison.Ordinal)) return;
 
+        if (leaf.IsJoined)
+        {
+            RenameJoined(leaf, newFileName);
+            return;
+        }
+
         var folderPath   = Path.Combine(_inputDirectory, _selectedMovieFolder);
         var oldFilePath  = Path.Combine(folderPath, oldFileName);
         var newFilePath  = Path.Combine(folderPath, newFileName);
@@ -1952,7 +1982,7 @@ public partial class MainWindow : Window
         // Skip the conflict check for case-only renames — File.Exists is case-insensitive
         // on Windows and would always fire a false positive in that case.
         var isCaseOnlyRename = newFileName.Equals(oldFileName, StringComparison.OrdinalIgnoreCase);
-        if (!isCaseOnlyRename && File.Exists(newFilePath))
+        if (!isCaseOnlyRename && NameInUse(newFileName))
         {
             MessageBox.Show($"A file named \"{newFileName}\" already exists in this folder.",
                 "Rename Failed", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -2010,7 +2040,21 @@ public partial class MainWindow : Window
             }
         }
 
-        // ── Update the tree node ──────────────────────────────────────
+        try
+        {
+            SplitTitles.Rename(_inputDirectory, _selectedMovieFolder, oldFileName, newFileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageDialog.Show(this, $"File renamed, but its split could not be:\n{ex.Message}", "Rename", DialogIcon.Warning);
+        }
+
+        ShowNewName(leaf, newFileName);
+    }
+
+    // Shows a title under its new name.
+    private void ShowNewName(FileLeafNode leaf, string newFileName)
+    {
         // Derive the new display name using the same logic as folder load:
         // split on the last dash, check if the suffix is a known category.
         leaf.FileName = newFileName;
@@ -2029,8 +2073,297 @@ public partial class MainWindow : Window
         }
 
         // Update the selected file bar if this file is currently selected
-        if (FileTree.SelectedItem == leaf)
+        if (SelectedTitle == leaf)
             ShowSelectedFileBar(Path.GetFileNameWithoutExtension(newFileName));
+    }
+
+    // ── Joined titles ────────────────────────────────────────────────
+    // Several files run as one (Andy, 2026-12-28; JoinedTitles). They are
+    // picked as in Windows, with Ctrl or Shift, then right-click, Join.
+
+    // The titles in the file tree, in the order shown.
+    private IEnumerable<FileLeafNode> Titles() =>
+        FileTree.Items.Cast<FileTreeNode>().SelectMany(node => node switch
+        {
+            FileGroupNode group => group.Children,
+            FileLeafNode leaf   => [leaf],
+            _                   => Enumerable.Empty<FileLeafNode>(),
+        });
+
+    // The title a tree node stands for: itself, or the one its row is under.
+    private static FileLeafNode? TitleOf(object? node) => node switch
+    {
+        FileLeafNode leaf => leaf,
+        FilePartNode part => part.Title,
+        SplitFileNode row => row.Title,
+        _                 => null,
+    };
+
+    private FileLeafNode? SelectedTitle => TitleOf(FileTree.SelectedItem);
+
+    private void ClearMarks()
+    {
+        foreach (var title in Titles()) title.IsMarked = false;
+    }
+
+    // Ctrl adds or removes the clicked file, Shift takes every file from the
+    // selected one to it. Neither changes which file's tracks are shown. A
+    // plain click goes on to the tree and ends the pick.
+    private void FileTree_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var ctrl  = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        if (_isTranscodeMode || !(ctrl || shift))
+        {
+            ClearMarks();
+            return;
+        }
+
+        var row = FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject);
+        if (row?.DataContext is not FileLeafNode clicked) return;
+        e.Handled = true;
+
+        var selected = SelectedTitle;
+        if (shift && selected != null)
+        {
+            // Files in a closed group can't be seen, so they aren't taken.
+            var shown = FileTree.Items.Cast<FileTreeNode>()
+                .SelectMany(node => node is FileGroupNode { IsExpanded: true } group ? group.Children
+                                  : node is FileLeafNode leaf ? [leaf]
+                                  : Enumerable.Empty<FileLeafNode>())
+                .ToList();
+            var from = shown.IndexOf(selected);
+            var to   = shown.IndexOf(clicked);
+            if (from < 0) from = to;
+
+            ClearMarks();
+            foreach (var title in shown.Skip(Math.Min(from, to)).Take(Math.Abs(from - to) + 1))
+                title.IsMarked = true;
+            return;
+        }
+
+        // The selected file is part of the pick from the start.
+        if (selected != null && Titles().All(title => !title.IsMarked)) selected.IsMarked = true;
+        clicked.IsMarked = !clicked.IsMarked;
+    }
+
+    // Join is offered on a file that is one of several picked, none of them
+    // joined or split already, and Split on one such file. A right-click
+    // outside the pick ends it, as in Windows.
+    private void FileMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        var menu = (ContextMenu)sender;
+        if (menu.DataContext is not FileLeafNode leaf) return;
+        if (!leaf.IsMarked) ClearMarks();
+
+        var picked = Titles().Where(title => title.IsMarked).ToList();
+        var join   = menu.Items.OfType<MenuItem>().First(item => item.Tag is "Join");
+        join.Visibility = _isTranscodeMode ? Visibility.Collapsed : Visibility.Visible;
+        join.IsEnabled  = picked.Count > 1 && picked.All(title => !title.HasRows);
+
+        var split = menu.Items.OfType<MenuItem>().First(item => item.Tag is "Split");
+        split.Visibility = _isTranscodeMode || leaf.HasRows ? Visibility.Collapsed : Visibility.Visible;
+        split.IsEnabled  = picked.Count < 2;
+    }
+
+    // Checks the picked files against each other, then saves them as one
+    // title. A difference that stops the join, or may spoil it, is shown in a
+    // table (JoinCompareDialog).
+    private async void Join_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = _selectedMovieFolder;
+        var parts  = JoinedTitles.InOrder(Titles().Where(title => title.IsMarked).Select(title => title.FileName).ToList());
+
+        var title = JoinedTitles.NameFrom(parts[0]);
+        if (title == null)
+        {
+            // No part number to drop, so the name has to come from the user.
+            if (ShowRenameDialog(parts[0], "Name of the Joined Title") is not { } typed) return;
+            title = typed.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ? typed : typed + ".mkv";
+        }
+        if (NameInUse(title))
+        {
+            MessageDialog.Show(this, $"These files would be joined as\n\n{title}\n\n" +
+                "but a file in this folder already has that name. Rename one of them, then join again.",
+                "Join", DialogIcon.Warning);
+            return;
+        }
+
+        List<JoinRow> rows;
+        Mouse.OverrideCursor = Cursors.Wait;
+        try
+        {
+            var tracks = new List<List<JoinTrack>>();
+            foreach (var part in parts)
+                tracks.Add(await FfprobeService.ProbeJoinTracksAsync(Path.Combine(_inputDirectory, folder, part)));
+            rows = JoinCheck.Compare(tracks);
+        }
+        catch (Exception ex)
+        {
+            // FfprobeService reports a failed probe as a plain Exception.
+            Mouse.OverrideCursor = null;
+            MessageDialog.Show(this, $"Could not read the files' tracks:\n{ex.Message}", "Join", DialogIcon.Error);
+            return;
+        }
+        finally
+        {
+            Mouse.OverrideCursor = null;
+        }
+
+        if (folder != _selectedMovieFolder) return;   // another folder was opened meanwhile
+        if (rows.Any(row => row.Verdict != JoinVerdict.Same) && !JoinCompareDialog.Show(this, parts, rows)) return;
+
+        try
+        {
+            JoinedTitles.Save(_inputDirectory, folder, title, parts.Select(part => new JoinPart(part)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageDialog.Show(this, $"Could not save the join:\n{ex.Message}", "Join", DialogIcon.Error);
+            return;
+        }
+        RelistFiles(title);
+    }
+
+    // Cuts a part's start or end off at a cut point, for the play window's Cut
+    // everything before and Cut everything after. Returns what the window shows.
+    private static string SetCut(string inputDirectory, string folder, FilePartNode part, bool isStart, double at)
+    {
+        try
+        {
+            double? start = isStart ? at : part.Start;
+            double? end   = isStart ? part.End : at;
+            if (start <= 0.1) start = null;   // the file's own first picture
+            if ((start ?? 0) >= end) return "The end has to come after the start.";
+
+            if (!JoinedTitles.SetCuts(inputDirectory, folder, part.Title.FileName, part.FileName, start, end))
+                return "These files aren't joined any more.";
+            part.SetCuts(start, end);
+            return isStart ? $"Starts at {JoinCuts.Label(at)}" : $"Ends at {JoinCuts.Label(at)}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return $"The cut could not be saved: {ex.Message}";
+        }
+    }
+
+    private void ClearCuts_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not FilePartNode part) return;
+        try
+        {
+            JoinedTitles.SetCuts(_inputDirectory, _selectedMovieFolder, part.Title.FileName, part.FileName, null, null);
+            part.SetCuts(null, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            MessageDialog.Show(this, $"Could not clear the cuts:\n{ex.Message}", "Clear Cuts", DialogIcon.Error);
+        }
+    }
+
+    // Plays about ten seconds from each side of where the parts meet, joined
+    // and cut as the run would (JoinCuts).
+    private async void PreviewJoin_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not FileLeafNode { IsJoined: true } leaf) return;
+        if (!ToolPaths.Ready(this, "Preview Join", Tool.MkvMerge, Tool.FFprobe, Tool.FFmpeg)) return;
+
+        var files = JoinInputs(leaf);
+        Mouse.OverrideCursor = Cursors.Wait;
+        string preview;
+        try
+        {
+            // A preview still playing holds the file this one replaces.
+            await PlayWindow.CloseOpenAsync();
+            preview = await JoinCuts.MakePreviewAsync(leaf.FileName, files);
+        }
+        catch (Exception ex)
+        {
+            // FfprobeService reports a failed probe as a plain Exception.
+            Mouse.OverrideCursor = null;
+            MessageDialog.Show(this, $"Could not make the preview:\n{ex.Message}", "Preview Join", DialogIcon.Error);
+            return;
+        }
+        finally
+        {
+            Mouse.OverrideCursor = null;
+        }
+        PlayWindow.Play(this, preview, isPreview: true);
+    }
+
+    // A joined title's files with their cuts.
+    private List<JoinInput> JoinInputs(FileLeafNode leaf) =>
+        leaf.Parts.Select(part => new JoinInput(
+            Path.Combine(_inputDirectory, _selectedMovieFolder, part.FileName), part.Start, part.End)).ToList();
+
+    // Undoes a join. The title's track settings go with it; its files, and
+    // any settings they had of their own, are as they were before.
+    private void Separate_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not FileLeafNode { IsJoined: true } leaf) return;
+
+        if ((leaf.HasSettings || leaf.Parts.Any(part => part.HasCuts)) && !ConfirmDialog.Show(this,
+                $"Separate {leaf.DisplayName}?\n\nIts cuts and saved track settings will be deleted too. The files themselves aren't touched.",
+                "Separate", "Separate", cancelIsDefault: true))
+            return;
+
+        try
+        {
+            JoinedTitles.Delete(_inputDirectory, _selectedMovieFolder, leaf.FileName);
+            File.Delete(FileSettings.PathFor(_inputDirectory, transcode: false, _selectedMovieFolder, leaf.FileName));
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // The records are gone already.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageDialog.Show(this, $"Could not separate the title:\n{ex.Message}", "Separate", DialogIcon.Error);
+        }
+        RelistFiles(leaf.SourceFiles[0]);
+    }
+
+    // Lists the folder's files again and selects one.
+    private void RelistFiles(string fileToSelect)
+    {
+        ClearTrackTables();
+        HideSelectedFileBar();
+        ListFiles(_selectedMovieFolder, FolderList.SelectedItem is SeasonNode);
+
+        if (FindLeafByFileName(fileToSelect) is not { } leaf) return;
+        if (FileTree.Items.OfType<FileGroupNode>().FirstOrDefault(g => g.Children.Contains(leaf)) is { } group)
+            group.IsExpanded = true;
+        leaf.IsSelected = true;
+    }
+
+    // Whether a file or a joined title in the selected folder has the name.
+    private bool NameInUse(string fileName) =>
+        File.Exists(Path.Combine(_inputDirectory, _selectedMovieFolder, fileName)) ||
+        Titles().Any(title => title.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+
+    // A joined title's name is only in its records; its files keep theirs.
+    private void RenameJoined(FileLeafNode leaf, string newFileName)
+    {
+        if (!newFileName.Equals(leaf.FileName, StringComparison.OrdinalIgnoreCase) && NameInUse(newFileName))
+        {
+            MessageDialog.Show(this, $"A file named \"{newFileName}\" already exists in this folder.",
+                "Rename Failed", DialogIcon.Warning);
+            return;
+        }
+
+        try
+        {
+            JoinedTitles.Rename(_inputDirectory, _selectedMovieFolder, leaf.FileName, newFileName);
+            var settings = FileSettings.PathFor(_inputDirectory, transcode: false, _selectedMovieFolder, leaf.FileName);
+            if (File.Exists(settings))
+                File.Move(settings, FileSettings.PathFor(_inputDirectory, transcode: false, _selectedMovieFolder, newFileName));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageDialog.Show(this, $"Could not rename the title:\n{ex.Message}", "Rename Failed", DialogIcon.Error);
+            return;
+        }
+        ShowNewName(leaf, newFileName);
     }
 
     // ── Right-click rename — folder node (left panel) ────────────────
@@ -2283,11 +2616,11 @@ public partial class MainWindow : Window
     // Shows a simple rename dialog pre-populated with the current filename
     // (without extension). Returns the new name entered by the user, or null
     // if they cancelled. Does not validate or modify the name.
-    private string? ShowRenameDialog(string currentFileName)
+    private string? ShowRenameDialog(string currentFileName, string title = "Rename File")
     {
         var win = new Window
         {
-            Title                 = "Rename File",
+            Title                 = title,
             Width                 = 500,
             Height                = 140,
             MinWidth              = 350,
@@ -2488,7 +2821,7 @@ public partial class MainWindow : Window
     // file runs, so an Output Directory isn't needed to save.
     private void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
-        if (FileTree.SelectedItem is not FileLeafNode leaf)
+        if (SelectedTitle is not { } leaf)
         {
             MessageBox.Show("No file selected. Please select a file from the tree.",
                 "Save Cancelled", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -2570,9 +2903,9 @@ public partial class MainWindow : Window
     // and running would give (the Output Directory box stands in for the
     // run's Output). When the file has saved settings and the on-screen
     // choices differ from them, an amber warning says so.
-    private void ViewCommand_Click(object sender, RoutedEventArgs e)
+    private async void ViewCommand_Click(object sender, RoutedEventArgs e)
     {
-        if (FileTree.SelectedItem is not FileLeafNode leaf) return;
+        if (SelectedTitle is not { } leaf) return;
 
         if (string.IsNullOrWhiteSpace(OutputDirectoryBox.Text))
         {
@@ -2581,7 +2914,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        var inputFile  = Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.FileName);
+        var inputFiles = leaf.SourceFiles
+            .Select(name => Path.Combine(_inputDirectory, _selectedMovieFolder, name)).ToList();
         var outputFile = Path.Combine(OutputDirectoryBox.Text, _selectedMovieFolder, leaf.FileName);
 
         string command;
@@ -2589,12 +2923,17 @@ public partial class MainWindow : Window
         {
             command = _isTranscodeMode
                 ? CommandBuilder.BuildTranscodeCommand(
-                    outputFile, inputFile, TranscodeVideoTracks, TranscodeAudioTracks, TranscodeSubtitleTracks)
+                    outputFile, inputFiles[0], TranscodeVideoTracks, TranscodeAudioTracks, TranscodeSubtitleTracks)
                 : CommandBuilder.BuildRemuxCommand(
-                    outputFile, inputFile, RemuxAudioTracks, RemuxSubtitleTracks);
+                    outputFile, inputFiles, RemuxAudioTracks, RemuxSubtitleTracks,
+                    leaf.IsSplit
+                        ? await SplitTitles.SplitOptionAsync(inputFiles[0], leaf.NewFiles.Select(row => row.ToPart()).ToList())
+                        : await JoinCuts.SplitOptionAsync(JoinInputs(leaf)));
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex)
         {
+            // CommandBuilder's own checks, or a failed probe of the cuts
+            // (FfprobeService reports that as a plain Exception).
             MessageBox.Show(ex.Message, "View Command",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -2732,10 +3071,12 @@ public partial class MainWindow : Window
     // or null if nothing is selected.
     private string? GetSelectedFilePath()
     {
-        if (FileTree.SelectedItem is not FileLeafNode leaf) return null;
-        if (string.IsNullOrEmpty(_inputDirectory) || string.IsNullOrEmpty(_selectedMovieFolder))
+        // A joined title doesn't exist as a file until it runs, so it gives its
+        // first part; a part gives itself.
+        var fileName = FileTree.SelectedItem is FilePartNode part ? part.FileName : SelectedTitle?.SourceFiles[0];
+        if (fileName == null || string.IsNullOrEmpty(_inputDirectory) || string.IsNullOrEmpty(_selectedMovieFolder))
             return null;
-        return Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.FileName);
+        return Path.Combine(_inputDirectory, _selectedMovieFolder, fileName);
     }
 
     // ── Preferences ──────────────────────────────────────────────────

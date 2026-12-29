@@ -123,15 +123,27 @@ public sealed class AppSettings
 
     // ── File Name Corrections ───────────────────────────────────────
     // Title Case: auto-corrects display names on folder load.
-    // Acronym list prevents known uppercase terms being mangled by ToTitleCase.
+    // TitleCaseAcronyms: written exactly as listed, where title case alone
+    // would get them wrong. A # stands for any number (TitleCase).
     public bool TitleCaseEnabled { get; set; } = true;
-    public List<string> TitleCaseAcronyms { get; set; } = new()
-    {
+    public List<string> TitleCaseAcronyms { get; set; } =
+    [
         "HDR", "HDR10", "HDR10+", "UHD", "SDR", "SDH",
         "DTS", "AC3", "EAC3", "AAC", "FLAC", "TrueHD", "Atmos",
         "HEVC", "AVC", "VC1", "H264", "H265",
-        "REMUX", "IMAX", "3D", "4K"
-    };
+        "REMUX", "IMAX", "3D", "4K",
+        .. NumberedWords,
+    ];
+
+    // Numbers with letters on them: 50th, 1980s, pt2 (Andy, 2026-12-28).
+    // "# st" is left out, since 110 St is a street.
+    private static readonly string[] NumberedWords =
+        ["#th", "#st", "#nd", "#rd", "#s", "pt#", "pt #", "pt. #"];
+
+    // Whether NumberedWords have been put on the list. A settings.json from
+    // before them doesn't have this, and gets them once (ConvertOld), so
+    // one the user takes off stays off.
+    public bool NumberedWordsAdded { get; set; } = true;
 
     // Resolution Append: probes main title files with ffprobe and appends
     // resolution label (e.g. -1080p, -2160p) to filenames that lack one.
@@ -364,10 +376,7 @@ public sealed class AppSettings
     }
 
     // Brings a settings.json saved by an older version to the current
-    // shape before it is read. The single TMDB token (TmdbReadAccessToken,
-    // before 2026-12-08) becomes the TMDB entry of the lookup sources,
-    // ticked when it had a token, so the user doesn't type it again (Andy,
-    // 2026-12-08). A file that doesn't parse is left for Recover.
+    // shape before it is read. A file that doesn't parse is left for Recover.
     private static string ConvertOld(string json)
     {
         JsonObject? root;
@@ -379,7 +388,20 @@ public sealed class AppSettings
         {
             return json;
         }
-        if (root == null || !root.TryGetPropertyValue("TmdbReadAccessToken", out var tokenNode)) return json;
+        if (root == null) return json;
+
+        ConvertTmdbToken(root);
+        AddNumberedWords(root);
+        return root.ToJsonString();
+    }
+
+    // The single TMDB token (TmdbReadAccessToken,
+    // before 2026-12-08) becomes the TMDB entry of the lookup sources,
+    // ticked when it had a token, so the user doesn't type it again (Andy,
+    // 2026-12-08).
+    private static void ConvertTmdbToken(JsonObject root)
+    {
+        if (!root.TryGetPropertyValue("TmdbReadAccessToken", out var tokenNode)) return;
 
         root.Remove("TmdbReadAccessToken");
         if (!root.ContainsKey(nameof(LookupSources)))
@@ -390,7 +412,18 @@ public sealed class AppSettings
                 new() { Source = MatchSource.Tmdb, Active = token.Length > 0, Key = token },
             });
         }
-        return root.ToJsonString();
+    }
+
+    // Puts NumberedWords on a list saved before they existed.
+    private static void AddNumberedWords(JsonObject root)
+    {
+        if (root.ContainsKey(nameof(NumberedWordsAdded))) return;
+        root[nameof(NumberedWordsAdded)] = true;
+
+        if (root[nameof(TitleCaseAcronyms)] is not JsonArray list) return;
+        var listed = list.Select(entry => entry?.ToString()).ToList();
+        foreach (var word in NumberedWords.Where(w => !listed.Contains(w, StringComparer.OrdinalIgnoreCase)))
+            list.Add(word);
     }
 
     // Copies onto `settings` every setting the damaged file still holds a

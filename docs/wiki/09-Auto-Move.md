@@ -69,7 +69,7 @@ In the Run window, each file gets a color by how it ended, under the folder it i
 
 - **Green** — done
 - **Purple** — done, but the source file wasn't moved because you answered **No** to replacing files in `Completed\`
-- **Yellow** — you kept a [short file](04-Transcode-Workflow#short-files), so part of the picture is missing (Transcode only)
+- **Yellow** — check that it plays: you kept a [short file](04-Transcode-Workflow#short-files), so part of the picture is missing (Transcode), or a [joined title](03a-Joining-Files#run-it) finished with a warning (Remux)
 - **Red** — something went wrong: the file failed, its move failed, or you deleted a short file
 
 The folder takes the color of its most serious file: red, then yellow, then purple, then green. It is **amber** for a moment while its files move. A folder with a red or yellow file opens by itself.

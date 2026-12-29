@@ -30,7 +30,7 @@ The rules:
 
 - Each word is capitalized, except small words such as "of", "the" and "and", unless they come first or last.
 - Roman numerals are uppercase: `Rocky III`.
-- Words on the [acronym list](#53-the-acronym-list) are written exactly as they are in the list.
+- Words on [your list](#53-words-written-exactly-as-shown) are written exactly as they are in the list.
 - Anything after the last dash, and Plex tags such as `{tmdb-120}`, are left alone.
 
 ### The review dialog
@@ -53,17 +53,27 @@ This dialog is **permanent**, not first-run-only. Every time you load a folder w
 
 Uncheck **Auto Title Case on Folder Load** in [Preferences → File Management](06d-Preferences-File-Management). This also turns off the renaming of movie files and extras (5.6). Default is **on**.
 
-## 5.3 The Acronym List
+## 5.3 Words Written Exactly as Shown
 
-Title case correction is mostly mechanical, but English title casing has a long tail of exceptions. The app handles these via a **user-editable acronym list**.
+Title case correction is mostly mechanical, but English title casing has a long tail of exceptions. The app handles these with a list you can edit: **Write these exactly as shown**, in Preferences.
 
 ### What's in it by default
 
-The acronym list ships with common audio/video terms:
+The list ships with common audio/video terms:
 
 `HDR, HDR10, HDR10+, UHD, SDR, SDH, DTS, AC3, EAC3, AAC, FLAC, TrueHD, Atmos, HEVC, AVC, VC1, H264, H265, REMUX, IMAX, 3D, 4K`
 
 Any time the app sees one of these words during title-casing, it writes it exactly like this instead of "Hdr" or "Dts."
+
+It also ships with numbers that have letters on them:
+
+`#th, #st, #nd, #rd, #s, pt#, pt #, pt. #`
+
+### Numbers
+
+`#` stands for any number. `#th` turns "50Th" into `50th`, `#s` keeps `1980s`, and `pt#` turns "Pt2" into `pt2`. A space counts, so "pt 2" and "pt. 2" have entries of their own.
+
+There's no `# st` in the list, because "110 St" is a street.
 
 ### Special-case capitalization
 
@@ -75,7 +85,7 @@ There are also titles that don't follow normal capitalization rules — proper n
 - **eXistenZ** (1999) — David Cronenberg loved this look
 - **xXx** (2002) — yes, the Vin Diesel one
 
-The acronym list handles these too. Any entry in the list is treated as a literal exact match — whatever capitalization you put in the list is what shows up in the rename. So adding `WarGames` to the list means the app sees "wargames" or "WARGAMES" in a folder name and renames it to `WarGames`.
+The list handles these too. Whatever capitalization you put in the list is what shows up in the rename. So adding `WarGames` to the list means the app sees "wargames" or "WARGAMES" in a folder name and renames it to `WarGames`.
 
 ### Editing the list
 
@@ -83,14 +93,14 @@ The list lives in [Preferences → File Management](06d-Preferences-File-Managem
 
 A few practical tips for managing the list:
 
-- **Add as you go.** When you see the title case dialog about to mangle a title, cancel it, add the title to the acronym list, then re-load the folder.
+- **Add as you go.** When you see the title case dialog about to mangle a title, cancel it, add the word to the list, then re-load the folder.
 - **One entry per term.** Don't add `WarGames` and `Wargames` — the first one is the only one that'll match (the app does case-insensitive matching against the list).
 - **Don't add common words.** Adding `the` or `a` won't do what you want; the title case algorithm has its own logic for connector words.
-- **Whole-word matching only.** The acronym list matches whole words, not substrings. Adding `HD` won't accidentally affect words like "shed" or "behind."
+- **Entries match exact words only.** For example, `St` changes "St" but not "Street". Capitalization is ignored when matching.
 
 ### When the list grows
 
-If you process a lot of indie/foreign/cult films, your acronym list will probably grow over time. That's fine — there's no practical upper limit. Take a minute every few months to scan it for duplicates or things you no longer need.
+If you process a lot of indie/foreign/cult films, your list will probably grow over time. That's fine — there's no practical upper limit. Take a minute every few months to scan it for duplicates or things you no longer need.
 
 ## 5.4 Auto-Append Resolution
 
@@ -270,5 +280,5 @@ In [Preferences → File Management](06d-Preferences-File-Management), uncheck b
 
 You've now got the full picture of the file name corrections. From here:
 
-- **[User Preferences](06-User-Preferences)** — Where all the toggles for these features live, plus the acronym list editor.
+- **[User Preferences](06-User-Preferences)** — Where all the toggles for these features live, plus the list of words written exactly as shown.
 - **[Concepts](02-Concepts)** — Section 2.1 covers the folder model and Plex naming conventions in more depth.

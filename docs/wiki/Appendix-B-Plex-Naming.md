@@ -238,7 +238,7 @@ Rename to the parenthesized form to clear the warning.
 
 Folder and main-title file names should be in title case — "The Lord of the Rings" not "the lord of the rings."
 
-[Title Case Correction](05-File-Name-Corrections) handles this automatically with a review dialog. Names you don't want title-cased (acronyms, stylized titles like WarGames or eXistenZ) go in the [Acronym List](06d-Preferences-File-Management).
+[Title Case Correction](05-File-Name-Corrections) handles this automatically with a review dialog. Names you don't want title-cased (acronyms, stylized titles like WarGames or eXistenZ) go in the [Write these exactly as shown](06d-Preferences-File-Management) list.
 
 ## Quick Cheat Sheet
 

@@ -280,6 +280,20 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AX-T4 | Another DVD as before | PASSED | 2026-12-23 |
 | AY-T1 | Looney Tunes discs' info completes | PASSED | 2026-12-23 |
 | AY-T2 | A cartoon picks and rips as before | PENDING | |
+| BF-T1 | Chuck Jones, joined and run | PASSED | 2026-12-28 |
+| BF-T2 | Deleting settings, and Separate | PASSED | 2026-12-28 |
+| BF-T3 | Shift, Rename, and a name in use | PASSED | 2026-12-28 |
+| BF-T4 | Files that can't be joined | PASSED | 2026-12-28 |
+| BF-T5 | Different setup, joined anyway | PASSED | 2026-12-28 |
+| BF-T6 | The play window closes at the end | PASSED | 2026-12-28 |
+| BF-T7 | Cutting the credits, and Preview Join | PASSED on rerun | 2026-12-28 |
+| BG-T1 | Numbers with letters on them | PASSED | 2026-12-28 |
+| BH-T1 | Different frame rates, joined | PASSED | 2026-12-28 |
+| BH-T2 | Different frame rates, transcoded | PASSED | 2026-12-28 |
+| BI-T1 | Split by chapters, and naming | PENDING | |
+| BI-T2 | Leave Out, Combine, and the play window | PENDING | |
+| BI-T3 | Running a split | PENDING | |
+| BI-T4 | Splitting by hand, and Undo Split | PENDING | |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -3462,6 +3476,126 @@ disc. Shift+Tab is the reverse. Enter in a Name now stays on its row; the grid's
 - **Description:** Shift+Tab from Type reopens the Name with the right list.
 - **Steps:** On a TV disc, with Name open after a pick, Tab, choose Special, Shift+Tab. Expect: Name opens with the show's specials.
 - **Result:** PASSED 2026-12-27.
+
+## Group BF — Files joined into one title (Andy 2026-12-28)
+
+Remux writes several files as one. The two test clips are in `H:\Video\Join Test (2026)`, made by Claude and removed when the group passes.
+
+### BF-T1 — Chuck Jones, joined and run
+- **Description:** picking files, one title with its parts under it, one set of tracks, one row in the run, the parts moved together. Run after
+  BF-T7, with its cuts on.
+- **Steps:** Remux, Input `H:\Video`, Looney Tunes, Season 00. Click "... A Life in Animation - pt1", Ctrl+click pt2, right-click either, Join. Click
+  each part and Play it. Click the title, tick the audio, Save Settings. Run only this title (Show individual files). Play the finished file across
+  37:32, where the parts meet. Expect: no box at Join; one title without "pt1", both parts under it; Play plays the part clicked and the tables don't
+  change; the title turns green; one row in the Run window, green at the end; one file of about 1:24:59 in Output that plays through the join with the
+  sound in step; both parts in `Completed\`.
+- **Result:** PASSED 2026-12-28.
+
+### BF-T2 — Deleting settings, and Separate
+- **Description:** the join and its settings are separate things.
+- **Steps:** Same folder: join "The Boys from Termite Terrace" pt1 and pt2, and Save Settings. Right-click the title, Delete Settings File. Click another
+  folder and come back. Save Settings again, then right-click, Separate. Expect: no box at Join; after Delete Settings File it is no longer green but
+  still joined, and still joined on coming back; Separate asks first, then pt1 and pt2 are ordinary files again.
+- **Result:** PASSED 2026-12-28.
+
+### BF-T3 — Shift, Rename, and a name in use
+- **Description:** picking a range, and the title's own name.
+- **Steps:** Looney Tunes, Not in a season, Featurette: click the first Bugs Bunny 50th file, Shift+click the second, right-click, Join. Right-click the
+  title, Rename, and correct "nniversary". Click another folder and come back. Separate. Expect: both files picked by the Shift+click; the title takes the
+  corrected name and keeps it; after Separate the two files have their old names.
+- **Result:** PASSED 2026-12-28.
+
+### BF-T4 — Files that can't be joined
+- **Description:** the compare table with a red row.
+- **Steps:** Join Test (2026), Featurette: pick "Different Rate - Pt1" and "Different Setup - Pt1", Join. Expect: the table, with Video format
+  mpeg2video and h264 in red reading "Can't join"; Close is the only button; the files stay as they were. (First written with the two Different Rate
+  files; that refusal goes once Transcode keeps both rates, so a difference that can never be joined is used instead.)
+- **Result:** PASSED 2026-12-28.
+
+### BF-T5 — Different setup, joined anyway
+- **Description:** the amber row, the missing setup data added, and a join mkvmerge warns about.
+- **Steps:** Same folder: pick the two "Different Setup" files, Join, Cancel; Join again, Join Anyway. Without saving settings, run it. Play the result.
+  Expect: the table with Video setup in amber, High and Main, and Cancel the blue button; Cancel leaves the files alone; the run copies both parts first,
+  then the row is yellow and its hover says joined with a warning; the file plays through both parts; both parts are still in Input.
+- **Result:** PASSED 2026-12-28.
+
+### BF-T6 — The play window closes at the end
+- **Description:** Play's window closes by itself when the file ends (Andy, using BF-T1).
+- **Steps:** Play a file, click near the end of the seek bar, and let it finish. Play it again and pause it. Expect: the window closes when the file
+  ends; Play opens it again from the start; paused, it stays open.
+- **Result:** PASSED 2026-12-28.
+
+### BF-T7 — Cutting the credits, and Preview Join
+- **Description:** the two cut buttons, the preview, and Clear Cuts (Andy: part 1 has credits that shouldn't be in the middle).
+- **Steps:** Chuck Jones, joined. Play pt1, go to about 37:28, then step with Cut point (Ctrl+Right) to the fade to black, Cut everything after. Play pt2, step
+  to just after its title card, about 0:14, Cut everything before. Right-click the title, Preview Join. Then right-click pt1, Clear Cuts, and set its End again. Click another folder and come back.
+  Expect: the buttons only show for a joined title's parts; each step pauses and shows a new picture, about half a second away; each says where it cut, and the part's line shows what is kept; the preview is about
+  20 seconds, goes from the cartoon to "Process" with no credits or title card, sound in step, and closes at the end; Clear Cuts takes pt1's times off;
+  the cuts are still there on coming back.
+- **Result:** FAILED 2026-12-28: Cut everything before, pressed with the picture on black, kept the end of the title card.
+- **Remediation:** the cut went to the nearest cut point, worked out from VLC's time, which can be a quarter of a second behind its picture. It
+  now goes to the next cut point for a start and the last one for an end, and the picture moves there. The buttons, first named Start here and End
+  here, were renamed for what they remove, and the Cut point buttons were added.
+- **Rerun result:** PASSED 2026-12-28.
+
+## Group BG — Words written exactly as shown (Andy 2026-12-28)
+
+The Acronym List, renamed, with # for any number. Files: the Looney Tunes extras in H:\Video.
+
+### BG-T1 — Numbers with letters on them
+- **Description:** title case writes 50th, pt1 and pt. 2, and an entry taken off the list stays off.
+- **Steps:** Preferences, File Management. Expect: "Write these exactly as shown", ending in WarGames, #th, #st, #nd, #rd, #s, pt#, pt #, pt. #. Take off
+  "pt. #", OK. Remux, Input H:\Video, click Looney Tunes. Expect: "50th Anniversary pt1" and "pt2", and Bugs Bunny Superstar still "Pt. 2". Close the app and
+  start it again. Expect: "pt. #" is still off the list. Put it back, OK, and click Looney Tunes again. Expect: Bugs Bunny Superstar "pt. 2".
+- **Result:** PASSED 2026-12-28.
+
+## Group BH — Joining different frame rates (Andy 2026-12-28)
+
+Test files: H:\Video\Join Test (2026) (23.976 and 29.97, 20 seconds each), removed when the group passes.
+
+### BH-T1 — Different frame rates, joined
+- **Description:** frame rate is amber, and the joined file is tagged.
+- **Steps:** Remux, Join Test (2026), Featurette: pick the two "Different Rate" files, Join. Expect: the table, with Frame rate 23.976 and 29.97
+  in amber (Video setup is amber too), and Join Anyway. Join Anyway, then run it with no saved settings. Expect: the log says the parts have different frame
+  rates and the file is tagged; the file plays through both parts.
+- **Result:** PASSED 2026-12-28. Its picture was watched as the BH-T2 transcode.
+
+### BH-T2 — Different frame rates, transcoded
+- **Description:** a tagged file keeps both rates on the NVIDIA card, and any other file's command is as before.
+- **Steps:** Transcode, Input F:\Remux: run Different Rate-featurette and Different Setup-featurette. Expect: both finish; only Different Rate's command has
+  `-enc_time_base:v 1/120000`; it wrote 1,080 frames; both play through.
+- **Result:** PASSED 2026-12-28. 1,080 of 1,080 frames, each at its own time; 960 of 960 in the ordinary file.
+
+## Group BI — One file split into several (Andy 2026-12-28)
+
+T1 to T3 use the Weird Al collection in H:\Video (24 music videos and a 0.8 s scrap). Clicked through first on a copy of the app running under Wine, on made clips.
+
+### BI-T1 — Split by chapters, and naming
+- **Description:** the chapter box, and names typed on the rows.
+- **Steps:** Remux, Input H:\Video, the Weird Al collection. Right-click the main file, Split. Expect: 25 chapters with times. Tick All: "Makes 25 files". Split. Type a
+  name on the first row, Enter, and one on the second. Expect: Enter goes to the next box. Click another folder and come back. Expect: the names are still there.
+- **Result:** PENDING. Started 2026-12-28: the split and three typed names were in the record.
+
+### BI-T2 — Leave Out, Combine, and the play window
+- **Description:** dropping a row, removing a split, and splitting while playing.
+- **Steps:** Right-click the last row, Leave Out. Expect: "left out". Click row 3, Play. Expect: it opens at the third video. Go on a little, Split here. Expect: a new row
+  under row 3. Close the window, right-click the new row, Combine with Above. Expect: the row is gone and row 3 ends where it did.
+- **Result:** PENDING. Started 2026-12-28: the scrap was left out, but a second Split here had split video 8 at 1:12 without being noticed.
+- **Remediation:** Split here now says which file it split, and the new row is selected and scrolled to. Not rerun yet.
+
+### BI-T3 — Running a split
+- **Description:** the new files written, named and titled in one run.
+- **Steps:** File, Run Remux, Show individual files, tick only the main file, Start. Expect: 24 files in Output under their names, playing from their first picture to
+  their last; the ripped file in Completed.
+- **Result:** PENDING. First run 2026-12-28: 25 files, the extra one from the stray split in T2. The new files and the scrap left out hold every frame of the
+  source (153,979), with no warnings from mkvmerge 97. To do: combine row 26 with row 8, run again, check there are 24, and delete the old numbered files from
+  F:\Remux once the videos have names.
+
+### BI-T4 — Splitting by hand, and Undo Split
+- **Description:** a file with no chapters, and undoing.
+- **Steps:** Right-click a file with no chapters, Split. Expect: one row, no box. Play, Split here. Expect: two rows. Right-click the file, Undo Split. Expect: an
+  ordinary file again.
+- **Result:** PENDING.
 
 ## Before this document
 

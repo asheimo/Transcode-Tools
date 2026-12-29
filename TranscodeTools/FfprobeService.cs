@@ -53,6 +53,95 @@ public static class FfprobeService
     // Throws Exception (from Process or JSON) if something goes wrong.
     public static async Task<ProbeResult> ProbeFileAsync(string filePath)
     {
+        // Arguments explained:
+        //   -show_streams       — include one entry per stream (track)
+        //   -show_format        — include container-level info
+        var stdout = await RunAsync("-show_streams -show_format", filePath);
+        return ParseProbeOutput(stdout);
+    }
+
+    // ── Join check ────────────────────────────────────────────────────
+    // What JoinCheck compares between the parts of a joined title: each
+    // video, audio and subtitle track, with the video's setup data.
+    internal static async Task<List<JoinTrack>> ProbeJoinTracksAsync(string filePath)
+    {
+        var root = JsonNode.Parse(await RunAsync("-show_streams -show_data", filePath))!;
+        return (root["streams"]?.AsArray() ?? [])
+            .OfType<JsonNode>()
+            .Where(s => s["codec_type"]?.GetValue<string>() is "video" or "audio" or "subtitle")
+            .Select(s => new JoinTrack(
+                Index:      s["index"]!.GetValue<int>(),
+                Type:       s["codec_type"]!.GetValue<string>(),
+                Format:     BuildAudioFormatLabel(s),
+                Profile:    s["profile"]?.GetValue<string>() ?? "",
+                Level:      s["level"]?.GetValue<int>() ?? 0,
+                Size:       BuildResolution(s),
+                FrameRate:  FramesPerSecond(s),
+                Interlaced: s["field_order"]?.GetValue<string>() is not (null or "progressive" or "unknown"),
+                Channels:   s["channels"]?.GetValue<int>() ?? 0,
+                Layout:     BuildChannelLayout(s),
+                SampleRate: s["sample_rate"]?.GetValue<string>() ?? "",
+                Language:   s["tags"]?["language"]?.GetValue<string>() ?? "",
+                Setup:      ParseDump(s["extradata"]?.GetValue<string>())))
+            .ToList();
+    }
+
+    // The file's chapters, in order.
+    internal static async Task<List<Chapter>> ProbeChaptersAsync(string filePath)
+    {
+        static double Time(JsonNode chapter, string name) =>
+            double.Parse(chapter[name]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture);
+
+        var root = JsonNode.Parse(await RunAsync("-show_chapters", filePath))!;
+        return (root["chapters"]?.AsArray() ?? [])
+            .OfType<JsonNode>()
+            .OrderBy(chapter => Time(chapter, "start_time"))
+            .Select((chapter, i) => new Chapter(
+                chapter["tags"]?["title"]?.GetValue<string>() ?? $"Chapter {i + 1:00}",
+                Time(chapter, "start_time"),
+                Time(chapter, "end_time") - Time(chapter, "start_time")))
+            .ToList();
+    }
+
+    // The first packet of the file's video.
+    internal static async Task<byte[]> ProbeFirstVideoPacketAsync(string filePath)
+    {
+        var root = JsonNode.Parse(await RunAsync(
+            "-select_streams v:0 -show_packets -show_data -read_intervals \"%+#1\"", filePath))!;
+        return ParseDump(root["packets"]?.AsArray().FirstOrDefault()?["data"]?.GetValue<string>());
+    }
+
+    // The times, in seconds, of the video's start points (pictures stored
+    // whole) between two times. ffprobe goes straight to the first.
+    internal static async Task<List<double>> ProbeStartPointsAsync(string filePath, double from, double to)
+    {
+        var interval = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{Math.Max(0, from):0.###}%{Math.Max(0, to):0.###}");
+        var root = JsonNode.Parse(await RunAsync(
+            $"-select_streams v:0 -show_entries packet=pts_time,flags -read_intervals \"{interval}\"", filePath))!;
+        return (root["packets"]?.AsArray() ?? [])
+            .OfType<JsonNode>()
+            .Where(packet => packet["flags"]?.GetValue<string>().StartsWith('K') == true && packet["pts_time"] != null)
+            .Select(packet => double.Parse(packet["pts_time"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture))
+            .Order()
+            .ToList();
+    }
+
+    // The file's length in seconds.
+    internal static async Task<double> ProbeDurationAsync(string filePath) =>
+        DurationSeconds(JsonNode.Parse(await RunAsync("-show_format", filePath))!);
+
+    // The bytes of an ffprobe data dump. A line is an offset, up to 16 bytes
+    // in hex, then the same bytes as text:
+    //   00000010: 1012 1616 1616 1616 1a18 1a1a 1a1a 1a1a  ................
+    private static byte[] ParseDump(string? dump) =>
+        Convert.FromHexString(string.Concat((dump ?? "")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Substring(10, 40).Replace(" ", ""))));
+
+    // Runs ffprobe on the file and returns its JSON.
+    private static async Task<string> RunAsync(string what, string filePath)
+    {
         var ffprobePath = AppSettings.Instance.FFprobe_Path;
 
         if (string.IsNullOrWhiteSpace(ffprobePath))
@@ -63,11 +152,8 @@ public static class FfprobeService
         // Arguments explained:
         //   -v quiet            — suppress all log output except our result
         //   -print_format json  — output as JSON (easy to parse)
-        //   -show_streams       — include one entry per stream (track)
-        //   -show_format        — include container-level info (not used yet
-        //                         but useful later for Step 6 processing)
         //   "<filePath>"        — the file to probe
-        var args = $"-v quiet -print_format json -show_streams -show_format \"{filePath}\"";
+        var args = $"-v quiet -print_format json {what} \"{filePath}\"";
 
         // ── Run ffprobe and capture output ────────────────────────────
         // ProcessStartInfo configures how to launch the external process.
@@ -104,8 +190,7 @@ public static class FfprobeService
         if (string.IsNullOrWhiteSpace(stdout))
             throw new Exception("ffprobe returned no output. Check the file path.");
 
-        // ── Parse the JSON output ─────────────────────────────────────
-        return ParseProbeOutput(stdout);
+        return stdout;
     }
 
     // ── JSON parser ───────────────────────────────────────────────────
@@ -136,7 +221,8 @@ public static class FfprobeService
             transcodeVideo, transcodeAudio, transcodeSubtitle,
             "");
 
-        var seconds = DurationSeconds(root);
+        var seconds       = DurationSeconds(root);
+        var hasMixedRates = root["format"]?["tags"]?[JoinCheck.RatesTag] != null;
 
         foreach (var stream in streams)
         {
@@ -152,7 +238,7 @@ public static class FfprobeService
             {
                 case "video":
                     remuxVideo.Add(ParseRemuxVideo(stream, streamIndex));
-                    transcodeVideo.Add(ParseTranscodeVideo(stream, streamIndex, seconds));
+                    transcodeVideo.Add(ParseTranscodeVideo(stream, streamIndex, seconds, hasMixedRates));
                     break;
 
                 case "audio":
@@ -194,7 +280,7 @@ public static class FfprobeService
         };
     }
 
-    private static TranscodeVideoTrack ParseTranscodeVideo(JsonNode s, int index, double seconds)
+    private static TranscodeVideoTrack ParseTranscodeVideo(JsonNode s, int index, double seconds, bool hasMixedRates)
     {
         var codec      = s["codec_name"]?.GetValue<string>() ?? "";
         var pixFmt     = s["pix_fmt"]?.GetValue<string>()    ?? "";
@@ -266,11 +352,12 @@ public static class FfprobeService
         // interlaced files store each half of a picture on its own, which
         // counts about double. A count that fits neither was left by a longer
         // film this clip was cut from, and is not used; nor is any count when
-        // the length or rate is unknown.
+        // the length or rate is unknown. With mixed rates only the first is
+        // known, so a count that doesn't fit it is still used.
         long.TryParse(GetNumberOfFrames(s), out var frames);
         var ratio          = frames / (seconds * FramesPerSecond(s));
         var storedAsFields = ratio is > 1.5 and < 2.1;
-        if (!storedAsFields && !(ratio < 1.05)) frames = 0;
+        if (!storedAsFields && !hasMixedRates && !(ratio < 1.05)) frames = 0;
 
         // TrackInfo label — append [DoVi] so the user can see it in the table.
         // Interlaced is indicated via the dedicated Interlaced column, not TrackInfo.
@@ -292,6 +379,7 @@ public static class FfprobeService
             SourceFrames   = frames,
             StoredAsFields = storedAsFields,
             SourceSeconds  = seconds,
+            HasMixedRates  = hasMixedRates,
             ColorPrimaries = colorPrimaries,
             ColorTransfer  = colorTransfer,
             ColorSpace     = colorSpace,

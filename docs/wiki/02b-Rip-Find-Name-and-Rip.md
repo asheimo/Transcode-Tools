@@ -33,6 +33,10 @@ Each row in the list is one title on the disc. Choose a **Type** for every title
 | **Edition** | The edition, such as `Extended` or `Director's Cut` |
 | **Behind the Scenes, Deleted Scene, Featurette, Interview, Scene, Short, Trailer, Other** | What the extra is called, such as `The Making Of` |
 
+#### A movie on two discs
+
+Both discs give the movie the same file name, so the second rip would ask to replace the first. Name the main title as an **Edition** on both: `pt1` on the first disc and `pt2` on the second. Then [join them](03a-Joining-Files) in Remux, which takes the `pt1` off the name again.
+
 ### On a TV disc
 
 | Type | Name |
