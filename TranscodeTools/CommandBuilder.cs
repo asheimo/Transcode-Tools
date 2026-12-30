@@ -216,8 +216,8 @@ public static class CommandBuilder
     //   -c:v <codec>                                 ffmpeg's own decoder, on the card
     //   -map 0:v:0 -c:v hevc_nvenc / h264_nvenc     hardware encode
     //   -preset p1–p7                                quality/speed
-    //   -profile main10                              always: hevc output (faster than -highbitdepth)
-    //   -filter:v scale_cuda=format=yuv420p          always: NVENC (overlay_cuda requires yuv420p)
+    //   -profile main10                              only: 10-bit hevc output (faster than -highbitdepth)
+    //   -filter:v scale_cuda=format=...              only: the output's bit depth differs from the source's
     //   -filter:v yadif_cuda=mode=1                  only: interlaced source (before scale_cuda)
     //
     // Intel QSV pipeline:
@@ -225,7 +225,7 @@ public static class CommandBuilder
     //   -c:v <codec>_qsv                             hardware decode
     //   -map 0:v:0 -c:v hevc_qsv / h264_qsv         hardware encode
     //   -preset veryfast/fast/medium/slow/veryslow   quality/speed
-    //   -filter:v scale_qsv=format=p010le            only: hevc, 8-bit source
+    //   -filter:v vpp_qsv=format=...                 only: the output's bit depth differs from the source's
     //   -filter:v deinterlace_qsv                    only: interlaced source
     //
     // Shared (both vendors):
@@ -360,19 +360,18 @@ public static class CommandBuilder
             hwDecoder = sourceCodec;
         }
 
-        // ── Determine whether 10-bit promotion is needed ──────────────
-        // Only relevant when output is HEVC. If the source pixel format already
-        // contains "10" (e.g. yuv420p10le) it is already 10-bit and no
-        // promotion is needed. 8-bit sources (e.g. yuv420p) need promotion.
+        // ── Determine the bit depth ───────────────────────────────────
+        // The picture is converted when the file's Bit Depth isn't the
+        // source's; the encoder writes the depth it is handed.
         //
-        // NVENC path: -highbitdepth true + scale_cuda=format=p010le filter
-        // QSV path:   vpp_qsv=format=p010le:out_range=tv
+        // NVENC path: scale_cuda=format=p010le (10-bit) or yuv420p (8-bit)
+        // QSV path:   vpp_qsv=format=p010le or nv12, with out_range=tv
         //             vpp_qsv is the proper oneVPL VPP filter with documented
         //             out_range support — unlike scale_qsv which has no range
         //             control and expands limited-range input to full-range.
-        var sourcePixFmt  = video?.PixelFormat?.ToLowerInvariant() ?? "";
-        var sourceIs10bit = sourcePixFmt.Contains("10");
-        var needs10bit    = useHevc && !sourceIs10bit;
+        var is10bit       = video == null || video.BitDepth == TranscodeVideoTrack.TenBit;
+        var needsConvert  = (video?.SourceBitDepth ?? 8) != (is10bit ? 10 : 8);
+        var convertFormat = is10bit ? "p010le" : useIntel ? "nv12" : "yuv420p";
 
         // ── Detect subtitle burn ──────────────────────────────────────
         // Only one track can be burned at a time (enforced by the UI).
@@ -429,9 +428,9 @@ public static class CommandBuilder
         //
         // NVENC filters:
         //   yadif_cuda=mode=1           — GPU deinterlace (interlaced sources only)
-        //   scale_cuda=format=p010le    — 8-bit→10-bit on GPU (non-burn path)
+        //   scale_cuda=format=...       — bit depth conversion on GPU (non-burn path)
         //   scale_cuda=format=yuv420p   — overlay_cuda requires yuv420p (burn path)
-        //   -profile main10             — encoder handles 10-bit output
+        //   -profile main10             — encoder handles 10-bit HEVC output
         //
         // QSV filters:
         //   vpp_qsv                     — oneVPL Video Processing Pipeline
@@ -440,7 +439,7 @@ public static class CommandBuilder
         //   as it has no range parameter and expands limited-range input to
         //   full-range during pixel format conversion.
         //
-        //   format=p010le               — 8-bit→10-bit promotion (needs10bit only)
+        //   format=p010le or nv12       — bit depth conversion (needsConvert only)
         //   out_range=tv                — preserve limited range (16-235/64-940)
         //                                 through the format conversion
         //   deinterlace=2               — advanced deinterlace (isInterlaced only)
@@ -449,14 +448,14 @@ public static class CommandBuilder
         // vpp_qsv handles both in a single filter pass so ordering is not an issue.
         var isInterlaced = video?.IsInterlaced ?? false;
 
-        if (useIntel && (isInterlaced || needs10bit))
+        if (useIntel && (isInterlaced || needsConvert))
         {
             // Build vpp_qsv filter — combine deinterlace and/or format conversion
             // into a single filter pass with explicit limited-range output.
             var vppParts = new List<string>();
 
-            if (needs10bit)
-                vppParts.Add("format=p010le");
+            if (needsConvert)
+                vppParts.Add($"format={convertFormat}");
 
             // out_range=tv ensures limited-range pixel values are preserved
             // through the VPP conversion. Always emit for QSV to be safe.
@@ -495,7 +494,10 @@ public static class CommandBuilder
             // early.
             //
             // overlay_cuda does not support p010le input, so the picture is
-            // 8-bit here; -highbitdepth has the encoder write 10-bit.
+            // 8-bit here; -highbitdepth has the encoder write 10-bit. It
+            // can't be converted after the overlay: a frame overlay_cuda
+            // copied has another size (see the crop fix below), and
+            // scale_cuda stops at the change (measured 2026-12-29).
             //
             // Filter chain stages:
             //   1. [0:v] → yadif_cuda (interlaced only), scale_cuda=format=yuv420p → [main]
@@ -517,19 +519,18 @@ public static class CommandBuilder
 
             sb.Append($" -filter_complex \"{string.Join(";", filterParts)}\"");
         }
-        else if (!useIntel && (isInterlaced || needs10bit))
+        else if (!useIntel && (isInterlaced || needsConvert))
         {
-            // NVENC path without burn: deinterlace and/or 8-bit→10-bit conversion.
-            // -profile main10 on the encoder handles 10-bit output.
-            // scale_cuda=format=p010le promotes the pixel format in the filter
-            // graph before the encoder receives it.
+            // NVENC path without burn: deinterlace and/or bit depth conversion.
+            // scale_cuda converts the picture in the filter graph before the
+            // encoder receives it.
             var filterParts = new List<string>();
 
             if (isInterlaced)
                 filterParts.Add("yadif_cuda=mode=1");
 
-            if (needs10bit)
-                filterParts.Add("scale_cuda=format=p010le");
+            if (needsConvert)
+                filterParts.Add($"scale_cuda=format={convertFormat}");
 
             sb.Append($" -filter:v {string.Join(",", filterParts)}");
         }
@@ -546,11 +547,11 @@ public static class CommandBuilder
         if (video?.HasMixedRates == true)
             sb.Append(" -enc_time_base:v 1/120000");
 
-        // NVENC HEVC: always use -profile main10.
+        // NVENC HEVC, 10-bit: use -profile main10.
         // Testing confirmed -profile main10 is faster than -highbitdepth +
         // scale_cuda=format=p010le (286 fps vs 278 fps on h264 1080p source),
         // and produces correct Main 10 output from the non-burn path.
-        if (!useIntel && useHevc)
+        if (!useIntel && useHevc && is10bit)
             sb.Append(" -profile main10");
 
         // Leaves out the source's timecodes. Works around an ffmpeg fault:
@@ -562,7 +563,7 @@ public static class CommandBuilder
 
         // The burn path hands the encoder an 8-bit picture, and -profile main10
         // alone leaves the output 8-bit (measured 2026-12-16).
-        if (!useIntel && useHevc && hasBurn)
+        if (!useIntel && is10bit && hasBurn)
             sb.Append(" -highbitdepth 1");
 
         // ── Subtitle-burn crop fix ────────────────────────────────────
@@ -586,13 +587,9 @@ public static class CommandBuilder
                 sb.Append($" -bsf:v {(useHevc ? "hevc" : "h264")}_metadata={string.Join(":", crop)}");
         }
 
-        // Preset: "None" omits the flag (NVENC auto-selects; QSV defaults to
-        // "medium"). For QSV, omitting -preset disables -global_quality ICQ
-        // mode, so "None" effectively falls back to QSV CBR — only do this
-        // intentionally. Preset values p1–p7 are NVENC-only; QSV uses named
-        // presets (veryfast/fast/medium/slow/veryslow). The UI exposes both
-        // sets in VideoPresetOptions — the user is responsible for choosing
-        // a value appropriate for the active vendor.
+        // Preset: "None" omits the flag, and NVENC chooses. It isn't offered
+        // for QSV (EncoderPresets), where omitting -preset disables
+        // -global_quality's ICQ mode and falls back to CBR.
         if (!preset.Equals("None", StringComparison.OrdinalIgnoreCase))
             sb.Append($" -preset {preset}");
 

@@ -1,7 +1,7 @@
 // ============================================================
 // ProcessJob.cs
 // ------------------------------------------------------------
-// Ties a MakeMKV run and everything it starts together, so that all of
+// Ties a tool's run and everything it starts together, so that all of
 // it ends with the run (Andy, 2026-12-20 and 2026-12-23). It is a
 // Windows job object: a process put in one brings the processes it
 // starts later in with it, and closing the job ends whatever is left in
@@ -12,8 +12,10 @@
 // 2026-12-20). One of them still had the app's Blu-ray log open after the
 // app had closed, so the player could not start (2026-12-22).
 //
-// Used for MakeMKV's runs only (MakeMkv, MakeMkvLink). A program the user
-// works in, such as Subtitle Edit, is never put in one: it stays open
+// Used for MakeMKV's runs (MakeMkv, MakeMkvLink) and the Run window's
+// tools (RunRemux), since one still writing after the app has gone would
+// keep its unfinished file from being deleted at the next start
+// (InterruptedJobs, 2026-12-29). A program the user works in, such as Subtitle Edit, is never put in one: it stays open
 // until the user closes it.
 // ============================================================
 
@@ -34,10 +36,10 @@ internal sealed class ProcessJob : IDisposable
 
     private ProcessJob(SafeFileHandle job) => _job = job;
 
-    // Puts a process just started in a job of its own. When Windows refuses,
+    // Puts a process just started, `program`, in a job of its own. When Windows refuses,
     // `log` says so and the run goes on without one: it only loses the
     // clean-up after it. A process that has already ended has nothing to tie.
-    public static ProcessJob Hold(Process process, TextWriter log)
+    public static ProcessJob Hold(Process process, string program, Action<string> log)
     {
         var job    = CreateJobObject(IntPtr.Zero, null);
         var limits = new ExtendedLimits { Basic = { LimitFlags = KillOnJobClose } };
@@ -49,7 +51,7 @@ internal sealed class ProcessJob : IDisposable
         {
             var reason = new Win32Exception(Marshal.GetLastWin32Error()).Message;
             if (!process.HasExited)
-                log.WriteLine($"Anything MakeMKV leaves running won't be ended after this run: {reason}");
+                log($"Anything {program} leaves running won't be ended after this run: {reason}");
         }
         return new ProcessJob(job);
     }

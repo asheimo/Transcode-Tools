@@ -63,5 +63,6 @@ Right-click for these:
 
 ## What's next
 
+- **[Splitting Files](03b-Splitting-Files)**: make several files from one.
 - **[Remux Workflow](03-Remux-Workflow)**: choose tracks, save settings and run.
 - **[Transcode Workflow](04-Transcode-Workflow)**: make the joined file smaller.

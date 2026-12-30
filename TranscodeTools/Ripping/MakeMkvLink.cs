@@ -117,7 +117,7 @@ internal sealed class MakeMkvLink : IDisposable
             throw new MakeMkvException($"MakeMKV could not be started from {makeMkvPath}: {ex.Message}");
         }
 
-        var job = ProcessJob.Hold(process, log);
+        var job = ProcessJob.Hold(process, "MakeMKV", log.WriteLine);
         try
         {
             return new MakeMkvLink(process, job, ReadAnswer(process, token), token);

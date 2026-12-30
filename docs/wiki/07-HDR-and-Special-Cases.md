@@ -32,7 +32,7 @@ What the app does behind the scenes:
 
 You don't see any UI indicator for HDR10 because there's nothing actionable. The file gets transcoded with the right settings, the output plays as HDR10 on compatible displays, done.
 
-The one caveat: 10-bit HDR10 sources require a 10-bit output. The app's HEVC output is always 10-bit, so leave **Output Format** on `hevc (default)` for HDR sources. H.264 output isn't suitable for them.
+The one caveat: 10-bit HDR10 sources require a 10-bit output. The app keeps it at 10-bit for them, so leave **Output Format** on `hevc (default)` for HDR sources. H.264 output isn't suitable for them.
 
 Burning a subtitle into an HDR source also costs some quality. The output is still 10-bit HDR, but the picture passes through 8-bit while the subtitle is drawn, which can show as banding in skies and dark scenes. Keeping the subtitle as its own track avoids it.
 
@@ -109,9 +109,9 @@ The exact filter depends on your GPU vendor:
 
 Both produce progressive output suitable for modern displays. The frame rate doubling means a 1080i60 source becomes 1080p60, not 1080p30 — preserving the original motion smoothness rather than throwing away half the temporal information.
 
-### When the Notice column appears
+### The interlaced notice
 
-For an interlaced file, a **Notice** column reading "Interlaced" appears in the video table. It disappears when you switch to a file that isn't.
+For an interlaced file, a line under the video table says **Interlaced, will be deinterlaced**.
 
 The notice is informational — there's no checkbox to toggle deinterlace on or off. Interlaced sources will be deinterlaced; that's the right behavior 99% of the time. (Edge cases where you'd want to preserve interlacing — historical archival, broadcast workflows — aren't supported by this app and aren't its target use.)
 

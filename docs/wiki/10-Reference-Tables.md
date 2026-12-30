@@ -20,7 +20,7 @@ The preset and quality flags in [Encode Preferences](06c-Preferences-Encode) wit
 | `-cq` | `19` | `0`–`51` | Constant Quality target. Lower = higher quality and larger files; higher = lower quality and smaller files. | Raise to `21`–`23` for smaller files at slight quality cost. Lower (e.g., `17`) is pixel-indistinguishable from 19 in testing — wastes bits. |
 | `-spatial-aq` | `1` | `0` or `1` | Toggle spatial Adaptive Quantization. With AQ on, the encoder allocates more bits to detail-rich frame regions and fewer to flat areas. | Leave on. Disabling produces visibly worse output on most content. |
 | `-aq-strength` | `10` | `1`–`15` | How aggressively spatial AQ shifts bits between regions. | `8`–`12` is the useful range. `10` is a sweet spot for keeping detail. |
-| `-profile` | `main10` | — | 10-bit encoding (required for HDR sources; fine for the rest). Always added by the app for HEVC. | Can't be changed. |
+| `-profile` | `main10` | — | 10-bit encoding (required for HDR sources; fine for the rest). Added by the app for 10-bit HEVC. | Can't be changed. |
 
 ### Optional flags worth knowing about
 
@@ -144,7 +144,7 @@ Quick reference for the colored highlights and warnings used throughout the UI:
 | Indicator | Meaning |
 |---|---|
 | Preset field shown in amber | Saved settings file uses a different preset than your current default |
-| Warning column in video table | Saved settings file uses different NVENC/QSV quality flags than your current default |
+| Warning under the video table | The settings were saved for the other GPU vendor, or with different quality flags than your current defaults |
 | Amber warning in View Command | Current UI selections differ from the saved settings file |
 
 ### Run window folder colors
@@ -168,7 +168,7 @@ Subfolders the app creates and excludes from the file tree:
 | `Completed\` | Inside input directory | Source files moved here after successful processing |
 | `Logs\` | Inside output directory | Per-run log files (one session folder per run) |
 | `Processing\` | Inside output directory | The file being written right now |
-| `Ripping\` | Inside Rip's output directory | The title being ripped right now |
+| `Ripping\` | Inside Rip's output directory | A disc's ripped titles, until the whole disc is done |
 | `ISO\`, `Rip\`, `Completed\`, `Logs\` | Inside the Backup Directory | Rip's backups, disc records, finished backups and logs |
 
 For full context, see [Auto-Move](09-Auto-Move) and [Logging Preferences](06e-Preferences-Logging).

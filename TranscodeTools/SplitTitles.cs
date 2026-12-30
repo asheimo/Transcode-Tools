@@ -88,6 +88,18 @@ internal static class SplitTitles
     public static string EndingOf(string fileName) =>
         TitleType.SuffixOf(Path.GetFileNameWithoutExtension(fileName)) is { } type ? $"-{type.Suffix}" : "";
 
+    // The name with another type's ending, or with "" for none.
+    public static string WithEnding(string fileName, string ending) =>
+        Path.GetFileNameWithoutExtension(fileName)[..^EndingOf(fileName).Length] + ending + ".mkv";
+
+    // The same for the ripped file, whose resolution label goes when it gets
+    // a type: extras carry none.
+    public static string RippedWithEnding(string fileName, string ending)
+    {
+        var name = Path.GetFileNameWithoutExtension(WithEnding(fileName, ""));
+        return (ending == "" ? name : MainWindow.ResolutionSuffix.Replace(name, "")) + ending + ".mkv";
+    }
+
     // ── The mkvmerge option ──────────────────────────────────────────
 
     // mkvmerge's option for the new files that aren't left out.

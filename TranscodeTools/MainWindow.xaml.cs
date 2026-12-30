@@ -120,6 +120,36 @@ public partial class MainWindow : Window
 
         if (AppSettings.Recovery is { } recovery)
             ShowSettingsRecovery(recovery);
+
+        App.Forget(OfferInterruptedJobsAsync());
+    }
+
+    // Jobs cut off last time (InterruptedJobs). Backups and rips carry on
+    // side by side; each run then opens its own window, one after another.
+    private async Task OfferInterruptedJobsAsync()
+    {
+        var jobs = await InterruptedJobs.AskAsync(this);
+
+        foreach (var job in jobs.Where(job => job.Kind is TrackedKind.Backup or TrackedKind.Rip))
+        {
+            RipRadio.IsChecked = true;
+            App.Forget(RipContent.ContinueAsync(job));
+        }
+        foreach (var job in jobs.Where(job => job.Kind is TrackedKind.Remux or TrackedKind.Transcode))
+            ContinueRun(job);
+    }
+
+    private void ContinueRun(TrackedJob job)
+    {
+        (job.Kind == TrackedKind.Transcode ? TranscodeRadio : RemuxRadio).IsChecked = true;
+        LoadInputDirectory(job.Input);
+        if (_inputDirectory != job.Input)
+        {
+            JobTracker.End(job);   // its tools aren't set up, and the user cancelled
+            return;
+        }
+        LoadOutputDirectory(job.Output);
+        OpenRunWindow(job.Output, job);
     }
 
     // Says what could not be read from settings.json, then opens
@@ -1366,8 +1396,7 @@ public partial class MainWindow : Window
                 }
             }
 
-            RefreshVideoWarningColumn();
-            RefreshInterlacedColumn();
+            RefreshVideoNotes();
 
             // If a settings file exists for this file, load it to restore
             // previously saved track selections and order.
@@ -1465,9 +1494,10 @@ public partial class MainWindow : Window
 
     // ── Settings mismatch detection ───────────────────────────────────
     // Compares a Transcode record with Preferences: the Preset field turns
-    // amber when the saved preset differs from the default, and the Warning
-    // column appears when the saved quality flags differ from the active
-    // vendor's flags (compared as "-flag value" pairs, in any order).
+    // amber when the saved preset differs from the default, and a warning
+    // shows under the video table when the settings were saved for the other
+    // GPU vendor or the saved quality flags differ from the active vendor's
+    // (compared as "-flag value" pairs, in any order).
     // DoVi streams are exempt — preset and quality flags don't apply to the
     // copy-only path.
     private void ShowSettingsDifferences(TranscodeSettings record)
@@ -1479,13 +1509,17 @@ public partial class MainWindow : Window
             video.PresetMismatch = !string.IsNullOrWhiteSpace(defaultPreset) &&
                 !video.Preset.Equals(defaultPreset, StringComparison.OrdinalIgnoreCase);
 
-            video.QualityFlagsMismatch = !ParseFlagPairs(record.QualityFlags)
+            var vendor    = AppSettings.Instance.GpuVendor;
+            var sameFlags = ParseFlagPairs(record.QualityFlags)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)
                 .SetEquals(ParseFlagPairs(FileSettings.CurrentQualityFlags()));
+            video.SettingsWarning = FileSettings.VendorProblem(record) != null
+                                      ? $"Saved for {record.GpuVendor}, GPU Vendor is now set to {vendor}"
+                                  : sameFlags ? ""
+                                  : $"{vendor} quality flags differ from current defaults";
         }
 
-        RefreshVideoWarningColumn();
-        RefreshInterlacedColumn();
+        RefreshVideoNotes();
     }
 
     // Parses a quality flags string into "-flag value" pairs.
@@ -1519,98 +1553,19 @@ public partial class MainWindow : Window
         return pairs;
     }
 
-    // Adds or removes the Warning column in TranscodeVideoList based on whether
-    // any video track has QualityFlagsMismatch = true.
-    // The column is added dynamically so it only appears when relevant.
-    private void RefreshVideoWarningColumn()
+    // Fills the line under the Transcode video table: what has changed since
+    // the settings were saved, and whether the source is interlaced. Hidden
+    // when there is nothing to say (Andy, 2026-12-29).
+    private void RefreshVideoNotes()
     {
-        if (TranscodeVideoList.View is not GridView gv) return;
+        var video      = TranscodeVideoTracks.FirstOrDefault();
+        var warning    = video?.SettingsWarning ?? "";
+        var interlaced = video is { IsInterlaced: true, HasDoVi: false };
 
-        const string warningHeader = "Warning";
-        var existing = gv.Columns.FirstOrDefault(c =>
-            c.Header?.ToString() == warningHeader);
-
-        var hasMismatch = TranscodeVideoTracks.Any(t => t.QualityFlagsMismatch);
-
-        if (hasMismatch && existing == null)
-        {
-            // Add the Warning column dynamically
-            var col = new GridViewColumn
-            {
-                Header = warningHeader,
-                Width  = 260
-            };
-
-            var template = new DataTemplate();
-            var factory  = new FrameworkElementFactory(typeof(TextBlock));
-            factory.SetValue(TextBlock.TextProperty,
-                "NVENC Quality Flags differ from App Settings");
-            factory.SetValue(TextBlock.ForegroundProperty,
-                new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(0xFF, 0xC1, 0x07)));
-            factory.SetValue(TextBlock.FontSizeProperty, 11.0);
-            factory.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
-            factory.SetValue(TextBlock.VisibilityProperty,
-                new System.Windows.Data.Binding("QualityFlagsMismatch")
-                {
-                    Converter = new BooleanToVisibilityConverter()
-                });
-
-            template.VisualTree = factory;
-            col.CellTemplate    = template;
-            gv.Columns.Add(col);
-        }
-        else if (!hasMismatch && existing != null)
-        {
-            gv.Columns.Remove(existing);
-        }
-    }
-
-    // Adds or removes the Interlaced column in TranscodeVideoList based on whether
-    // any video track has IsInterlaced = true.
-    // The column is added dynamically so it only appears when relevant.
-    private void RefreshInterlacedColumn()
-    {
-        if (TranscodeVideoList.View is not GridView gv) return;
-
-        const string interlacedHeader = "Notice";
-        var existing = gv.Columns.FirstOrDefault(c =>
-            c.Header?.ToString() == interlacedHeader);
-
-        var hasInterlaced = TranscodeVideoTracks.Any(t => t.IsInterlaced);
-
-        if (hasInterlaced && existing == null)
-        {
-            var col = new GridViewColumn
-            {
-                Header = interlacedHeader,
-                Width  = 90
-            };
-
-            var template = new DataTemplate();
-            var factory  = new FrameworkElementFactory(typeof(TextBlock));
-            factory.SetValue(TextBlock.TextProperty, "Interlaced");
-            factory.SetValue(TextBlock.ForegroundProperty,
-                new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(0x9B, 0x59, 0xB6)));
-            factory.SetValue(TextBlock.FontSizeProperty, 11.0);
-            factory.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
-            factory.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
-            factory.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            factory.SetValue(TextBlock.VisibilityProperty,
-                new System.Windows.Data.Binding("IsInterlaced")
-                {
-                    Converter = new BooleanToVisibilityConverter()
-                });
-
-            template.VisualTree = factory;
-            col.CellTemplate    = template;
-            gv.Columns.Add(col);
-        }
-        else if (!hasInterlaced && existing != null)
-        {
-            gv.Columns.Remove(existing);
-        }
+        VideoWarningRun.Text    = warning.Length > 0 ? $"\u26A0 {warning}" : "";
+        VideoNotesDivider.Text  = warning.Length > 0 && interlaced ? "   \u2022   " : "";
+        VideoInterlacedRun.Text = interlaced ? "Interlaced, will be deinterlaced" : "";
+        VideoNotes.Visibility   = warning.Length > 0 || interlaced ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ClearTrackTables()
@@ -1622,9 +1577,7 @@ public partial class MainWindow : Window
         TranscodeAudioTracks.Clear();
         TranscodeSubtitleTracks.Clear();
 
-        // Remove the Warning and Interlaced columns if showing for the previous file.
-        RefreshVideoWarningColumn();
-        RefreshInterlacedColumn();
+        RefreshVideoNotes();
 
         // Disable drag until tracks are loaded and 2+ are selected.
         if (RemuxAudioList != null)
@@ -1944,8 +1897,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(_inputDirectory) ||
             string.IsNullOrWhiteSpace(_selectedMovieFolder)) return;
 
-        var oldFileName   = leaf.FileName;
-        var oldNameNoExt  = Path.GetFileNameWithoutExtension(oldFileName);
+        var oldFileName = leaf.FileName;
 
         // ── Show rename dialog ────────────────────────────────────────
         var newNameNoExt = ShowRenameDialog(oldFileName);
@@ -1966,7 +1918,15 @@ public partial class MainWindow : Window
             RenameJoined(leaf, newFileName);
             return;
         }
+        RenameFile(leaf, newFileName);
+    }
 
+    // Renames a file on disk with its settings records and split. False when
+    // it could not be renamed, which the user has been told.
+    private bool RenameFile(FileLeafNode leaf, string newFileName)
+    {
+        var oldFileName  = leaf.FileName;
+        var oldNameNoExt = Path.GetFileNameWithoutExtension(oldFileName);
         var folderPath   = Path.Combine(_inputDirectory, _selectedMovieFolder);
         var oldFilePath  = Path.Combine(folderPath, oldFileName);
         var newFilePath  = Path.Combine(folderPath, newFileName);
@@ -1976,7 +1936,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show("The original file could not be found on disk.",
                 "Rename Failed", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
 
         // Skip the conflict check for case-only renames — File.Exists is case-insensitive
@@ -1986,7 +1946,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show($"A file named \"{newFileName}\" already exists in this folder.",
                 "Rename Failed", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
 
         // ── Rename the .mkv file ──────────────────────────────────────
@@ -2009,7 +1969,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show($"Could not rename file:\n{ex.Message}",
                 "Rename Failed", MessageBoxButton.OK, MessageBoxImage.Error);
-            return;
+            return false;
         }
 
         // ── Rename matching settings records ──────────────────────────
@@ -2050,6 +2010,7 @@ public partial class MainWindow : Window
         }
 
         ShowNewName(leaf, newFileName);
+        return true;
     }
 
     // Shows a title under its new name.
@@ -2164,6 +2125,8 @@ public partial class MainWindow : Window
         var split = menu.Items.OfType<MenuItem>().First(item => item.Tag is "Split");
         split.Visibility = _isTranscodeMode || leaf.HasRows ? Visibility.Collapsed : Visibility.Visible;
         split.IsEnabled  = picked.Count < 2;
+
+        FillTypeMenu(menu, leaf.FileName, ending => ChangeSplitType(leaf, ending));
     }
 
     // Checks the picked files against each other, then saves them as one
@@ -2323,8 +2286,8 @@ public partial class MainWindow : Window
         RelistFiles(leaf.SourceFiles[0]);
     }
 
-    // Lists the folder's files again and selects one.
-    private void RelistFiles(string fileToSelect)
+    // Lists the folder's files again and selects one, or the first row under it.
+    private void RelistFiles(string fileToSelect, bool selectFirstRow = false)
     {
         ClearTrackTables();
         HideSelectedFileBar();
@@ -2333,7 +2296,8 @@ public partial class MainWindow : Window
         if (FindLeafByFileName(fileToSelect) is not { } leaf) return;
         if (FileTree.Items.OfType<FileGroupNode>().FirstOrDefault(g => g.Children.Contains(leaf)) is { } group)
             group.IsExpanded = true;
-        leaf.IsSelected = true;
+        FileTreeNode node = selectFirstRow && leaf.HasRows ? leaf.Rows[0] : leaf;
+        node.IsSelected = true;
     }
 
     // Whether a file or a joined title in the selected folder has the name.
@@ -2874,8 +2838,8 @@ public partial class MainWindow : Window
         if (_isTranscodeMode)
         {
             if (TranscodeVideoTracks.FirstOrDefault() is { } video)
-                video.QualityFlagsMismatch = false;
-            RefreshVideoWarningColumn();
+                video.SettingsWarning = "";
+            RefreshVideoNotes();
         }
         else
         {
@@ -2944,7 +2908,7 @@ public partial class MainWindow : Window
 
     // True when the file has saved settings and the on-screen choices
     // differ from them. The GPU vendor and quality flags are left out: they
-    // aren't chosen on screen (the Warning column reports flags that differ
+    // aren't chosen on screen (the line under the video table reports flags that differ
     // from Preferences). A record that can't be read counts as differing.
     private bool ChoicesDifferFromSaved(FileLeafNode leaf)
     {
@@ -2954,8 +2918,10 @@ public partial class MainWindow : Window
             if (_isTranscodeMode)
             {
                 if (FileSettings.Read<TranscodeSettings>(path) is not { } saved) return false;
-                var current = FileSettings.FromTranscode(
-                    TranscodeVideoTracks.FirstOrDefault(), TranscodeAudioTracks, TranscodeSubtitleTracks);
+                var video   = TranscodeVideoTracks.FirstOrDefault();
+                var current = FileSettings.FromTranscode(video, TranscodeAudioTracks, TranscodeSubtitleTracks);
+                if (saved.BitDepth.Length == 0 && video != null)
+                    saved.BitDepth = video.DefaultBitDepth(saved.OutputFormat);
                 current.GpuVendor    = saved.GpuVendor;
                 current.QualityFlags = saved.QualityFlags;
                 return !FileSettings.SameChoices(current, saved);
@@ -3083,8 +3049,14 @@ public partial class MainWindow : Window
     // Internal: ToolPaths opens it when a mode's tools are missing.
     internal void OpenPreferences()
     {
-        var prefs = new UserPreferences { Owner = this };
+        var vendor = AppSettings.Instance.GpuVendor;
+        var prefs  = new UserPreferences { Owner = this };
         prefs.ShowDialog();
+
+        // The presets, bit depths and burning offered, and which saved
+        // settings can run, go by the GPU vendor.
+        if (_isTranscodeMode && _selectedMovieFolder.Length > 0 && AppSettings.Instance.GpuVendor != vendor)
+            RelistFiles(SelectedTitle?.FileName ?? "");
 
         UpdateSubtitleEditButton();
 
@@ -3208,7 +3180,12 @@ public partial class MainWindow : Window
 
         if (!ToolPaths.Ready(this, _mode)) return;
 
-        var runWindow = new RunRemux(_inputDirectory, OutputDirectoryBox.Text, _isTranscodeMode);
+        OpenRunWindow(OutputDirectoryBox.Text);
+    }
+
+    private void OpenRunWindow(string outputDirectory, TrackedJob? continued = null)
+    {
+        var runWindow = new RunRemux(_inputDirectory, outputDirectory, _isTranscodeMode, continued);
         runWindow.Owner = this;
 
         // When the Run window closes, refresh the main folder tree so any

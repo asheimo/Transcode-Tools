@@ -67,6 +67,9 @@ public class RemuxVideoTrack : ObservableBase
         set { _resolution = value; OnPropertyChanged(); }
     }
 
+    // BitDepth is "8-bit", "10-bit"..., or blank if ffprobe names no pixel format.
+    public string BitDepth { get; set; } = "";
+
     private string _fps = "";
     public string Fps
     {
@@ -216,10 +219,9 @@ public class TranscodeVideoTrack : ObservableBase
     // Not shown in the UI.
     public string CodecName { get; set; } = "";
 
-    // PixelFormat stores the raw ffprobe pix_fmt (e.g. "yuv420p", "yuv420p10le").
-    // Used by BuildTranscodeCommand to decide whether -highbitdepth and
-    // scale_cuda=format=p010le are needed. Not shown in the UI.
-    public string PixelFormat { get; set; } = "";
+    // SourceBitDepth is the source's bits per color: 8, 10 or 12. Used by
+    // BuildTranscodeCommand to decide whether the picture is converted.
+    public int SourceBitDepth { get; set; } = 8;
 
     // SourceWidth and SourceHeight are the picture's size. Resolution below is
     // a dropdown choice ("1080p", "Keep"), not the source's size. Used for the
@@ -254,9 +256,13 @@ public class TranscodeVideoTrack : ObservableBase
     // Not shown in the UI directly — drives OutputFormat value and row highlight.
     public bool HasDoVi { get; set; } = false;
 
+    // HDR10 and HLG, by the transfer curve. HDR needs 10-bit: in 8-bit its
+    // colors come out in visible steps.
+    public bool IsHdr => ColorTransfer is "smpte2084" or "arib-std-b67";
+
     // IsInterlaced is true when ffprobe reports field_order as tt, bb, tb, or bt.
     // When true, yadif_cuda=mode=1 is added to the filter chain in CommandBuilder,
-    // deinterlacing on the GPU before encode. Shown in TrackInfo as [Interlaced].
+    // deinterlacing on the GPU before encode. Shown under the video table.
     public bool IsInterlaced { get; set; } = false;
 
     // HasHdr10Plus is true when the stream contains HDR10+ dynamic metadata
@@ -271,10 +277,10 @@ public class TranscodeVideoTrack : ObservableBase
     // the Preset dropdown. Exempt when HasDoVi is true. Not shown directly.
     public bool PresetMismatch { get; set; } = false;
 
-    // QualityFlagsMismatch is true when one or more NVENC quality flag tokens
-    // from AppSettings.Instance.NvencQualityFlags are absent from the saved
-    // command. Drives the Warning column in the video table. Exempt when HasDoVi.
-    public bool QualityFlagsMismatch { get; set; } = false;
+    // What the saved settings were made with that has changed since, or "":
+    // the GPU vendor, or its quality flags. Shown under the video table.
+    // Exempt when HasDoVi.
+    public string SettingsWarning { get; set; } = "";
 
     private string _trackInfo = "";
     public string TrackInfo
@@ -294,8 +300,39 @@ public class TranscodeVideoTrack : ObservableBase
     public string OutputFormat
     {
         get => _outputFormat;
-        set { _outputFormat = value; OnPropertyChanged(); }
+        set
+        {
+            _outputFormat = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanChooseBitDepth));
+            BitDepth = DefaultBitDepth(value);
+        }
     }
+
+    private bool IsH264 => OutputFormat.Equals("h.264", StringComparison.OrdinalIgnoreCase);
+
+    // The output's bit depth, "8-bit" or "10-bit". Choosing an output format
+    // sets it to that format's default (Andy, 2026-12-29).
+    public const string EightBit = "8-bit";
+    public const string TenBit   = "10-bit";
+
+    private string _bitDepth = TenBit;
+    public string BitDepth
+    {
+        get => _bitDepth;
+        set { _bitDepth = value; OnPropertyChanged(); }
+    }
+
+    // HEVC is 10-bit. H.264 is 8-bit, since few players take it in 10-bit,
+    // unless the source is HDR.
+    public string DefaultBitDepth(string outputFormat) =>
+        outputFormat.Equals("h.264", StringComparison.OrdinalIgnoreCase) && !IsHdr ? EightBit : TenBit;
+
+    // Not for HDR, which stays 10-bit, Dolby Vision, which is copied, or
+    // H.264 on Intel, whose encoder takes 8-bit only.
+    public bool CanChooseBitDepth =>
+        !IsHdr && !HasDoVi &&
+        !(IsH264 && AppSettings.Instance.GpuVendor.Equals("Intel", StringComparison.OrdinalIgnoreCase));
 
     private string _frameRate = "";
     public string FrameRate
@@ -304,15 +341,30 @@ public class TranscodeVideoTrack : ObservableBase
         set { _frameRate = value; OnPropertyChanged(); }
     }
 
-    // Preset controls the nvenc quality/speed trade-off.
-    // p1 = fastest/lowest quality, p7 = slowest/highest quality.
-    // Defaults to p5 — confirmed optimal in pixel-level testing.
+    // Preset controls the encoder's quality/speed trade-off. Only the GPU
+    // vendor's own presets are offered.
+    public IReadOnlyList<string> PresetOptions => EncoderPresets.Current;
+
     private string _preset = "p5";
     public string Preset
     {
         get => _preset;
         set { _preset = value; OnPropertyChanged(); }
     }
+}
+
+// The presets each vendor's encoders take, fastest first. Offered in
+// Preferences and for each file. NVIDIA: p5 is confirmed optimal in
+// pixel-level testing, and None leaves the choice to NVENC. Intel has no
+// None: its quality setting needs a preset.
+public static class EncoderPresets
+{
+    public static IReadOnlyList<string> Nvidia { get; } = ["None", "p1", "p2", "p3", "p4", "p5", "p6", "p7"];
+    public static IReadOnlyList<string> Intel  { get; } =
+        ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"];
+
+    public static IReadOnlyList<string> Current =>
+        AppSettings.Instance.GpuVendor.Equals("Intel", StringComparison.OrdinalIgnoreCase) ? Intel : Nvidia;
 }
 
 public class TranscodeAudioTrack : ObservableBase

@@ -178,7 +178,7 @@ The app keeps a few folders of its own in your input and output directories. The
 | `Completed\` | Source files moved here after successful processing |
 | `Logs\` | Log files for each run (in the **output** directory) |
 | `Processing\` | The file being written right now, and any short files you haven't been asked about yet (in the **output** directory). Removed when the run ends |
-| `Ripping\` | The same, for Rip |
+| `Ripping\` | A disc's ripped titles, until the whole disc is done and they move into place together (in Rip's **output** directory). After a cancel they stay here for the next Rip Disc |
 | `ISO\`, `Rip\` | Rip's backups and disc records (in the **Backup Directory**) |
 
 If you delete the `Remux\` or `Transcode\` folders manually, you lose your saved settings — they're regenerated on demand if you re-save from the UI, but the contents won't come back on their own.

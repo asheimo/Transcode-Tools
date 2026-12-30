@@ -5,6 +5,10 @@
 // Right-click a file, Split: its new files become rows under it. A row's
 // name is typed in place, Enter going to the next; playing a row opens
 // the file at its start, with buttons to move that start or split again.
+// A row's type ("-featurette") is the ripped file's until it is changed on
+// the row; changing the ripped file's changes every row's. That is done with
+// Change Type on the right-click menu; typed names aren't checked for types
+// (Andy, 2026-12-29).
 // Every change is saved at once.
 // ============================================================
 
@@ -62,7 +66,7 @@ public partial class MainWindow
             leaf.Rows.Clear();
             return;
         }
-        RelistFiles(leaf.FileName);
+        RelistFiles(leaf.FileName, selectFirstRow: true);
     }
 
     // The ripped file's track settings are its own, so they stay.
@@ -122,6 +126,113 @@ public partial class MainWindow
         leaf.Rows.Remove(row);
         leaf.ShowSplitTimes();
         SaveSplit(leaf);
+    }
+
+    // ── Types ────────────────────────────────────────────────────────
+
+    // The rows share one menu.
+    private void SplitRowMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        var menu = (ContextMenu)sender;
+        if (menu.DataContext is SplitFileNode row)
+            FillTypeMenu(menu, row.FileName, ending => ChangeRowType(row, ending));
+    }
+
+    // Lists the types under a menu's Change Type, the file's own checked.
+    private static void FillTypeMenu(ContextMenu menu, string fileName, Action<string> change)
+    {
+        var types = menu.Items.OfType<MenuItem>().First(item => item.Tag is "Type");
+        types.Items.Clear();
+
+        var current = SplitTitles.EndingOf(fileName);
+        Add("(no type)", "");
+        foreach (var type in TitleType.Extras) Add(type.Label, $"-{type.Suffix}");
+
+        void Add(string label, string ending)
+        {
+            var item = new MenuItem { Header = label };
+            // The menu's own check mark can't be seen on the dark theme.
+            if (ending == current)
+            {
+                var check = new TextBlock { Text = "✓", TextAlignment = TextAlignment.Center };
+                check.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundColor");
+                item.Icon = check;
+            }
+            item.Click += (_, _) => change(ending);
+            types.Items.Add(item);
+        }
+    }
+
+    private void ChangeRowType(SplitFileNode row, string ending)
+    {
+        var fileName = SplitTitles.WithEnding(row.FileName, ending);
+        if (fileName == row.FileName) return;
+        if (SplitNameProblem(row, fileName) is { } problem)
+        {
+            MessageDialog.Show(this, $"The type of \"{row.TypedName}\" can't be changed.\n\n{problem}", "Change Type", DialogIcon.Warning);
+            return;
+        }
+
+        row.FileName = fileName;
+        SaveSplit(row.Title);
+    }
+
+    // Changes a ripped file's type, which renames it, and every row's with it.
+    // It asks first, so a slip doesn't change them all (Andy, 2026-12-29).
+    private void ChangeSplitType(FileLeafNode leaf, string ending)
+    {
+        var newFileName = SplitTitles.RippedWithEnding(leaf.FileName, ending);
+        var rows        = leaf.NewFiles;
+        var names       = rows.Select(row => SplitTitles.WithEnding(row.FileName, ending)).ToList();
+
+        var clashes = NameClashes(leaf, newFileName, names);
+        if (clashes.Count > 0)
+        {
+            MessageDialog.Show(this, "The type can't be changed. More than one file in this folder would be called:\n\n" +
+                string.Join("\n", clashes), "Change Type", DialogIcon.Warning);
+            return;
+        }
+
+        var rowsChange = rows.Any(row => row.Ending != ending);
+        if (rowsChange && !ConfirmTypeChange(rows, ending)) return;
+        if (newFileName != leaf.FileName && !RenameFile(leaf, newFileName)) return;
+
+        if (rowsChange)
+        {
+            for (var i = 0; i < rows.Count; i++) rows[i].FileName = names[i];
+            SaveSplit(leaf);
+        }
+        RelistFiles(leaf.FileName);   // under its new type
+    }
+
+    private bool ConfirmTypeChange(List<SplitFileNode> rows, string ending)
+    {
+        static string Label(string type) => type == "" ? "no type" : type;
+
+        var kept  = rows.Where(row => !row.LeftOut).ToList();
+        var types = kept.Select(row => row.Ending).Distinct().ToList();
+        var files = kept.Count == 1 ? "the split file" : $"all {kept.Count} split files";
+        return ConfirmDialog.Show(this,
+            $"This also changes the type of {files}:\n\n" +
+            $"From:  {(types.Count == 1 ? Label(types[0]) : "multiple types")}\n" +
+            $"To:  {Label(ending)}",
+            "Change Type", "Change", cancelIsDefault: true);
+    }
+
+    // The names two files would share if a ripped file and its rows took these.
+    private List<string> NameClashes(FileLeafNode leaf, string newFileName, List<string> rowNames)
+    {
+        var sameName = StringComparer.OrdinalIgnoreCase;
+        var others   = Titles().Where(title => title != leaf)
+            .SelectMany(title => title.IsSplit ? title.NewFiles.Select(row => row.FileName) : [title.FileName])
+            .ToHashSet(sameName);
+
+        var clashes = rowNames.GroupBy(name => name, sameName)
+            .Where(group => group.Count() > 1 || others.Contains(group.Key))
+            .Select(group => group.Key)
+            .ToList();
+        if (!sameName.Equals(newFileName, leaf.FileName) && NameInUse(newFileName)) clashes.Insert(0, newFileName);
+        return clashes.Distinct(sameName).ToList();
     }
 
     // ── The play window's buttons ────────────────────────────────────

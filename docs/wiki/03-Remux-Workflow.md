@@ -62,7 +62,7 @@ For TV shows, click the season in the left pane; its episodes are listed on the 
 
 Click any individual file to load its tracks into the bottom panels.
 
-If a title comes in parts, you can make them one file. See [Joining Files](03a-Joining-Files).
+If a title comes in parts, you can make them one file. See [Joining Files](03a-Joining-Files). If one file holds several videos, you can make each its own file. See [Splitting Files](03b-Splitting-Files).
 
 ## 3.3 The Video, Audio, and Subtitle Panels
 
@@ -173,7 +173,7 @@ Click **Start**. If some of the output files already exist, the app lists them a
 
 The right side of the window streams the live output as each file processes. Each file's command is printed before processing starts, with a blank line separator, so you can see exactly what's about to run.
 
-Each file is written to a `Processing\` folder first, and moved into place only when it finishes cleanly. So a failed or cancelled file never leaves half a file behind.
+Each file is written to a `Processing\` folder first, and moved into place only when it finishes cleanly. So a failed or cancelled file never leaves half a file behind. Windows can go to sleep during a long run. See [Before a long job](01-Quick-Start#before-a-long-job). If the app closes during a run, it [offers to continue](08-Logging-and-Troubleshooting#the-app-closed-before-a-job-finished) the next time you start it.
 
 When everything finishes, the window says **--- Complete ---**.
 
@@ -212,6 +212,7 @@ A few useful actions live on right-click menus:
 - **A movie folder (left pane)** — **Rename**. Renames the folder on disk and its settings folders.
 - **A file (right pane)** — **Rename** (renames the file and its settings file), **Delete Settings File** (asks first), **Open Settings Folder**, and **Fix Resolution Label** when the file's resolution label is wrong.
 - **Several files (right pane)** — **Join** makes them one title. A joined title also has **Preview Join** and **Separate**, and its parts have **Clear Cuts**. See [Joining Files](03a-Joining-Files).
+- **One file (right pane)** — **Split** makes several files from it. A split file also has **Change Type** and **Undo Split**, and its rows have **Leave Out**, **Combine with Above** and **Change Type**. See [Splitting Files](03b-Splitting-Files).
 - **A subtitle row** — **Edit Title…**
 - **The Run window's OUTPUT pane** — **View Log**, when logging is on.
 
@@ -220,6 +221,7 @@ A few useful actions live on right-click menus:
 You've now got the full picture of remuxing. From here:
 
 - **[Joining Files](03a-Joining-Files)** — Make one file from a title that comes in parts.
+- **[Splitting Files](03b-Splitting-Files)** — Make several files from one that holds several videos.
 - **[Transcode Workflow](04-Transcode-Workflow)** — The same level of detail for the transcode side, where the file size savings happen.
 - **[File Name Corrections](05-File-Name-Corrections)** — If your folder names need cleanup, this is where the title case, resolution append, and missing year features are explained.
 - **[Auto-Move and Output Verification](09-Auto-Move)** — The full story on the `Completed\` folder, the folder colors, and the output checkmarks.

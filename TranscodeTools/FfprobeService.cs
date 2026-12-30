@@ -19,6 +19,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace TranscodeTools;
 
@@ -276,6 +277,7 @@ public static class FfprobeService
             VideoFormat        = s["codec_name"]?.GetValue<string>() ?? "",
             Resolution         = BuildResolution(s),
             Fps                = BuildFps(s),
+            BitDepth           = BuildBitDepth(s),
             IsDefault          = disposition?["default"]?.GetValue<int>() == 1
         };
     }
@@ -283,7 +285,6 @@ public static class FfprobeService
     private static TranscodeVideoTrack ParseTranscodeVideo(JsonNode s, int index, double seconds, bool hasMixedRates)
     {
         var codec      = s["codec_name"]?.GetValue<string>() ?? "";
-        var pixFmt     = s["pix_fmt"]?.GetValue<string>()    ?? "";
         var resolution = BuildResolution(s);
         var fps        = BuildFps(s);
 
@@ -360,10 +361,9 @@ public static class FfprobeService
         if (!storedAsFields && !hasMixedRates && !(ratio < 1.05)) frames = 0;
 
         // TrackInfo label — append [DoVi] so the user can see it in the table.
-        // Interlaced is indicated via the dedicated Interlaced column, not TrackInfo.
-        var trackInfo = hasDoVi
-            ? $"Video: {codec} {resolution} @ {fps} [DoVi]"
-            :  $"Video: {codec} {resolution} @ {fps}";
+        // Interlaced is shown under the video table, not in TrackInfo.
+        var trackInfo = $"Video: {codec} {resolution} @ {fps} {BuildBitDepth(s)}".TrimEnd() +
+                        (hasDoVi ? " [DoVi]" : "");
 
         // OutputFormat — locked to "copy (DoVi)" when DoVi is present;
         // otherwise default to hevc_nvenc.
@@ -373,7 +373,7 @@ public static class FfprobeService
         {
             OriginalTrackIndex = index,
             CodecName      = codec,
-            PixelFormat    = pixFmt,
+            SourceBitDepth = SourceBitDepth(s) ?? 8,
             SourceWidth    = s["width"]?.GetValue<int>() ?? 0,
             SourceHeight   = height,
             SourceFrames   = frames,
@@ -538,6 +538,20 @@ public static class FfprobeService
         var h = s["height"]?.GetValue<int>();
         return (w.HasValue && h.HasValue) ? $"{w}x{h}" : "";
     }
+
+    // The bit depth from pix_fmt, whose name ends with it when it isn't 8:
+    // "yuv420p" is 8-bit, "yuv420p10le" 10-bit. Null when it isn't known.
+    private static int? SourceBitDepth(JsonNode s)
+    {
+        var pixFmt = s["pix_fmt"]?.GetValue<string>() ?? "";
+        if (pixFmt.Length == 0) return null;
+
+        var depth = Regex.Match(pixFmt, @"p0?(\d+)(le|be)$");
+        return depth.Success ? int.Parse(depth.Groups[1].Value) : 8;
+    }
+
+    private static string BuildBitDepth(JsonNode s) =>
+        SourceBitDepth(s) is { } depth ? $"{depth}-bit" : "";
 
     // Builds a human-readable FPS string from avg_frame_rate.
     // ffprobe reports FPS as a fraction string e.g. "24000/1001".

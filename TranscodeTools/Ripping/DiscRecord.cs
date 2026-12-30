@@ -245,6 +245,12 @@ public sealed class TitleRecord
     public long    FileBytes { get; set; }  // the ripped file's size
     public string? RipError  { get; set; }
 
+    // The title's finished rip, checked, in Ripping\ until the rip has been
+    // through the disc's every title (MakeMkvRip); null once it is in place.
+    // It outlives a cancelled rip, and the size tells whether it still holds.
+    public string? WaitingFile  { get; set; }
+    public long    WaitingBytes { get; set; }
+
     public string Note { get; set; } = "";
 
     // The name given in naming, without ".mkv", an extra's Plex suffix

@@ -127,6 +127,34 @@ A catalog of issues people run into, with the fix for each. Roughly ordered from
 
 If the tool is found but fails when it runs, try it in a Command Prompt: `"C:\Program Files\MKVToolNix\mkvmerge.exe" --version`. If that doesn't work either, reinstall it.
 
+### The app closed before a job finished
+
+**Symptom:** When you start the app, a box called **Interrupted Jobs** opens:
+
+```
+The app closed before these were finished:
+ [x] Rip: STAR_TREK_PICARD_S3_D1, 3 of 7 titles done
+ [x] Transcode: Dexter (2006), 4 of 12 files done
+ [ ] Backup: TOY_STORY_5 (put the disc in a drive to continue)
+
+Unfinished files were deleted; finished ones are kept.
+
+Continue: do what is left of the checked jobs.
+Cancel: leave them as they are.
+```
+
+**Cause:** The app crashed, the PC lost power, or the app was ended in Task Manager while it was working.
+
+**Fix:** Leave the jobs you want checked and click **Continue**. The app picks up where it stopped and asks nothing again:
+
+- **Remux and Transcode** open the Run window and run the files that weren't finished.
+- **Rip** rips the titles that weren't finished, then moves the whole disc into place.
+- **Backup** starts over from the beginning. Its line can't be checked unless the disc is in a drive. To continue it, close the app in Task Manager without answering the box, put the disc in, and start the app again.
+
+**Cancel**, or unchecking a job, takes it off the list for good. Nothing that finished is lost, and you can still do the rest yourself: click **Rip Disc** or **Backup** again, or run the files again.
+
+If the box says some files were **left in the working folders by an earlier run**, they are in `Processing\` or `Ripping\` and the app doesn't know what they belong to. It tells you once and doesn't touch them. Delete them if you don't need them.
+
 ### A file is red and won't run
 
 **Cause:** Its saved settings can't be used. Point at the file to see why. The usual reasons are that they were saved for the other GPU vendor, or that the file has changed since and no longer has the same tracks.
@@ -241,9 +269,9 @@ If the View Command output looks right but the actual run drops tracks, that's a
 
 **Fix:** If you intended the change, click Save Settings again. If you didn't intend it, reset by clicking the file again to reload its saved state.
 
-### Settings preset/quality flags mismatch (amber Preset field or Warning column)
+### Settings preset/quality flags mismatch (amber Preset field or a warning)
 
-**Symptom:** Loading a previously-saved file shows the Preset field in amber, or the video table shows a Warning column.
+**Symptom:** Loading a previously-saved file shows the Preset field in amber, or a warning shows under the video table.
 
 **Cause:** The saved settings file uses preset/quality flags that differ from your current defaults in [Preferences](06c-Preferences-Encode). This usually means you changed your defaults at some point after saving the file.
 

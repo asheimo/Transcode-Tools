@@ -114,7 +114,7 @@ Definitions for the technical terms and acronyms that come up throughout the gui
 
 **Color range** — Limited range (16–235 in 8-bit) vs. full range (0–255). Most video content is limited range; getting this wrong produces washed-out blacks or crushed whites. The QSV pipeline uses `vpp_qsv` specifically to preserve range correctly.
 
-**10-bit / 8-bit** — The number of bits per pixel channel. 8-bit handles 256 brightness levels per channel; 10-bit handles 1024. HDR requires 10-bit; SDR works fine with 8-bit. The app's HEVC output is always 10-bit.
+**10-bit / 8-bit** — The number of bits per pixel channel. 8-bit handles 256 brightness levels per channel; 10-bit handles 1024. HDR requires 10-bit; SDR works fine with 8-bit. The app's HEVC output is 10-bit unless you [choose 8-bit](04-Transcode-Workflow#bit-depth).
 
 **4:2:0 / yuv420p** — A color subsampling format. Chroma (color) is stored at half the resolution of luma (brightness). Standard for video; halves storage with minimal perceptual loss.
 

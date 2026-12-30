@@ -101,7 +101,7 @@ There are also some QSV-specific gotchas to know about if you're tuning aggressi
 
 - **-look_ahead N** — h264_qsv only. Adds lookahead in the encoder.
 - **-look_ahead_depth N** — for hevc_qsv, requires `-extbrc 1` to be active.
-- **-global_quality** activates ICQ mode and needs a preset, so don't choose **None** as the preset for a file in the main window.
+- **-global_quality** activates ICQ mode and needs a preset, so the Intel list has no **None**.
 
 ### About the QSV color-range fix
 

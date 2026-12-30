@@ -76,9 +76,18 @@ The **Output Format** dropdown is your main choice:
 
 It also includes **copy (DoVi)**, which is set automatically for Dolby Vision sources (more on that below). Don't select it yourself.
 
+### Bit depth
+
+The end of **Track Info** shows the source's bit depth. The **Bit Depth** dropdown sets the output's, and changing the output format sets it to that format's usual one:
+
+- **HEVC** — 10-bit. Smoother skies and dark scenes, and nearly everything that plays HEVC plays it.
+- **H.264** — 8-bit. Many devices can't play 10-bit H.264.
+
+It is greyed out when there is no choice: HDR sources stay 10-bit, Dolby Vision is copied, and H.264 on Intel is always 8-bit.
+
 ### Preset
 
-The speed and quality setting for this file. It starts at your [default preset](06c-Preferences-Encode). `p1`–`p7` are for NVIDIA; `veryfast`–`veryslow` are for Intel.
+The speed and quality setting for this file. It starts at your [default preset](06c-Preferences-Encode). The list goes by your GPU vendor: `p1`–`p7` for NVIDIA, `veryfast`–`veryslow` for Intel.
 
 ### Resolution and frame rate
 
@@ -92,7 +101,7 @@ You may see the Track Info column highlighted in one of three colors:
 - **Amber** — Dolby Vision detected. NVENC can't preserve DoVi RPU metadata, so the output format is automatically locked to **copy (DoVi)** for these files. Hardware acceleration is bypassed — DoVi files stream-copy through, just like a remux. (More in [Part 7](07-HDR-and-Special-Cases).)
 - **Blue** — HDR10+ dynamic metadata detected. Currently flagged for identification only; HDR10+ passthrough is a known limitation. The transcode will still work but the dynamic metadata won't carry through.
 
-For an interlaced file, a **Notice** column reading "Interlaced" also appears in the video table.
+For an interlaced file, a line under the video table also says **Interlaced, will be deinterlaced**.
 
 HDR10 (static metadata) passes through cleanly without special handling — no color highlight, no warnings. It just works.
 
@@ -248,7 +257,7 @@ A few things to spot when something doesn't match expectations:
 - **Red file titles** — the saved settings can't be used, for example because they were saved for the other GPU vendor. Point at the file to see why, then save them again.
 - **Amber warning** in the View Command window — current UI selections differ from the saved settings file. Shows up when you load a file that already has saved settings, then change something without re-saving.
 - **Preset field turns amber** — the saved file's preset differs from your current default in [User Preferences](06-User-Preferences). Useful for catching old settings files made before you changed your defaults.
-- **Warning column in the video table** — the saved file's quality flags differ from the ones in Preferences. Save the file again to take the current ones. Same idea: spotting drift between old saved settings and current defaults. The column appears only when there's a mismatch and disappears automatically when switching to a file with no mismatch. DoVi files are exempt (they always copy, so quality flags don't apply).
+- **Warning under the video table** — the file was saved for the other GPU vendor, or its quality flags differ from the ones in Preferences. The warning says which. Save the file again to take the current ones. Same idea: spotting drift between old saved settings and current defaults. It shows only when something differs. DoVi files are exempt (they always copy, so quality flags don't apply).
 
 These mostly come into play when you re-open old work, not when you're saving fresh.
 
@@ -286,7 +295,7 @@ Click **Start**. If some of the output files already exist, the app lists them a
 
 The full ffmpeg command for each file is printed before processing starts (with a blank-line separator), so you can see exactly what's about to run. The right side of the window streams live output as ffmpeg works.
 
-Each file is written to a `Processing\` folder first, and moved into place only when it finishes cleanly. The app keeps the PC and the display awake until the run ends.
+Each file is written to a `Processing\` folder first, and moved into place only when it finishes cleanly. Windows can go to sleep during a long run. See [Before a long job](01-Quick-Start#before-a-long-job). If the app closes during a run, it [offers to continue](08-Logging-and-Troubleshooting#the-app-closed-before-a-job-finished) the next time you start it.
 
 When everything finishes, the window says **--- Complete ---**.
 

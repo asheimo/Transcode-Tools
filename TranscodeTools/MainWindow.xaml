@@ -72,20 +72,9 @@
             <sys:String>h.264</sys:String>
             <sys:String>copy (DoVi)</sys:String>
         </x:Array>
-        <x:Array x:Key="VideoPresetOptions" Type="{x:Type sys:String}">
-            <sys:String>None</sys:String>
-            <sys:String>p1</sys:String>
-            <sys:String>p2</sys:String>
-            <sys:String>p3</sys:String>
-            <sys:String>p4</sys:String>
-            <sys:String>p5</sys:String>
-            <sys:String>p6</sys:String>
-            <sys:String>p7</sys:String>
-            <sys:String>veryfast</sys:String>
-            <sys:String>fast</sys:String>
-            <sys:String>medium</sys:String>
-            <sys:String>slow</sys:String>
-            <sys:String>veryslow</sys:String>
+        <x:Array x:Key="VideoBitDepthOptions" Type="{x:Type sys:String}">
+            <sys:String>8-bit</sys:String>
+            <sys:String>10-bit</sys:String>
         </x:Array>
         <x:Array x:Key="VideoFrameRateOptions" Type="{x:Type sys:String}">
             <sys:String>Keep</sys:String>
@@ -411,7 +400,7 @@
                             </DataTemplate>
 
                             <!-- One new file of a split title, named in its row -->
-                            <ContextMenu x:Key="SplitRowMenu">
+                            <ContextMenu x:Key="SplitRowMenu" Opened="SplitRowMenu_Opened">
                                 <MenuItem Click="LeaveOut_Click" IsEnabled="{Binding CanLeaveOut}">
                                     <MenuItem.Style>
                                         <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
@@ -425,6 +414,8 @@
                                     </MenuItem.Style>
                                 </MenuItem>
                                 <MenuItem Header="Combine with Above" Click="CombineWithAbove_Click" IsEnabled="{Binding CanCombine}"/>
+                                <!-- The submenu template adds the theme's padding, which plain items don't have -->
+                                <MenuItem Header="Change Type" Tag="Type" Padding="0,5"/>
                             </ContextMenu>
                             <DataTemplate DataType="{x:Type local:SplitFileNode}">
                                 <StackPanel Orientation="Horizontal" Background="Transparent" Margin="0,1"
@@ -492,6 +483,10 @@
                                                               Click="Split_Click"/>
                                                 <MenuItem Header="Undo Split"
                                                               Click="UndoSplit_Click"
+                                                              Visibility="{Binding IsSplit, Converter={StaticResource BoolToVisibility}}"/>
+                                                <MenuItem Header="Change Type"
+                                                              Tag="Type"
+                                                              Padding="0,5"
                                                               Visibility="{Binding IsSplit, Converter={StaticResource BoolToVisibility}}"/>
                                                 <MenuItem Header="Rename"
                                                               Click="RenameLeaf_Click"/>
@@ -564,6 +559,7 @@
                                     <GridViewColumn Header="Video Format" Width="180" DisplayMemberBinding="{Binding VideoFormat}"/>
                                     <GridViewColumn Header="Resolution"   Width="120" DisplayMemberBinding="{Binding Resolution}"/>
                                     <GridViewColumn Header="fps"          Width="120" DisplayMemberBinding="{Binding Fps}"/>
+                                    <GridViewColumn Header="Bit Depth"    Width="90"  DisplayMemberBinding="{Binding BitDepth}"/>
                                 </GridView>
                             </ListView.View>
                         </ListView>
@@ -670,7 +666,8 @@
                             <!-- Video: auto-sizes to content, almost always one row -->
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto" MinHeight="52" MaxHeight="104"/>
-                            <RowDefinition Height="8"/>
+                            <!-- The notes line, or the usual gap when it is hidden -->
+                            <RowDefinition Height="Auto" MinHeight="8"/>
                             <!-- Audio: MinHeight increased to show ~3 rows without scrolling —
                                  avoids scroll-on-click confusion when the last row is selected. -->
                             <RowDefinition Height="Auto"/>
@@ -693,7 +690,7 @@
                                          HDR10+     → #3498DB solid blue
                                          Interlaced → #9B59B6 medium purple
                                          White text on purple/blue, black on amber. -->
-                                    <GridViewColumn Header="Track Info" Width="280">
+                                    <GridViewColumn Header="Track Info" Width="310">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
                                                 <Border Padding="2,0">
@@ -749,7 +746,7 @@
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
-                                    <!-- Output Format: hevc uses hevc_nvenc + 10-bit pipeline; h.264 uses h264_nvenc;
+                                    <!-- Output Format: hevc uses hevc_nvenc; h.264 uses h264_nvenc;
                                          copy (DoVi) is set automatically when a Dolby Vision RPU is detected and
                                          cannot be changed — re-encoding would destroy the DoVi metadata. -->
                                     <GridViewColumn Header="Output Format" Width="140">
@@ -762,14 +759,25 @@
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
-                                    <!-- Preset: None omits the -preset flag entirely; p1=fastest through p7=slowest/highest quality.
+                                    <!-- Bit Depth: the output's. Fixed for HDR and DoVi sources and for h.264 on Intel. -->
+                                    <GridViewColumn Header="Bit Depth" Width="90">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <ComboBox SelectedItem="{Binding BitDepth, Mode=TwoWay}"
+                                                          ItemsSource="{StaticResource VideoBitDepthOptions}"
+                                                          IsEnabled="{Binding CanChooseBitDepth}"
+                                                          Width="80"/>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <!-- Preset: the GPU vendor's own list (EncoderPresets). None omits the -preset flag entirely; p1=fastest through p7=slowest/highest quality.
                                          Disabled for DoVi streams since those use -c:v copy and have no encode preset.
                                          Filled amber when the saved preset differs from the app default. -->
                                     <GridViewColumn Header="Preset" Width="90">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
-                                                <ComboBox SelectedItem="{Binding Preset, Mode=TwoWay}"
-                                                          ItemsSource="{StaticResource VideoPresetOptions}"
+                                                <ComboBox ItemsSource="{Binding PresetOptions}"
+                                                          SelectedItem="{Binding Preset, Mode=TwoWay}"
                                                           IsEnabled="{Binding HasDoVi, Converter={StaticResource InverseBoolConverter}}"
                                                           Width="80"
                                                           Background="{Binding PresetMismatch, Converter={StaticResource PresetMismatchBrushConverter}}"/>
@@ -789,6 +797,13 @@
                                 </GridView>
                             </ListView.View>
                         </ListView>
+
+                        <!-- Warnings and notices about the video (RefreshVideoNotes) -->
+                        <TextBlock Grid.Row="2" x:Name="VideoNotes" Visibility="Collapsed"
+                                   Margin="4,4,4,8" TextWrapping="Wrap"
+                                   ><Run x:Name="VideoWarningRun" Foreground="#FFC107"/><Run
+                                   x:Name="VideoNotesDivider" Foreground="{DynamicResource SubtleForeground}"/><Run
+                                   x:Name="VideoInterlacedRun" Foreground="#9B59B6" FontWeight="SemiBold"/></TextBlock>
 
                         <TextBlock Grid.Row="3" Text="AUDIO" Style="{StaticResource SectionLabel}"/>
 

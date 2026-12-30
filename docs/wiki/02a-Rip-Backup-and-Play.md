@@ -32,7 +32,9 @@ The box on the left lists your optical drives. Put a disc in and click **Backup*
 
 - The backup needs free space of 1¼ times the size of the disc. If there isn't enough, the app says so before it starts.
 - With more than one drive you can back up several discs at once.
+- Windows can go to sleep during a long backup. See [Before a long job](01-Quick-Start#before-a-long-job).
 - A failed backup turns the row red, and its button becomes **Log**.
+- If the app closes during a backup, it [offers to start it over](08-Logging-and-Troubleshooting#the-app-closed-before-a-job-finished) the next time you start it.
 
 **If the disc's name is already used**, the app asks what to do. Many discs in a box set have the same name. **Rename** lets you give this one its own name, **Overwrite** replaces the old backup, and **Cancel** does nothing.
 

@@ -146,7 +146,7 @@ public static class MakeMkv
         {
             throw new MakeMkvException($"MakeMKV could not be started from {makeMkvPath}: {ex.Message}");
         }
-        using var job = ProcessJob.Hold(process, log);
+        using var job = ProcessJob.Hold(process, "MakeMKV", log.WriteLine);
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();

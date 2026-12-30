@@ -140,7 +140,8 @@ public partial class RunRemux : Window
 
     // A command ready to run. ExpectedFrames: what a whole transcode writes,
     // null when that isn't known or isn't checked.
-    private sealed record RunCommand(string Command, long? ExpectedFrames = null, double SourceSeconds = 0);
+    // BitDepth: a transcode's output, "8-bit" or "10-bit".
+    private sealed record RunCommand(string Command, long? ExpectedFrames = null, double SourceSeconds = 0, string BitDepth = "");
 
     // The window has closed, so nothing more can be asked.
     private bool _closed;
@@ -172,12 +173,19 @@ public partial class RunRemux : Window
     // preventing spurious check/uncheck events from resetting SelectAllCheckBox.
     private bool             _suppressSelectAllSync;
 
+    // The run on the job tracker, and the one this window opened to continue.
+    private TrackedJob? _tracked;
+    private readonly TrackedJob? _continued;
+
     // ── Constructor ──────────────────────────────────────────────────
     // Receives the current state from MainWindow so the Run window
     // knows where to look for files and settings.
-    public RunRemux(string inputDirectory, string outputDirectory, bool isTranscodeMode)
+    // continued: a run cut off last time, which carries on as the window
+    // opens (InterruptedJobs).
+    internal RunRemux(string inputDirectory, string outputDirectory, bool isTranscodeMode, TrackedJob? continued = null)
     {
         InitializeComponent();
+        _continued = continued;
         _output = new RunOutput(OutputLog);
 
         _inputDirectory  = inputDirectory;
@@ -189,12 +197,6 @@ public partial class RunRemux : Window
 
         Closed += (_, _) =>
         {
-            // Defensive: if the window is closed before StartBtn_Click's
-            // cleanup runs (unusual but possible), release the keep-awake
-            // so we don't leave the display pinned on after the window
-            // is gone. Release() is idempotent — safe even if no Acquire
-            // happened.
-            PowerKeepAwake.Release();
             _closed = true;
             _output.Stop();
             RunCompleted?.Invoke(this, EventArgs.Empty);
@@ -211,6 +213,7 @@ public partial class RunRemux : Window
         if (!AppSettings.Instance.WriteLogFiles)
             OutputLog.ContextMenu = null;
         PopulateFolderTree();
+        if (_continued != null) App.Forget(ContinueAsync(_continued));
     }
 
     // ── Output folder completion check ────────────────────────────────
@@ -856,6 +859,96 @@ public partial class RunRemux : Window
         if (!AppSettings.Instance.DisableMoveCompleted)
             AskAboutCompletedClashes(filesToProcess);
 
+        _tracked = new TrackedJob
+        {
+            Kind               = _isTranscodeMode ? TrackedKind.Transcode : TrackedKind.Remux,
+            Input              = _inputDirectory,
+            Output             = _outputDirectory,
+            Overwrite          = _overwriteOutputs.ToList(),
+            OverwriteCompleted = _overwriteFiles.ToList(),
+            HeldFolders        = _heldFolders.ToList(),
+            TestMode           = _testMode,
+            Items              = filesToProcess.Select(file => new TrackedItem { Name = TrackedName(file) }).ToList(),
+        };
+        await RunAsync(filesToProcess, [], []);
+    }
+
+    private static string TrackedName(RunFileNode file) => Path.Combine(file.FolderName, file.FileName);
+
+    // ── Continuing a run ──────────────────────────────────────────────
+    // Carries on a run that was cut off, with the answers given at its Start.
+    // Everything not done runs again. A file that was done is still in Input
+    // when the cut came before its folder's move, so it moves with the rest.
+    private async Task ContinueAsync(TrackedJob job)
+    {
+        _tracked  = job;
+        _testMode = job.TestMode;
+        _overwriteOutputs.UnionWith(job.Overwrite);
+        _overwriteFiles.UnionWith(job.OverwriteCompleted);
+        _heldFolders.UnionWith(job.HeldFolders);
+
+        var toRun = new List<RunFileNode>();
+        var done  = new List<RunFileNode>();
+        var notes = new List<string>();
+        foreach (var folder in job.Items.GroupBy(item => Path.GetDirectoryName(item.Name)!, StringComparer.OrdinalIgnoreCase))
+        {
+            List<TitleFile> titles = Directory.Exists(Path.Combine(_inputDirectory, folder.Key))
+                ? JoinedTitles.List(_inputDirectory, folder.Key, _isTranscodeMode)
+                : [];
+            foreach (var item in folder)
+            {
+                var isDone = item.Status == TrackedStatus.Done;
+                if (titles.Find(t => t.FileName.Equals(Path.GetFileName(item.Name), StringComparison.OrdinalIgnoreCase)) is not { } title)
+                {
+                    if (!isDone) notes.Add($"  No longer in Input: {item.Name}");
+                }
+                else if (!isDone && _blockedFiles.TryGetValue(item.Name, out var reason))
+                {
+                    notes.Add($"  Not run: {item.Name}: {reason}");
+                }
+                else
+                {
+                    (isDone ? done : toRun).Add(new RunFileNode { FolderName = folder.Key, Title = title });
+                }
+            }
+        }
+        CheckForRun(toRun.Concat(done).ToList());
+        await RunAsync(toRun, done, notes);
+    }
+
+    // Checks what a continued run covers, as it was at Start: whole folders,
+    // or single files when it has only some of a folder's.
+    private void CheckForRun(List<RunFileNode> files)
+    {
+        var folders = files.GroupBy(file => file.FolderName, StringComparer.OrdinalIgnoreCase).ToList();
+        if (folders.Any(folder => folder.Count() < JoinedTitles.List(_inputDirectory, folder.Key, _isTranscodeMode).Count))
+            ShowFilesCheckBox.IsChecked = true;   // lists the files
+
+        BuildFolderNodeMap();
+        var names = files.Select(TrackedName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var folder in folders)
+        {
+            if (!_folderNodes.TryGetValue(folder.Key, out var node) || node.TreeItem is not { } folderItem) continue;
+            if (folderItem.Parent is TreeViewItem show) show.IsExpanded = true;
+            if (ShowFilesCheckBox.IsChecked != true)
+            {
+                ((CheckBox)folderItem.Header).IsChecked = true;
+                continue;
+            }
+            folderItem.IsExpanded = true;
+            foreach (TreeViewItem item in folderItem.Items)
+                if (item is { Tag: RunFileNode file, Header: CheckBox box } && names.Contains(TrackedName(file)))
+                    box.IsChecked = true;
+        }
+    }
+
+    // ── The run ───────────────────────────────────────────────────────
+    // doneFiles, notes: a continued run's files already done, and what to
+    // say about the ones that can't run.
+    private async Task RunAsync(List<RunFileNode> filesToProcess, List<RunFileNode> doneFiles, List<string> notes)
+    {
+        JobTracker.Begin(_tracked!);
+
         // Switch to running state
         _isRunning          = true;
         _cancelRequested    = false;
@@ -864,14 +957,7 @@ public partial class RunRemux : Window
         CancelCloseBtn.Content  = "Cancel";
         ShowFilesCheckBox.IsEnabled = false;
         _output.Clear();
-
-        // Keep system + display awake for the duration of the run.
-        // Without this, Windows can sleep mid-job (idle timer fires
-        // even though ffmpeg is busy), and a sleeping display puts
-        // the NVIDIA GPU into a low-power state that stalls NVENC
-        // encode sessions. Released in the cleanup block at the end
-        // of this method, and defensively in OnClosed.
-        PowerKeepAwake.Acquire();
+        foreach (var note in notes) AppendLog(note);
 
         // Create a single timestamp folder for this entire run
         _runTimestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
@@ -889,7 +975,7 @@ public partial class RunRemux : Window
         _joinedParts.Clear();
         _folderNodes.Clear();
 
-        foreach (var file in filesToProcess)
+        foreach (var file in doneFiles.Concat(filesToProcess))
         {
             if (!_folderFiles.TryGetValue(file.FolderName, out var files))
                 _folderFiles[file.FolderName] = files = new List<string>();
@@ -902,6 +988,11 @@ public partial class RunRemux : Window
         // Walk the live tree to populate _folderNodes with TreeItem references.
         BuildFolderNodeMap();
         PrepareRows();
+        foreach (var file in doneFiles)
+        {
+            _folderFileDone[file.FolderName]++;
+            SetFileRow(file, RowState.Done, "Done, source file not moved");
+        }
 
         // ── Start the move worker alongside the processing loop ───────
         // The worker runs independently, draining _moveQueue as folders
@@ -909,6 +1000,9 @@ public partial class RunRemux : Window
         // the queue is empty.
         if (!AppSettings.Instance.DisableMoveCompleted)
             _moveWorkerTask = RunMoveWorkerAsync();
+
+        foreach (var folder in _folderFiles.Keys.Where(folder => _folderFileDone[folder] == _folderFiles[folder].Count))
+            FinishFolder(folder);
 
         foreach (var file in filesToProcess)
         {
@@ -958,11 +1052,8 @@ public partial class RunRemux : Window
         CancelCloseBtn.IsEnabled    = true;
         ShowFilesCheckBox.IsEnabled = !_showFilesLocked;
 
-        // Release the system/display keep-awake acquired at the top of
-        // this method. Windows resumes counting idle time from here.
-        PowerKeepAwake.Release();
-
         AskAboutShortFiles();
+        JobTracker.End(_tracked!);
     }
 
     // ── Folder finished ───────────────────────────────────────────────
@@ -1442,6 +1533,7 @@ public partial class RunRemux : Window
         var madeFiles         = new List<string>();
         var joinOptions       = "";
         _failure              = writeLog ? "Failed, see the log" : "Failed, see the output";
+        JobTracker.Set(_tracked!, TrackedName(file), TrackedStatus.Running, FilesWritten(file, stagePath));
 
         try
         {
@@ -1464,7 +1556,7 @@ public partial class RunRemux : Window
 
                 LogCommand(run.Command);
                 if (_isTranscodeMode)
-                    await LogTranscodeSummaryAsync(run.Command, logWriter);
+                    await LogTranscodeSummaryAsync(run.Command, run.BitDepth, logWriter);
 
                 var (exe, args) = CommandBuilder.SplitCommand(run.Command);
                 var (exitCode, framesWritten) = await RunProcessAsync(exe, args, logWriter: logWriter,
@@ -1528,6 +1620,10 @@ public partial class RunRemux : Window
             }
             foreach (var made in madeFiles)
                 DeleteStaged(made, LogLine);
+            // One kept in Processing\ isn't settled: it runs again if the app
+            // closes before the user has been asked.
+            if (succeeded || !keepStaged)
+                JobTracker.Set(_tracked!, TrackedName(file), succeeded ? TrackedStatus.Done : TrackedStatus.Failed);
             var stageFolder = Path.GetDirectoryName(stagePath)!;
             if (Directory.Exists(stageFolder))
                 RemoveEmptyFolders(stageFolder, _outputDirectory);
@@ -1605,7 +1701,7 @@ public partial class RunRemux : Window
             var tagOption = "";
             if (JoinCheck.RatesTagXml(parts) is { } tag)
             {
-                var tagFile = Path.ChangeExtension(stagePath, ".tags.xml");
+                var tagFile = TagFile(stagePath);
                 madeFiles.Add(tagFile);
                 await File.WriteAllTextAsync(tagFile, tag);
                 tagOption = $" --global-tags \"{tagFile}\"";
@@ -1625,7 +1721,7 @@ public partial class RunRemux : Window
                     return null;
                 }
 
-                var copy = Path.ChangeExtension(stagePath, $".part{i + 1}.mkv");
+                var copy = PartCopy(stagePath, i);
                 madeFiles.Add(copy);
                 log($"  Adding the video setup data to part {i + 1}, so it plays after the join.");
                 var (exe, args) = CommandBuilder.SplitCommand(JoinCheck.AddSetupCommand(video, inputFiles[i], copy));
@@ -1715,10 +1811,11 @@ public partial class RunRemux : Window
 
                 var command = CommandBuilder.BuildTranscodeCommand(
                     stagePath, inputFiles[0], video, audio, subtitles, ffmpegVerbose, qualityFlags);
-                if (_testMode) return new RunCommand(ApplyTestMode(command));
+                var track   = video.FirstOrDefault();
+                if (_testMode) return new RunCommand(ApplyTestMode(command), BitDepth: track?.BitDepth ?? "");
 
-                return video.FirstOrDefault() is { } track
-                    ? new RunCommand(command, CommandBuilder.ExpectedFrames(track), track.SourceSeconds)
+                return track != null
+                    ? new RunCommand(command, CommandBuilder.ExpectedFrames(track), track.SourceSeconds, track.BitDepth)
                     : new RunCommand(command);
             }
 
@@ -1791,6 +1888,16 @@ public partial class RunRemux : Window
         file.OutputFiles.Count == 1
             ? [stagePath]
             : file.OutputFiles.Select((_, i) => Path.ChangeExtension(stagePath, null) + $"-{i + 1:000}.mkv").ToList();
+
+    // Everything a run of this one can write in the staging folder: the files
+    // above and, for a joined title, what PrepareJoinAsync makes.
+    private static List<string> FilesWritten(RunFileNode file, string stagePath) =>
+        file.IsJoined
+            ? [stagePath, TagFile(stagePath), .. file.SourceFiles.Select((_, i) => PartCopy(stagePath, i))]
+            : StagedFiles(file, stagePath);
+
+    private static string TagFile(string stagePath) => Path.ChangeExtension(stagePath, ".tags.xml");
+    private static string PartCopy(string stagePath, int part) => Path.ChangeExtension(stagePath, $".part{part + 1}.mkv");
 
     // Creates the staging folder and clears anything a crashed run left
     // at the staging path, so the one file there is this run's.
@@ -1942,17 +2049,17 @@ public partial class RunRemux : Window
     // ── Transcode summary logger ──────────────────────────────────────
     // Runs ffprobe on the input file and writes a per-track summary to
     // the log before ffmpeg starts. Cross-references the saved command
-    // to show what decision was made for each track (copy vs encode).
+    // to show what is done with each track: copied, encoded or burned in.
     //
     // Example output:
     //   Input:    Casino Royale (2006).mkv
-    //   Video:    0, h264, 1920x1080, 23.98fps → hevc_nvenc, preset p5
+    //   Video:    0, h264 → hevc_nvenc, 1920x1080, 24000/1001fps, 8-bit → 10-bit, preset p5
     //   Audio:    1, DTS 5.1 768k → copy
     //   Audio:    2, DTS-HD MA 5.1 → copy
     //   Audio:    3, AC3 stereo 224k → copy
-    //   Subtitle: 4, PGS → copy
+    //   Subtitle: 4, PGS → burned in
     //   Subtitle: 5, PGS → copy
-    private async Task LogTranscodeSummaryAsync(string command, TextWriter? logWriter = null)
+    private async Task LogTranscodeSummaryAsync(string command, string outputDepth, TextWriter? logWriter = null)
     {
         try
         {
@@ -1972,7 +2079,7 @@ public partial class RunRemux : Window
                 LogLine($"Runtime:  {probe.Duration}");
 
             // ── Parse command decisions ───────────────────────────────
-            // Read encode codec (after -i), preset, and per-track decisions.
+            // Read encode codec (after -i) and preset.
             var tokens = command.Split(' ');
 
             // Video encode codec: find -c:v after -i
@@ -1994,50 +2101,39 @@ public partial class RunRemux : Window
             var video = probe.RemuxVideo.FirstOrDefault();
             if (video != null)
             {
-                LogLine($"Video:    {video.OriginalTrackIndex}, {video.VideoFormat}, " +
-                        $"{video.Resolution}, {video.Fps}fps → {encodeCodec}, preset {preset}");
+                // An arrow marks each thing the transcode changes (Andy,
+                // 2026-12-29). A copied track (Dolby Vision) has no preset.
+                var isCopy = encodeCodec == "copy";
+                var depth  = isCopy || video.BitDepth == outputDepth ? video.BitDepth
+                           : video.BitDepth.Length == 0              ? outputDepth
+                           :                                           $"{video.BitDepth} → {outputDepth}";
+                LogLine($"Video:    {video.OriginalTrackIndex}, {video.VideoFormat} → {encodeCodec}, " +
+                        $"{video.Resolution}, {video.Fps}fps" +
+                        (depth.Length > 0 ? $", {depth}" : "") +
+                        (isCopy ? "" : $", preset {preset}"));
             }
 
-            // ── Audio summary — per track ─────────────────────────────
-            var audioDecisions = new Dictionary<int, string>();
-            var audioBitrates  = new Dictionary<int, string>();
-            for (int i = 0; i < tokens.Length - 1; i++)
+            // ── Audio summary — one line per track written ────────────
+            // Only what the run does; tracks left out aren't listed (Andy,
+            // 2026-12-29). A lossy track derived from a lossless one names
+            // the same source track.
+            foreach (Match map in AudioMap.Matches(command))
             {
-                if (tokens[i].StartsWith("-c:a:") &&
-                    int.TryParse(tokens[i].Substring(5), out var caIdx))
-                    audioDecisions[caIdx] = tokens[i + 1];
+                var t       = probe.RemuxAudio[int.Parse(map.Groups["source"].Value)];
+                var codec   = string.IsNullOrWhiteSpace(t.AudioFormat) ? "?" : t.AudioFormat;
+                var width   = string.IsNullOrWhiteSpace(t.Width)       ? "" : $" {t.Width}";
+                var srcBr   = string.IsNullOrWhiteSpace(t.BitRate)     ? "" : $" {t.BitRate}k";
+                var bitRate = map.Groups["bitrate"].Success ? $" {map.Groups["bitrate"].Value}" : "";
 
-                if (tokens[i].StartsWith("-b:a:") &&
-                    int.TryParse(tokens[i].Substring(5), out var baIdx))
-                    audioBitrates[baIdx] = tokens[i + 1];
+                LogLine($"Audio:    {t.OriginalTrackIndex}, {codec}{width}{srcBr} → {map.Groups["codec"].Value}{bitRate}");
             }
 
-            var allAudio = probe.RemuxAudio
-                .OrderBy(t => t.OriginalTrackIndex)
-                .ToList();
-
-            for (int i = 0; i < allAudio.Count; i++)
+            // ── Subtitle summary — copied and burned tracks ───────────
+            foreach (Match map in SubtitleMap.Matches(command).OrderBy(m => int.Parse(m.Groups["source"].Value)))
             {
-                var t        = allAudio[i];
-                var decision = audioDecisions.TryGetValue(i, out var d) ? d : "copy";
-                var br       = audioBitrates.TryGetValue(i, out var b)  ? $" {b}"  : "";
-                var codec    = string.IsNullOrWhiteSpace(t.AudioFormat) ? "?" : t.AudioFormat;
-                var width    = string.IsNullOrWhiteSpace(t.Width)       ? "" : $" {t.Width}";
-                var srcBr    = string.IsNullOrWhiteSpace(t.BitRate)     ? "" : $" {t.BitRate}k";
-
-                LogLine($"Audio:    {t.OriginalTrackIndex}, {codec}{width}{srcBr} → {decision}{br}");
-            }
-
-            // ── Subtitle summary — per track ──────────────────────────
-            var allSubs = probe.RemuxSubtitle
-                .OrderBy(t => t.OriginalTrackIndex)
-                .ToList();
-
-            for (int i = 0; i < allSubs.Count; i++)
-            {
-                var t     = allSubs[i];
+                var t     = probe.RemuxSubtitle[int.Parse(map.Groups["source"].Value)];
                 var codec = string.IsNullOrWhiteSpace(t.SubtitleFormat) ? "?" : t.SubtitleFormat;
-                LogLine($"Subtitle: {t.OriginalTrackIndex}, {codec} → copy");
+                LogLine($"Subtitle: {t.OriginalTrackIndex}, {codec} → {(map.Groups["burned"].Success ? "burned in" : "copy")}");
             }
 
             LogLine("");  // blank line before progress output
@@ -2048,6 +2144,13 @@ public partial class RunRemux : Window
             // proceed with the encode — don't block processing.
         }
     }
+
+    // The tracks a transcode command writes or burns in. Sources are
+    // numbered among the file's audio or subtitle tracks.
+    private static readonly Regex AudioMap = new(
+        @" -map 0:a:(?<source>\d+) -c:a:\d+ (?<codec>\S+)(?: -b:a:\d+ (?<bitrate>\S+))?", RegexOptions.Compiled);
+    private static readonly Regex SubtitleMap = new(
+        @"(?<burned>\[)0:s:(?<source>\d+)\]| -map 0:s:(?<source>\d+) ", RegexOptions.Compiled);
 
     // Extracts the quoted argument that follows a named flag in a command string.
     // e.g. ExtractQuotedArg(command, "-i") returns the path after -i.
@@ -2141,6 +2244,7 @@ public partial class RunRemux : Window
         try
         {
             _currentProcess.Start();
+            using var held = ProcessJob.Hold(_currentProcess, Path.GetFileNameWithoutExtension(exe), AppendLog);
             _currentProcess.BeginOutputReadLine();
             _currentProcess.BeginErrorReadLine();
 

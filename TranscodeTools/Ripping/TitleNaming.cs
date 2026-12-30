@@ -413,18 +413,20 @@ public sealed class NamingRow : INotifyPropertyChanged
         {
             var lines = new List<string>();
             if (Title.RipError != null)    lines.Add($"Rip failed: {Title.RipError}");
+            else if (Title.WaitingFile != null && Title.Name.Length > 0) lines.Add("Ripped, waiting in Ripping for the rest of the disc");
             if (Title.Note.Length > 0)     lines.Add(Title.Note);
             if (Title.Contains.Count > 0)  lines.Add($"Contains titles {string.Join("+", Title.Contains)}");
             return lines.Count > 0 ? string.Join("\n", lines) : null;
         }
     }
 
-    // Colours the # cell: green once ripped, red when its rip failed,
-    // amber when it failed the info run's check and so can't be ripped
-    // (the reason is in the tooltip).
+    // Colours the # cell: green once ripped, in place or waiting for the
+    // rest of the disc, red when its rip failed, amber when it failed the
+    // info run's check and so can't be ripped (the reason is in the tooltip).
     public RipState RipState =>
         Title.FileName != null ? RipState.Ripped
         : Title.RipError != null ? RipState.Failed
+        : Title.WaitingFile != null && Title.Name.Length > 0 ? RipState.Ripped
         : !Title.Verified ? RipState.CheckFailed
         : RipState.NotRipped;
 

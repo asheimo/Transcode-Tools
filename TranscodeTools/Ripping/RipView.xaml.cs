@@ -475,7 +475,9 @@ public partial class RipView : UserControl
 
     // ── Backup ───────────────────────────────────────────────────────
 
-    private async Task BackupAsync(OpticalDriveRow drive)
+    // continued: a backup cut off last time, starting over under its own name
+    // (InterruptedJobs).
+    private async Task BackupAsync(OpticalDriveRow drive, TrackedJob? continued = null)
     {
         // Each refusal says what is wrong. The button's IsEnabled already
         // covers a missing disc, but if the two ever disagree a silent
@@ -506,8 +508,8 @@ public partial class RipView : UserControl
             return;
         }
 
-        var backupFolder = _backupFolder;
-        if (NameForBackup(drive.Label, backupFolder) is not { } name) return;
+        var backupFolder = continued?.Input ?? _backupFolder;
+        if ((continued?.Disc ?? NameForBackup(drive.Label, backupFolder)) is not { } name) return;
 
         // The old ISO is deleted only after the space check below has passed.
         var isoPath   = DiscStore.IsoPath(backupFolder, name);
@@ -517,10 +519,11 @@ public partial class RipView : UserControl
         // free space now. An ISO about to be overwritten counts as free.
         // Running backups need no adding up: their space is held on disk
         // by their reserve files, so free space already excludes it.
-        long needed, free;
+        long needed, free, discBytes;
         try
         {
-            needed = DiskSpace.ReservationFor(new DriveInfo(drive.Letter).TotalSize);
+            discBytes = new DriveInfo(drive.Letter).TotalSize;
+            needed = DiskSpace.ReservationFor(discBytes);
             free   = DiskSpace.FreeBytes(backupFolder);
             if (overwrite) free += DiscStore.BackupBytes(isoPath);
         }
@@ -592,6 +595,18 @@ public partial class RipView : UserControl
             return;
         }
 
+        var tracked = continued ?? new TrackedJob
+        {
+            Kind      = TrackedKind.Backup,
+            Input     = backupFolder,
+            Disc      = name,
+            DiscLabel = drive.Label,
+            DiscBytes = discBytes,
+            Items     = [new TrackedItem { Name = isoPath }],
+        };
+        JobTracker.Begin(tracked);
+        JobTracker.Set(tracked, isoPath, TrackedStatus.Running, [isoPath]);
+
         // The backup's lines go to the disc's backup.log (with Write Log
         // Files on) and to the drive's output, which the disc's row takes
         // over once the backup succeeds.
@@ -639,7 +654,58 @@ public partial class RipView : UserControl
             shrinkStop.Cancel();
             try { await shrinking; } catch (OperationCanceledException) { }
             reservation.Dispose();
+            JobTracker.End(tracked);
         }
+    }
+
+    // ── Continuing jobs ──────────────────────────────────────────────
+
+    // Carries on a backup or rip that was cut off last time. One that can't
+    // start again says why, and is off the list.
+    public async Task ContinueAsync(TrackedJob tracked)
+    {
+        if (!tracked.Input.Equals(_backupFolder, StringComparison.OrdinalIgnoreCase)) LoadBackup(tracked.Input);
+        if (tracked.Input.Equals(_backupFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            if (tracked.Kind == TrackedKind.Backup)
+            {
+                var letter = await Task.Run(() => InterruptedJobs.DriveWith(tracked));
+                await RefreshDrivesAsync();
+                if (letter != null && Drives.FirstOrDefault(row => letter.StartsWith(row.Letter, StringComparison.OrdinalIgnoreCase)) is { } drive)
+                    await BackupAsync(drive, tracked);
+                else
+                    StatusText.Text = $"{tracked.Disc} was not backed up: its disc is no longer in a drive.";
+            }
+            else
+            {
+                await ContinueRipAsync(tracked);
+            }
+        }
+        JobTracker.End(tracked);
+    }
+
+    // The titles still to rip go to the files agreed at Rip Disc. The disc is
+    // marked complete at the end, as then.
+    private async Task ContinueRipAsync(TrackedJob tracked)
+    {
+        LoadOutput(tracked.Output);
+        if (!tracked.Output.Equals(_output, StringComparison.OrdinalIgnoreCase)) return;
+
+        var disc = _records.FirstOrDefault(d => d.Name.Equals(tracked.Disc, StringComparison.OrdinalIgnoreCase));
+        var job  = FindJob(tracked.Disc, tracked.Input);
+        if (disc == null || job is not { IsRunning: false } || !DiscStore.BackupExists(DiscStore.IsoPath(tracked.Input, tracked.Disc)))
+        {
+            StatusText.Text = $"The rip of {tracked.Disc} could not continue: its backup or record is no longer there.";
+            return;
+        }
+
+        var labels = tracked.Items.Select(item => item.Name).ToHashSet();
+        var items  = ItemsToRip(TitleNaming.NamedNotRipped(disc).Where(t => labels.Contains(t.Label)), disc, tracked.Output)
+            .Select(item => ExpectedFile(item) is { } file && tracked.Overwrite.Contains(file, StringComparer.OrdinalIgnoreCase)
+                ? item with { Confirmed = file }
+                : item)
+            .ToList();
+        await RipAsync(disc, job, items, tracked);
     }
 
     // The name to back a disc up under, starting from its label: the label
@@ -990,6 +1056,8 @@ public partial class RipView : UserControl
             {
                 job.Status = RecordCounts(record);
                 job.Step   = NextStep(record);
+                if (record.Titles.Count(t => t.WaitingFile != null) is > 0 and var waiting)
+                    job.ShowResult($"{waiting} ripped, waiting in Ripping");
             }
             AddJob(job);
             if (job.Step == JobStep.Info && hasBackup) unfinished.Add(job);
@@ -2200,19 +2268,19 @@ public partial class RipView : UserControl
     // Adds lines to the disc's naming.log once what they record has been
     // saved. The lines are written in the background (RipLog); a log that
     // can't be written undoes nothing, and the status line says so.
-    private void WriteNamingLog(DiscRecord disc, IEnumerable<string> lines)
+    private void WriteNamingLog(DiscRecord disc, IEnumerable<string> lines, string? backupFolder = null)
     {
-        var log = NamingLog(disc);
+        var log = NamingLog(disc, backupFolder ?? _backupFolder);
         foreach (var line in lines)
             log.WriteLine($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {line}");
     }
 
     // The disc's naming session, opened on its first line.
-    private RipLogSession NamingLog(DiscRecord disc)
+    private RipLogSession NamingLog(DiscRecord disc, string backupFolder)
     {
-        var key = $"{_backupFolder}|{disc.Name}";
+        var key = $"{backupFolder}|{disc.Name}";
         if (!_namingLogs.TryGetValue(key, out var log))
-            _namingLogs[key] = log = RipLog.Open(_backupFolder, disc.Name, RipLogKind.Naming, output: null);
+            _namingLogs[key] = log = RipLog.Open(backupFolder, disc.Name, RipLogKind.Naming, output: null);
         return log;
     }
 
@@ -2230,9 +2298,9 @@ public partial class RipView : UserControl
     }
 
     // After naming, the disc's row shows its new counts and next step.
-    private void UpdateJobRow(DiscRecord disc)
+    private void UpdateJobRow(DiscRecord disc, string? backupFolder = null)
     {
-        if (FindJob(disc.Name, _backupFolder) is not { } job) return;
+        if (FindJob(disc.Name, backupFolder ?? _backupFolder) is not { } job) return;
         job.Status = RecordCounts(disc);
         job.Step   = NextStep(disc);
     }
@@ -2288,7 +2356,7 @@ public partial class RipView : UserControl
             return;
         }
 
-        var toRip = TitleNaming.NamedNotRipped(disc).OrderBy(t => t.Number).ThenBy(t => t.Part).ToList();
+        var toRip = InDiscOrder(TitleNaming.NamedNotRipped(disc));
 
         // Checked before any other setting is read: the box can open
         // Preferences, where the move to Completed\ can be changed. Marking a
@@ -2314,7 +2382,7 @@ public partial class RipView : UserControl
                 !ConfirmDialog.Show(Window.GetWindow(this), $"Mark {disc.Name} complete? Its ISO will be moved to Completed.", "Rip Disc",
                                     cancelIsDefault: true))
                 return;
-            if (await MarkCompleteAsync(disc, moveIso))
+            if (await MarkCompleteAsync(disc, _backupFolder, moveIso))
             {
                 if (!moveIso) job.ShowResult("Complete");
                 StatusText.Text = $"{disc.Name} complete." + (moveIso ? " ISO was moved to Completed." : "");
@@ -2350,10 +2418,7 @@ public partial class RipView : UserControl
             return;
         }
 
-        var items = toRip
-            .Select(t => new RipItem(t, Path.Combine(output, TitleNaming.TargetFolder(t, disc), t.Name + ".mkv"),
-                                     TitleNaming.IsLabelled(t, disc), null))
-            .ToList();
+        var items = ItemsToRip(toRip, disc, output);
 
         // Every title but an extra is asked about here when its file is
         // already there; an extra keeps the better copy when it is put in
@@ -2385,7 +2450,8 @@ public partial class RipView : UserControl
         var unmatched = UnmatchedMovies(disc, toRip);
         var typed = TitleNaming.TypedEpisodes(
             toRip.Where(t => t.Episode != null).Select(t => (t.Label, t.Episode!)), disc.Episodes);
-        var question = $"Rip {Count(items.Count, "title")} into:\n{string.Join("\n", folders)}\n\n" +
+        var waiting  = items.Count(i => MakeMkvRip.IsWaiting(i.Title));
+        var question = $"Rip {Count(items.Count, "title")}{(waiting > 0 ? $" ({waiting} ripped already)" : "")} into:\n{string.Join("\n", folders)}\n\n" +
                        $"and mark {disc.Name} complete?" +
                        (moveIso ? " Its ISO will be moved to Completed." : "") +
                        (unmatched.Count > 0
@@ -2394,6 +2460,42 @@ public partial class RipView : UserControl
                            : "") +
                        (typed.Count > 0 ? $"\n\n{TypedEpisodesHeading}\n{string.Join("\n", typed)}" : "");
         if (!Confirm(question, "Rip Disc", "Confirm", cancelIsDefault: true)) return;
+
+        await RipAsync(disc, job, items, new TrackedJob
+        {
+            Kind      = TrackedKind.Rip,
+            Input     = backupFolder,
+            Output    = output,
+            Disc      = disc.Name,
+            Overwrite = items.Select(i => i.Confirmed).OfType<string>().ToList(),
+            MoveIso   = moveIso,
+            Items     = items.Select(i => new TrackedItem
+            {
+                Name   = i.Title.Label,
+                Status = MakeMkvRip.IsWaiting(i.Title) ? TrackedStatus.Done : TrackedStatus.Waiting,
+            }).ToList(),
+        });
+    }
+
+    private static List<TitleRecord> InDiscOrder(IEnumerable<TitleRecord> titles) =>
+        titles.OrderBy(t => t.Number).ThenBy(t => t.Part).ToList();
+
+    private static List<RipItem> ItemsToRip(IEnumerable<TitleRecord> titles, DiscRecord disc, string output) =>
+        InDiscOrder(titles)
+            .Select(t => new RipItem(t, Path.Combine(output, TitleNaming.TargetFolder(t, disc), t.Name + ".mkv"),
+                                     TitleNaming.IsLabelled(t, disc), null))
+            .ToList();
+
+    // Rips the items, then marks the disc complete. tracked: the rip on the
+    // job tracker, with its folders and answers; a continued one is there
+    // already, and its count takes in the titles done before.
+    private async Task RipAsync(DiscRecord disc, RipJob job, List<RipItem> items, TrackedJob tracked)
+    {
+        var (backupFolder, output, moveIso) = (tracked.Input, tracked.Output, tracked.MoveIso);
+        var backup   = DiscStore.IsoPath(backupFolder, disc.Name);
+        var makeMkv  = AppSettings.Instance.MakeMKV_Path;
+        var mkvMerge = AppSettings.Instance.MKVMerge_Path;
+        JobTracker.Begin(tracked);
 
         // The rip's lines go to the disc's rip.log and, under their own
         // header, its output.
@@ -2425,10 +2527,12 @@ public partial class RipView : UserControl
 
         // After each title (MakeMkvRip calls it one at a time): the record is
         // saved, and the title's row (if the disc is still listed) shows
-        // green or red.
+        // green or red. One waiting in Ripping\ is Done even when it couldn't
+        // be moved, so the next start doesn't delete it (InterruptedJobs).
         void TitleDone(TitleRecord title)
         {
             DiscStore.Save(backupFolder, disc);
+            JobTracker.Set(tracked, title.Label, title.RipError == null || title.WaitingFile != null ? TrackedStatus.Done : TrackedStatus.Failed);
             Dispatcher.BeginInvoke(() =>
                 TitleRows.FirstOrDefault(r => ReferenceEquals(r.Title, title))?.RipChanged());
         }
@@ -2443,6 +2547,7 @@ public partial class RipView : UserControl
             job.ShowResult("Taken out of queue");
             UpdateForJob(disc);
             StatusText.Text = $"{disc.Name} was taken out of the queue. Nothing was ripped.";
+            JobTracker.End(tracked);
             return;
         }
 
@@ -2453,7 +2558,8 @@ public partial class RipView : UserControl
         try
         {
             await Task.Run(() => MakeMkvRip.RunAsync(makeMkv, mkvMerge, disc, backup, output, log, items,
-                progress, TitleDone, job.Token));
+                progress, (title, folder) => JobTracker.Set(tracked, title.Label, TrackedStatus.Running, [folder]),
+                TitleDone, job.Token));
         }
         catch (OperationCanceledException)
         {
@@ -2468,16 +2574,33 @@ public partial class RipView : UserControl
             _busyIsos.Remove(backup);
             _ripQueue.Release();
         }
+        try
+        {
+            await FinishRipAsync(disc, job, items, tracked, log, cancelled, error);
+        }
+        finally
+        {
+            JobTracker.End(tracked);
+        }
+    }
 
-        var ripped = items.Where(i => i.Title.FileName != null).ToList();
+    // Says how a rip ended, and marks a disc whose titles all ripped complete.
+    private async Task FinishRipAsync(DiscRecord disc, RipJob job, List<RipItem> items, TrackedJob tracked,
+                                      RipLogSession log, bool cancelled, string? error)
+    {
+        var moveIso = tracked.MoveIso;
+
+        // A cancelled rip's titles are still waiting in Ripping\.
+        var ripped = items.Where(i => i.Title.RipError == null && (i.Title.FileName ?? i.Title.WaitingFile) != null).ToList();
         var failed = items.Where(i => i.Title.RipError != null).ToList();
 
         if (cancelled)
         {
             job.Finish("Cancelled.", false);
-            job.ShowResult($"Cancelled: {ripped.Count} of {items.Count} ripped");
+            job.ShowResult($"Cancelled: {ripped.Count} of {items.Count} ripped" + (ripped.Count > 0 ? ", waiting in Ripping" : ""));
             UpdateForJob(disc);
-            ReportComplete($"The rip of {disc.Name} was cancelled. {ripped.Count} of {items.Count} titles ripped.");
+            ReportComplete($"The rip of {disc.Name} was cancelled. {ripped.Count} of {items.Count} titles ripped." +
+                           (ripped.Count > 0 ? " Rip Disc again rips the rest and moves them all into place." : ""));
             return;
         }
         if (error != null)
@@ -2500,7 +2623,7 @@ public partial class RipView : UserControl
 
         job.Finish(RecordCounts(disc), false);
         UpdateForJob(disc);
-        if (!await MarkCompleteAsync(disc, moveIso)) return;
+        if (!await MarkCompleteAsync(disc, tracked.Input, moveIso)) return;
         // A moved disc has left the list; one left in place keeps the result.
         if (!moveIso) job.ShowResult($"Complete: {ripped.Count} of {items.Count} ripped");
         ReportComplete($"{disc.Name} complete, {Count(ripped.Count, "title")} ripped." +
@@ -2536,10 +2659,12 @@ public partial class RipView : UserControl
     // been loaded yet (Andy, 2026-11-26). Unmoved (the move turned off in
     // Preferences), the row stays, marked complete, with its titles listed.
     // False, after saying why, when it could not be done.
-    private async Task<bool> MarkCompleteAsync(DiscRecord disc, bool moveIso)
+    // backupFolder: the disc's, which may not be the one listed by the time
+    // its rip ends.
+    private async Task<bool> MarkCompleteAsync(DiscRecord disc, string backupFolder, bool moveIso)
     {
-        var iso       = DiscStore.IsoPath(_backupFolder, disc.Name);
-        var completed = DiscStore.CompletedPath(_backupFolder, disc.Name);
+        var iso       = DiscStore.IsoPath(backupFolder, disc.Name);
+        var completed = DiscStore.CompletedPath(backupFolder, disc.Name);
         if (moveIso)
         {
             if (ReferenceEquals(_playerDisc, disc)) ClosePlayer();
@@ -2548,7 +2673,7 @@ public partial class RipView : UserControl
         // The row reads "Moving ISO to Completed" for at least MoveShownFor
         // before the disc leaves the list: on a fast drive the move is
         // instant and the disc would just vanish (Andy, 2026-12-01).
-        var job       = FindJob(disc.Name, _backupFolder);
+        var job       = FindJob(disc.Name, backupFolder);
         var moveShown = Stopwatch.StartNew();
         if (moveIso)
         {
@@ -2561,7 +2686,7 @@ public partial class RipView : UserControl
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                FailComplete(disc, $"its ISO could not be moved: {ex.Message}");
+                FailComplete(disc, backupFolder, $"its ISO could not be moved: {ex.Message}");
                 return false;
             }
         }
@@ -2571,7 +2696,7 @@ public partial class RipView : UserControl
         disc.Complete = true;
         try
         {
-            DiscStore.Save(_backupFolder, disc);
+            DiscStore.Save(backupFolder, disc);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -2588,14 +2713,14 @@ public partial class RipView : UserControl
                     undo = $" Its ISO could not be moved back from {completed}: {moveEx.Message}";
                 }
             }
-            FailComplete(disc, $"its record could not be saved: {ex.Message}{undo}");
+            FailComplete(disc, backupFolder, $"its record could not be saved: {ex.Message}{undo}");
             return false;
         }
 
         var completeLines = moveIso
             ? new[] { $"ISO moved: {iso} -> {completed}", "marked complete" }
             : new[] { "marked complete" };
-        WriteNamingLog(disc, completeLines);
+        WriteNamingLog(disc, completeLines, backupFolder);
 
         // Complete ends the disc's output: the old one gets the Complete
         // step as its last lines, and the disc starts a new one. A window
@@ -2615,17 +2740,17 @@ public partial class RipView : UserControl
             if (ReferenceEquals(_selectedDisc, disc)) ClearTitles(SelectDiscText);
             return true;
         }
-        UpdateJobRow(disc);
+        UpdateJobRow(disc, backupFolder);
         UpdateForJob(disc);
         return true;
     }
 
     // A disc that could not be marked complete: the reason goes to its
     // naming.log, beside the "marked complete" lines, and its row turns red.
-    private void FailComplete(DiscRecord disc, string reason)
+    private void FailComplete(DiscRecord disc, string backupFolder, string reason)
     {
-        WriteNamingLog(disc, new[] { $"not marked complete: {reason}" });
-        FindJob(disc.Name, _backupFolder)?.Fail($"Not marked complete: {reason}");
+        WriteNamingLog(disc, new[] { $"not marked complete: {reason}" }, backupFolder);
+        FindJob(disc.Name, backupFolder)?.Fail($"Not marked complete: {reason}");
         StatusText.Text = $"{disc.Name} was not marked complete: {reason}";
     }
 

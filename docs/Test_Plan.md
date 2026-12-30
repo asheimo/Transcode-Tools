@@ -290,10 +290,27 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | BG-T1 | Numbers with letters on them | PASSED | 2026-12-28 |
 | BH-T1 | Different frame rates, joined | PASSED | 2026-12-28 |
 | BH-T2 | Different frame rates, transcoded | PASSED | 2026-12-28 |
-| BI-T1 | Split by chapters, and naming | PENDING | |
-| BI-T2 | Leave Out, Combine, and the play window | PENDING | |
-| BI-T3 | Running a split | PENDING | |
-| BI-T4 | Splitting by hand, and Undo Split | PENDING | |
+| BI-T1 | Split by chapters, and naming | PASSED | 2026-12-29 |
+| BI-T2 | Leave Out, Combine, and the play window | PASSED | 2026-12-29 |
+| BI-T3 | Running a split | PASSED | 2026-12-29 |
+| BI-T4 | Splitting by hand, and Undo Split | PASSED | 2026-12-29 |
+| BI-T5 | Changing one split file's type | PASSED | 2026-12-29 |
+| BI-T6 | Changing the main file's type | PASSED | 2026-12-29 |
+| BI-T7 | Types change by right-click only, and the selection after Split | PASSED | 2026-12-29 |
+| BI-T8 | A type typed in a name is just part of it | PASSED | 2026-12-29 |
+| BJ-T1 | A run cut off, and Continue | PASSED | 2026-12-29 |
+| BJ-T2 | A backup cut off | PASSED | 2026-12-29 |
+| BJ-T3 | Cancel in the box | PASSED | 2026-12-29 |
+| BK-T1 | A rip cancelled, then Rip Disc again | PASSED | 2026-12-29 |
+| BK-T2 | A rip cut off, and Continue | PASSED | 2026-12-29 |
+| BK-T3 | A finished disc moves into place together | PASSED | 2026-12-29 |
+| BL-T1 | Cancel while a finished folder is moving | PASSED | 2026-12-29 |
+| BL-T2 | Bit depth is shown | PASSED | 2026-12-29 |
+| BL-T3 | H.264 from a 10-bit source comes out 8-bit | PASSED | 2026-12-29 |
+| BL-T4 | HEVC in 8-bit, and the locks | PASSED | 2026-12-29 |
+| BL-T5 | A burn into 10-bit H.264 | PASSED | 2026-12-29 |
+| BL-T6 | The run lists only the tracks it uses | PENDING | |
+| BL-T7 | The preset list goes by the GPU vendor | PASSED | 2026-12-29 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -3574,28 +3591,159 @@ T1 to T3 use the Weird Al collection in H:\Video (24 music videos and a 0.8 s sc
 - **Description:** the chapter box, and names typed on the rows.
 - **Steps:** Remux, Input H:\Video, the Weird Al collection. Right-click the main file, Split. Expect: 25 chapters with times. Tick All: "Makes 25 files". Split. Type a
   name on the first row, Enter, and one on the second. Expect: Enter goes to the next box. Click another folder and come back. Expect: the names are still there.
-- **Result:** PENDING. Started 2026-12-28: the split and three typed names were in the record.
+- **Result:** PASSED 2026-12-29. The chapter split was done on the Weird Al collection 2026-12-28; Enter and the names kept were checked in BI-T4's run.
 
 ### BI-T2 — Leave Out, Combine, and the play window
 - **Description:** dropping a row, removing a split, and splitting while playing.
 - **Steps:** Right-click the last row, Leave Out. Expect: "left out". Click row 3, Play. Expect: it opens at the third video. Go on a little, Split here. Expect: a new row
   under row 3. Close the window, right-click the new row, Combine with Above. Expect: the row is gone and row 3 ends where it did.
-- **Result:** PENDING. Started 2026-12-28: the scrap was left out, but a second Split here had split video 8 at 1:12 without being noticed.
-- **Remediation:** Split here now says which file it split, and the new row is selected and scrolled to. Not rerun yet.
+- **Result:** FAILED 2026-12-28: the scrap was left out, but a second Split here had split video 8 at 1:12 without being noticed.
+- **Remediation:** Split here now says which file it split, and the new row is selected and scrolled to.
+- **Rerun result:** PASSED 2026-12-29, on The Tomorrow Show in BI-T4's run: a split past the played row's end named the row it fell in.
 
 ### BI-T3 — Running a split
 - **Description:** the new files written, named and titled in one run.
 - **Steps:** File, Run Remux, Show individual files, tick only the main file, Start. Expect: 24 files in Output under their names, playing from their first picture to
   their last; the ripped file in Completed.
-- **Result:** PENDING. First run 2026-12-28: 25 files, the extra one from the stray split in T2. The new files and the scrap left out hold every frame of the
-  source (153,979), with no warnings from mkvmerge 97. To do: combine row 26 with row 8, run again, check there are 24, and delete the old numbered files from
-  F:\Remux once the videos have names.
+- **Result:** PASSED 2026-12-29, run again after the stray split from T2 was combined back: 24 files, video 8 whole again, the ripped file in Completed. The
+  first run, 2026-12-28, made 25, the extra one from that split; its files and the scrap left out held every frame of the source (153,979).
 
 ### BI-T4 — Splitting by hand, and Undo Split
 - **Description:** a file with no chapters, and undoing.
 - **Steps:** Right-click a file with no chapters, Split. Expect: one row, no box. Play, Split here. Expect: two rows. Right-click the file, Undo Split. Expect: an
   ordinary file again.
-- **Result:** PENDING.
+- **Result:** PASSED 2026-12-29, on The Tomorrow Show (4:38, no chapters).
+
+### BI-T5 — Changing one split file's type
+- **Description:** Change Type on a row, and a valid type typed in its name, change that file only (Andy, 2026-12-29).
+- **Steps:** Split The Tomorrow Show, Play, Split here twice, close the player. Expect: three rows, each "-featurette". Right-click row 1, Change Type, Short.
+  Expect: Featurette is checked in the list; only row 1 becomes "-short". Type "Ant-Man" on row 2, Enter. Expect: "Ant-Man", still "-featurette". Type "Fat-trailer"
+  on row 3, Enter. Expect: "Fat", "-trailer".
+- **Result:** PASSED 2026-12-29. Typing a type in a name was then taken out (BI-T7).
+
+### BI-T6 — Changing the main file's type
+- **Description:** every row takes it, after a box that has Cancel as its default (Andy, 2026-12-29). Follows BI-T5.
+- **Steps:** Right-click The Tomorrow Show, Change Type, Interview, Enter. Expect: the box says From multiple types, To -interview; Enter cancels and nothing changes.
+  Again, with Change. Expect: the file moves under Interview and all three rows are "-interview". Rename it to end in "-featurette". Expect: the same box, From -interview.
+  Change. Expect: everything is back under Featurette. Undo Split.
+- **Result:** PASSED 2026-12-29. Changing the type in Rename was then taken out (BI-T7).
+
+### BI-T7 — Types change by right-click only, and the selection after Split
+- **Description:** a type typed in a name is refused, on a row and in Rename, and Split selects the first new file (Andy, 2026-12-29, after BI-T5: typing types would
+  cause more problems than it's worth).
+- **Steps:** Right-click The Tomorrow Show, Split. Expect: the new row is selected, not the file above it. Type "Fat-trailer" on it, Enter. Expect: a box says a name can't
+  end in a type and to use Change Type; OK goes back to the name. Esc. Right-click The Tomorrow Show, Rename, change "-featurette" to "-short". Expect: a box says to use Change
+  Type, and the file keeps its name. Undo Split.
+- **Result:** PASSED 2026-12-29. The two boxes were then taken out (BI-T8).
+
+### BI-T8 — A type typed in a name is just part of it
+- **Description:** names aren't checked for types; what is typed is up to the user (Andy, 2026-12-29).
+- **Steps:** Split The Tomorrow Show, type "Fat-trailer" on the row, Enter. Expect: no box; the name is "Fat-trailer" and the type still "-featurette". Undo Split.
+- **Result:** PASSED 2026-12-29.
+
+## Group BJ — Jobs cut off by a crash (Andy 2026-12-29)
+
+The job tracker (jobs.json) and the box at start-up. Ending the app in Task Manager stands in for a crash. Run first on a copy of the app under Wine, with
+stand-ins for the tools: remuxes and rips cut off and continued, tools ended with the app, a normal Cancel. Rips are tested with the next change, which moves
+their titles into place together.
+
+### BJ-T1 — A run cut off, and Continue
+- **Description:** the partial file is deleted, finished files are kept, and only the rest runs.
+- **Steps:** Run a Transcode (or Remux) of a folder with several files. After the second file finishes, end Transcode Tools in Task Manager. Expect: no ffmpeg or
+  mkvmerge left running. Start the app. Expect: Interrupted Jobs, with the folder and how many files are done, Cancel blue; nothing left in Processing. Continue.
+  Expect: the Run window opens and starts by itself with the files not done, asking nothing; at the end every file is in Output and the whole folder in Completed.
+- **Result:** FAILED 2026-12-29: the box came up, disappeared and left the app looking frozen; on the next start it came back by itself.
+- **Remediation:** the box opened while the app's windows were still coming up. It now waits until they are. Not seen on the copy under Wine, before or after. A continued
+  run's folder or files are now checked in the Run window too (Andy).
+- **Rerun result:** PASSED 2026-12-29: the 24 Weird Al videos transcoded over three starts, cut off twice.
+
+### BJ-T2 — A backup cut off
+- **Description:** the unfinished ISO is deleted instead of being read as a finished backup, and starting over needs the disc.
+- **Steps:** Back up a DVD and end the app part way. Take the disc out and start the app. Expect: the backup listed, greyed, asking for the disc; its ISO gone. Close the app
+  in Task Manager without answering, put the disc in, wait for it to be read, and start again. Expect: the backup checked. Continue. Expect: the backup runs from the start.
+- **Result:** PASSED 2026-12-29, on 1SCORPION_KING_2KULL_CONQUEROR.
+
+### BJ-T3 — Cancel in the box
+- **Description:** Cancel takes the jobs off the list.
+- **Steps:** Cut a run off again and start the app. Cancel. Start the app once more. Expect: finished files still in Output, sources still in Input; no box the second time.
+- **Result:** PASSED 2026-12-29, on a Transcode of the Weird Al videos: the two finished ones whole in Output, all 24 sources in Input, nothing left in Processing.
+
+## Group BK — A disc's titles move into place together (Andy 2026-12-29)
+
+Finished titles wait in Ripping\ until the rip has been through every title. Run first on a copy of the app under Wine with a stand-in for MakeMKV: a rip
+cancelled and ripped again after a restart, two rips cut off and continued, one title failing (the others moved), a folder that couldn't be made (the rips
+stayed in Ripping\ and Rip Disc again only moved them).
+
+### BK-T1 — A rip cancelled, then Rip Disc again
+- **Description:** the finished titles wait, and aren't ripped twice.
+- **Steps:** Rip Disc on a DVD with at least five named titles. When the row reads (3/N), look in Output. Expect: nothing from this disc but the Ripping folder.
+  Cancel on the row. Expect: "Cancelled: 2 of N ripped, waiting in Ripping". Load the disc. Expect: the two titles' # cells green. Rip Disc. Expect: the box
+  says "(2 ripped already)". Confirm. Expect: the row starts at (3/N). Leave it to rip.
+- **Result:** PASSED 2026-12-29, on RIP_TEST (a copy of LT_GC_Road_Runner with seven titles named): 2 of 7 ripped at the cancel, then the rip started at the third title.
+
+### BK-T2 — A rip cut off, and Continue
+- **Description:** after a crash only the unfinished titles are ripped.
+- **Steps:** While BK-T1's disc rips, once the row reads (4/N) or later, end Transcode Tools in Task Manager. Start the app. Expect: Interrupted Jobs with the rip
+  and how many titles are done. Continue. Expect: the rip goes on at the title that was cut off.
+- **Result:** PASSED 2026-12-29, on RIP_TEST: cut off in the fourth title, three kept, the fourth ripped again from the start.
+
+### BK-T3 — A finished disc moves into place together
+- **Description:** all titles arrive at once, under their names.
+- **Steps:** Let BK-T2's rip finish. Expect: every title in its folder under its Plex name, no Ripping folder left, the ISO in Completed and the disc gone from the
+  list.
+- **Result:** PASSED 2026-12-29, on RIP_TEST: all seven in place at the recorded sizes, no Ripping folder, the ISO in Completed.
+
+## Group BL — Auto-move leftovers and bit depth (Andy 2026-12-29)
+
+### BL-T1 — Cancel while a finished folder is moving
+- **Description:** the run waits for the move, and the folder that was running stays in Input. The last case of the auto-move testing (Open_Items 4).
+- **Steps:** Run F:\rips\Move_Test.bat (copies two films, about 100 GB, and links Completed to H: so the move is a real copy). Remux, Input
+  F:\rips\move_test\Input, Output F:\rips\move_test\Output. Run Remux, Select All, Start. When Move Test One turns amber, Cancel. Expect: "Job cancelled. Waiting
+  for folder moves to complete…", the button reads "Please wait…" and can't be clicked; then "Moved: Move Test One (2001) (1 file)" and Close. Move Test Two
+  has no color and is still in Input; no Processing folder in Output. Run Move_Test.bat again to remove everything.
+- **Result:** PASSED 2026-12-29. Move Test One whole in Completed (on H:) and in Output, Move Test Two still in Input, no Processing folder.
+
+### BL-T2 — Bit depth is shown
+- **Description:** the source's bit depth in Remux, Transcode and the run's output (Andy, 2026-12-29).
+- **Steps:** Input H:\Video. Remux, Howard the Duck, News: expect 10-bit under Bit Depth. Kull the Conqueror: expect 8-bit. Transcode, the same two: Track Info
+  ends "10-bit" and "8-bit". The Video line of the next transcode's output has it after the fps.
+- **Result:** PASSED 2026-12-29
+
+### BL-T3 — H.264 from a 10-bit source comes out 8-bit
+- **Description:** the Bit Depth dropdown (Andy, 2026-12-29); settings saved without one get the format's default. Every mix of source, format, depth and burn was
+  first checked by its command, for both vendors.
+- **Steps:** Transcode, Input H:\Video, Output F:\rips\remux_out_test. Select News under Howard the Duck, saved as h.264 before the dropdown. Expect: Bit Depth 8-bit.
+  Run it, Continue to "already exists". Claude checks the output: 8-bit, every frame.
+- **Result:** PASSED 2026-12-29: 8-bit H.264 (High), all 2,625 frames.
+
+### BL-T4 — HEVC in 8-bit, and the locks
+- **Description:** the choice works for HEVC too, and is fixed where it must be.
+- **Steps:** Teaser under Howard the Duck (10-bit too): hevc (default) shows 10-bit. Choose 8-bit, save, select another file and come back. Expect: still 8-bit. Run it. Expect: the Video line reads "hevc → hevc_nvenc, ... 10-bit → 8-bit, preset p5". Claude checks
+  the output. Select Twister's main title (HDR). Expect: 10-bit, greyed out, also with h.264 chosen; don't save. Thunderbolts' 2160p (Dolby Vision): greyed out.
+- **Result:** PASSED 2026-12-29
+
+### BL-T5 — A burn into 10-bit H.264
+- **Description:** the picture is 8-bit while the subtitle is drawn; the output is 10-bit all the same.
+- **Steps:** Transcode, Input H:\Video, Output F:\rips\remux_out_test. Teaser under Howard the Duck: h.264, 10-bit, Burn on one subtitle, save, run. Expect: it
+  finishes, with the subtitle in the picture. Claude checks the output: 10-bit, 3,622 frames, no green bar at the bottom.
+- **Result:** FAILED 2026-12-29: ffmpeg stopped at the first frame, "Frame size or format changed without filter graph reinitialization". Nothing was written, the
+  source stayed in Input and the earlier output was kept.
+- **Remediation:** the picture was converted to 10-bit after the subtitle was drawn, and that step can't take the change of size overlay_cuda makes. The encoder now
+  writes 10-bit from the 8-bit picture (`-highbitdepth 1`), as for HEVC.
+- **Rerun result:** PASSED 2026-12-29 by the file: 10-bit (High 10), 3,622 frames, the subtitle in the picture, no green bar.
+
+### BL-T6 — The run lists only the tracks it uses
+- **Description:** it listed every track as copied, burned-in and unchecked ones too (Andy, 2026-12-29: list what is done, not what is skipped).
+- **Steps:** On the next transcode with a burned subtitle or an unchecked audio track, no test run of its own. Expect: the burned subtitle reads "burned in", and
+  unchecked audio isn't listed.
+- **Result:** PENDING
+
+### BL-T7 — The preset list goes by the GPU vendor
+- **Description:** with Intel chosen a file still offered NVIDIA's presets (Andy, 2026-12-29), and Intel's "faster" and "slower" were missing (Open_Items 1).
+- **Steps:** Transcode, select a file with no saved settings. Preferences, Encode, GPU Vendor Intel, OK. Expect: Preset medium, and its list veryfast to veryslow, seven, no
+  p1 to p7. Select News (saved for NVIDIA). Expect: red, and under the video table "Saved for NVIDIA, GPU Vendor is now set to Intel". Preferences, back to NVIDIA, OK. Expect: the
+  warning gone. Select the first file again. Expect: p5, and None and p1 to p7 only.
+- **Result:** PASSED 2026-12-29
 
 ## Before this document
 

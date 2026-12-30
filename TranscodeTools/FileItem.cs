@@ -250,10 +250,8 @@ public class SplitFileNode : FileTreeNode
     public string Ending    => SplitTitles.EndingOf(_fileName);
     public string TypedName => System.IO.Path.GetFileNameWithoutExtension(_fileName)[..^Ending.Length];
 
-    // The file name for what was typed: it keeps this row's ending unless it
-    // was typed with one of its own.
-    public string FileNameFor(string typed) =>
-        typed + (SplitTitles.EndingOf(typed + ".mkv").Length > 0 ? "" : Ending) + ".mkv";
+    // The file name for what was typed, which keeps this row's ending.
+    public string FileNameFor(string typed) => typed + Ending + ".mkv";
 
     // Where it starts in the ripped file, in seconds.
     public double Start { get; set; }

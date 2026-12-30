@@ -85,8 +85,13 @@ Click **Rip Disc**. If some of the files already exist, the app asks before repl
 
 The disc's row shows how far it is, such as "(2/5) ripping 40%". When every title is done, the disc is marked **complete** and its backup moves to `Completed\`.
 
+Finished titles wait in a `Ripping\` folder in the Output Directory until the app has been through the whole disc. Then they all move into place together, so Remux never shows you half a disc.
+
 - The **number** of each ripped title turns green. A title that failed turns red, and pointing at it shows why. The other titles still rip.
-- If a title fails or you cancel, the disc isn't marked complete. Click Rip Disc again and only the titles that are left are ripped.
+- If a title fails, the others still move into place, but the disc isn't marked complete. Click Rip Disc again and only the titles that are left are ripped.
+- If you cancel, the finished titles stay in `Ripping\` and the row says how many are waiting. Click Rip Disc again to rip the rest and move them all into place.
+- If a title can't be moved into place, it turns red and its file stays in `Ripping\`. Fix what is in the way and click Rip Disc again. It is moved without being ripped again.
+- If the app closes during a rip, it [offers to continue](08-Logging-and-Troubleshooting#the-app-closed-before-a-job-finished) the next time you start it.
 - Each file is checked against the size of the title on the disc, so a rip that was cut short isn't kept.
 - You can click Rip Disc on several discs. They wait in line as **Queued**. [Preferences → Rip](06f-Preferences-Rip) sets how many rip at once.
 

@@ -26,13 +26,18 @@
 // its own, <Output>\Ripping\<DISC>\t<N>\ (StagingFolder), emptied for
 // it: the one .mkv that appears there is that title's, whatever another
 // disc is ripping at the same time (Andy, 2026-11-27: each disc runs its
-// own loop). The file is renamed
-// to the title's Plex name and moved into its folder,
-// <Output>\<movie>\<name>.mkv, or for a TV disc
-// <Output>\<show>\Season NN\<name>.mkv (TitleNaming.TargetFolder), on the same
-// drive, so the move is instant, and the title's folder is deleted.
-// Ripping\ is in the global exclusion list (ExcludedFolders), so Remux
-// never lists it.
+// own loop). Ripping\ is in the global exclusion list (ExcludedFolders),
+// so Remux never lists it.
+//
+// The finished titles wait there (TitleRecord.WaitingFile) until the rip
+// has been through every title, so Remux never sees part of a disc (Andy,
+// 2026-12-29). Then each is renamed to its Plex name and moved into its
+// folder, <Output>\<movie>\<name>.mkv, or for a TV disc
+// <Output>\<show>\Season NN\<name>.mkv (TitleNaming.TargetFolder), on the
+// same drive, so the moves are instant, and its folder in Ripping\ is
+// deleted. Titles that fail don't hold the others back. After a cancel or a
+// crash the finished ones stay waiting, and the next Rip Disc rips only the
+// rest.
 //
 // A movie's main titles and editions carry a resolution label, read from
 // the ripped file (MkvVideoSize, ResolutionLabel), as Remux would add it:
@@ -46,7 +51,9 @@
 //     there. Either way the title counts as ripped, its file being there;
 //   - anything else (a file that appeared during the rip, or a main title
 //     of another disc with the same label) is kept and the title fails
-//     with why, so nothing is written over without being asked.
+//     with why, so nothing is written over without being asked. The rip
+//     stays waiting, as one that can't be moved does: Rip Disc again asks,
+//     and only moves it.
 //
 // A disc's titles rip one at a time, in title order (Andy, 2026-12-01:
 // ripping them side by side was measured and is not wanted). How many
@@ -69,7 +76,7 @@
 // half-made is left looking finished, and the other titles go ahead.
 //
 // Cancel kills the running MakeMKV, deletes its title's folder and stops;
-// the titles already ripped keep their files. No disk-space check: the
+// the titles already ripped stay waiting. No disk-space check: the
 // user is responsible for space (Andy, 2026-11-19).
 //
 // Progress: the title ripping, of the total, and MakeMKV's bar for it
@@ -117,7 +124,8 @@ public static class MakeMkvRip
     public static string StagingFolder(string outputFolder, string discName) =>
         Path.Combine(outputFolder, StagingFolderName, discName);
 
-    // Rips the items one at a time, in order. `titleDone` is called after
+    // Rips the items one at a time, in order. `titleStarting` is called before
+    // each title with the folder it rips into. `titleDone` is called after
     // every title, ripped or rejected, to save the record. Throws
     // OperationCanceledException on cancel, and IOException /
     // UnauthorizedAccessException if `titleDone` can't save. The log is
@@ -131,6 +139,7 @@ public static class MakeMkvRip
         TextWriter log,
         IReadOnlyList<RipItem> items,
         IProgress<RipProgress> progress,
+        Action<TitleRecord, string> titleStarting,
         Action<TitleRecord> titleDone,
         CancellationToken token)
     {
@@ -142,21 +151,29 @@ public static class MakeMkvRip
 
         var source     = disc.BluRay ? $"file:{backupPath}" : $"iso:{backupPath}";
         var discFolder = StagingFolder(outputFolder, disc.Name);
-        int ripped     = 0;
 
-        var listed  = items.Where(i => !i.Title.IsLeftOut).ToList();
-        var leftOut = items.Where(i => i.Title.IsLeftOut).ToList();
+        // Ripped by an earlier Rip Disc that was cut short.
+        var waiting = items.Where(i => IsWaiting(i.Title)).ToList();
+        foreach (var item in waiting)
+            log.WriteLine($"title {item.Title.Label}: ripped already, waiting in {item.Title.WaitingFile}");
+        int ripped = waiting.Count;
+
+        var toRip   = items.Except(waiting).ToList();
+        var listed  = toRip.Where(i => !i.Title.IsLeftOut).ToList();
+        var leftOut = toRip.Where(i => i.Title.IsLeftOut).ToList();
 
         MakeMkvSession? session = null;
         try
         {
-            progress.Report(new RipProgress(1, items.Count, null));
             if (listed.Count > 0)
+            {
+                progress.Report(new RipProgress(waiting.Count + 1, items.Count, null));
                 session = OpenSession(makeMkvPath, backupPath, null, log, token);
+            }
 
             for (int i = 0; i < listed.Count; i++)
             {
-                await RipAsync(listed[i], i + 1, listed[i].Title.MakeMkvTitle);
+                await RipAsync(listed[i], waiting.Count + i + 1, listed[i].Title.MakeMkvTitle);
 
                 if (session is { HasEnded: true })
                 {
@@ -170,7 +187,7 @@ public static class MakeMkvRip
             {
                 session?.Dispose();
                 session = null;
-                progress.Report(new RipProgress(listed.Count + 1, items.Count, null));
+                progress.Report(new RipProgress(waiting.Count + listed.Count + 1, items.Count, null));
                 log.WriteLine();
                 log.WriteLine("Parts MakeMKV leaves out, opened in its manual mode");
                 session = OpenSession(makeMkvPath, backupPath, Selection(leftOut), log, token);
@@ -181,7 +198,7 @@ public static class MakeMkvRip
                     session = null;
                 }
                 for (int i = 0; i < leftOut.Count; i++)
-                    await RipAsync(leftOut[i], listed.Count + i + 1, i);
+                    await RipAsync(leftOut[i], waiting.Count + listed.Count + i + 1, i);
             }
         }
         catch (OperationCanceledException)
@@ -195,10 +212,17 @@ public static class MakeMkvRip
         {
             session?.Dispose();
         }
+
+        // Every title has had its turn. Seconds of work, so Cancel no longer
+        // counts.
+        log.WriteLine();
+        foreach (var item in items.Where(i => i.Title.WaitingFile != null))
+            await PlaceAsync(item);
+        DropUnnamed();
         RemoveIfEmpty(discFolder, outputFolder, log);
 
         log.WriteLine();
-        log.WriteLine($"Done: {ripped} of {items.Count} ripped.");
+        log.WriteLine($"Done: {items.Count(i => i.Title.FileName != null)} of {items.Count} ripped.");
 
         var unnamed = TitleNaming.UnnamedListed(disc);
         log.WriteLine();
@@ -217,20 +241,65 @@ public static class MakeMkvRip
 
             log.WriteLine();
             log.WriteLine($"title {title.Label} -> {item.Target}" + (item.Labelled ? " (with its resolution label)" : ""));
-            title.FileName  = null;
-            title.FileBytes = 0;
-            title.RipError = await RipOneAsync(session, makeMkvPath, mkvMergePath, disc, item, makeMkvTitle, source,
-                Path.Combine(discFolder, $"t{title.Label}"), log,
+            title.FileName    = null;
+            title.FileBytes   = 0;
+            title.WaitingFile = null;
+            var folder = Path.Combine(discFolder, $"t{title.Label}");
+            titleStarting(title, folder);
+            title.RipError = await RipOneAsync(session, makeMkvPath, disc, item, makeMkvTitle, source,
+                folder, log,
                 new Relay<double>(done => progress.Report(new RipProgress(index, items.Count, done))),
                 token);
             log.WriteLine(title.RipError == null
-                ? $"title {title.Label}: ripped, {title.FileBytes:N0} bytes"
+                ? $"title {title.Label}: ripped, {title.WaitingBytes:N0} bytes"
                 : $"title {title.Label}: REJECTED: {title.RipError}");
 
             if (title.RipError == null) ripped++;
             titleDone(title);
         }
+
+        // Moves a waiting title into place. One that can't go there keeps
+        // waiting, unless its file is no good.
+        async Task PlaceAsync(RipItem item)
+        {
+            var title = item.Title;
+            var file  = title.WaitingFile!;
+            var (failure, placed, keep) = await MakeMkvRip.PlaceAsync(item, file, mkvMergePath, log);
+            if (placed != null)
+            {
+                title.FileName  = placed;
+                title.FileBytes = new FileInfo(placed).Length;
+                log.WriteLine($"title {title.Label} -> {placed}");
+            }
+            else
+            {
+                log.WriteLine($"title {title.Label}: NOT MOVED: {failure}");
+            }
+            title.RipError = failure;
+            if (!keep)
+            {
+                title.WaitingFile = null;
+                DeleteFolder(Path.GetDirectoryName(file)!, log);
+            }
+            titleDone(title);
+        }
+
+        // A title whose name was cleared after it was ripped isn't wanted.
+        void DropUnnamed()
+        {
+            foreach (var title in disc.Titles.Where(t => t.Name.Length == 0 && t.WaitingFile != null))
+            {
+                log.WriteLine($"title {title.Label} has no name any more, so its rip is deleted");
+                DeleteFolder(Path.GetDirectoryName(title.WaitingFile)!, log);
+                title.WaitingFile = null;
+                titleDone(title);
+            }
+        }
     }
+
+    // Whether the title's finished rip is still there, whole.
+    public static bool IsWaiting(TitleRecord title) =>
+        title.WaitingFile is { } file && File.Exists(file) && new FileInfo(file).Length == title.WaitingBytes;
 
     // The parts as MakeMKV's title selection string, in their order: "3:2"
     // for chapter 2 of title 3.
@@ -260,13 +329,12 @@ public static class MakeMkvRip
         }
     }
 
-    // Rips one title through its own folder and puts it in place (Place),
-    // in `session`, or with a MakeMKV run of its own when there is none.
-    // `number` is MakeMKV's for it there. Null when it ripped; otherwise why
-    // not. MakeMKV's output goes to `log`, rip.log. `saving` gets MakeMKV's
+    // Rips one title into its own folder, where it waits, in `session`, or
+    // with a MakeMKV run of its own when there is none. `number` is MakeMKV's
+    // for it there. Null when it ripped; otherwise why not. MakeMKV's output goes to `log`, rip.log. `saving` gets MakeMKV's
     // bar for the saving, from 0 when it starts.
     private static async Task<string?> RipOneAsync(
-        MakeMkvSession? session, string makeMkvPath, string mkvMergePath, DiscRecord disc, RipItem item,
+        MakeMkvSession? session, string makeMkvPath, DiscRecord disc, RipItem item,
         int? number, string source, string folder, TextWriter log, IProgress<double> saving, CancellationToken token)
     {
         var title = item.Title;
@@ -341,21 +409,18 @@ public static class MakeMkvRip
             return "MakeMKV gave no size for it, so its rip can't be checked";
         }
 
-        var (placeFailure, placed) = await PlaceAsync(item, file, mkvMergePath, log, token);
-        DeleteFolder(folder, log);
-        if (placeFailure != null) return placeFailure;
-
-        title.FileName  = placed;
-        title.FileBytes = new FileInfo(placed!).Length;
+        title.WaitingFile  = file;
+        title.WaitingBytes = bytes;
         return null;
     }
 
     // Puts the ripped `file` where it goes, by the rules in the header: the
-    // file's place, or why it wasn't put there (it is left in its rip folder,
-    // which the caller deletes). A labelled title's label, and an extra's
-    // rank, come from the file's video size.
-    private static async Task<(string? Failure, string? Placed)> PlaceAsync(
-        RipItem item, string file, string mkvMergePath, TextWriter log, CancellationToken token)
+    // file's place, or why it wasn't put there. Keep: the rip is good and can
+    // be put in place later; otherwise the caller deletes its folder. A
+    // labelled title's label, and an extra's rank, come from the file's video
+    // size.
+    private static async Task<(string? Failure, string? Placed, bool Keep)> PlaceAsync(
+        RipItem item, string file, string mkvMergePath, TextWriter log)
     {
         var title  = item.Title;
         var extra  = TitleType.SuffixOf(title.Name) != null;
@@ -363,7 +428,7 @@ public static class MakeMkvRip
         var ours   = "";
         if (item.Labelled || extra)
         {
-            var (size, problem) = await MkvVideoSize.ReadAsync(mkvMergePath, file, token);
+            var (size, problem) = await MkvVideoSize.ReadAsync(mkvMergePath, file, CancellationToken.None);
             if (size != null)
             {
                 ours = ResolutionLabel.For(size);
@@ -371,7 +436,7 @@ public static class MakeMkvRip
             }
             else if (item.Labelled)
             {
-                return ($"its resolution could not be read: {problem}", null);
+                return ($"its resolution could not be read: {problem}", null, false);
             }
             else
             {
@@ -379,7 +444,7 @@ public static class MakeMkvRip
             }
             if (item.Labelled)
             {
-                if (ours.Length == 0) return ($"its video size {size} has no resolution label", null);
+                if (ours.Length == 0) return ($"its video size {size} has no resolution label", null, false);
                 target = TitleNaming.WithLabel(target, ours);
             }
         }
@@ -387,15 +452,15 @@ public static class MakeMkvRip
         if (File.Exists(target) && !string.Equals(target, item.Confirmed, StringComparison.OrdinalIgnoreCase))
         {
             if (!extra)
-                return ($"{target} is already there and was not agreed to be replaced: it was kept, and this rip deleted", null);
+                return ($"{target} is already there and was not agreed to be replaced: it was kept, and this rip is waiting in {StagingFolderName}\\", null, true);
 
-            var (theirSize, theirProblem) = await MkvVideoSize.ReadAsync(mkvMergePath, target, token);
+            var (theirSize, theirProblem) = await MkvVideoSize.ReadAsync(mkvMergePath, target, CancellationToken.None);
             if (theirSize == null) log.WriteLine($"title {title.Label}: the copy already there: {theirProblem}");
             var theirs = theirSize == null ? "" : ResolutionLabel.For(theirSize);
             if (ResolutionLabel.ExtraRank(ours) >= ResolutionLabel.ExtraRank(theirs))
             {
                 log.WriteLine($"title {title.Label}: kept the {Shown(theirs)} copy already at {target}; this {Shown(ours)} rip deleted");
-                return (null, target);
+                return (null, target, false);
             }
             log.WriteLine($"title {title.Label}: this {Shown(ours)} rip replaces the {Shown(theirs)} copy at {target}");
         }
@@ -407,9 +472,9 @@ public static class MakeMkvRip
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return ($"{Path.GetFileName(file)} could not be moved to {target}: {ex.Message}", null);
+            return ($"{Path.GetFileName(file)} could not be moved to {target}: {ex.Message}", null, true);
         }
-        return (null, target);
+        return (null, target, false);
     }
 
     private static string Shown(string label) => label.Length > 0 ? label : "unlabelled";

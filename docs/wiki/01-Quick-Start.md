@@ -57,6 +57,15 @@ Back on the main window, you'll see two folder fields at the top. Click the **In
 
 Once both are set, the left pane fills with the folders inside your input directory.
 
+### Before a long job
+
+Windows can go to sleep in the middle of a backup, rip, remux or transcode, even while the PC is busy. The app doesn't prevent that. Before you leave a job running, do one of these:
+
+- In Windows' power settings, set sleep to **Never**.
+- Turn on **Awake** in [Microsoft PowerToys](https://learn.microsoft.com/windows/powertoys/awake), a free download. It keeps the PC awake without changing your power settings.
+
+The screen can turn off. It doesn't affect the job.
+
 ### Heads-up: file name tidying
 
 The first time you load a folder, you might see a few things happen automatically — folder names get title-cased (e.g., `the lord of the rings (2001)` becomes `The Lord of the Rings (2001)`), resolution labels get appended to filenames that lack them (`-1080p`, `-2160p`), and any folders missing a year tag get flagged with an amber ⚠ icon.

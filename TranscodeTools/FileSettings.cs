@@ -57,6 +57,9 @@ public sealed class TranscodeSettings
     public string OutputFormat { get; set; } = "";
     public string Preset       { get; set; } = "";
 
+    // Blank in records saved before 2026-12-29: the format's default.
+    public string BitDepth     { get; set; } = "";
+
     // Every audio row in table order: each source track (kept or not),
     // each followed by the derived lossy rows made from it.
     public List<TranscodeAudioChoice> Audio { get; set; } = new();
@@ -142,6 +145,7 @@ internal static class FileSettings
         QualityFlags = CurrentQualityFlags(),
         OutputFormat = video?.OutputFormat ?? "",
         Preset       = video?.Preset ?? "",
+        BitDepth     = video?.BitDepth ?? "",
         Audio = audio.Select(t => new TranscodeAudioChoice
                      {
                          Stream = t.IsSubRow ? t.ParentTrackIndex : t.OriginalTrackIndex,
@@ -235,8 +239,13 @@ internal static class FileSettings
         // locks its OutputFormat).
         if (video != null && !video.HasDoVi)
         {
-            video.OutputFormat = record.OutputFormat;
-            video.Preset       = record.Preset;
+            video.OutputFormat = record.OutputFormat;   // OutputFormat first: it resets BitDepth
+            // A record saved for the other vendor names a preset this one
+            // doesn't have; the default stays.
+            if (video.PresetOptions.Contains(record.Preset))
+                video.Preset = record.Preset;
+            if (record.BitDepth.Length > 0 && video.CanChooseBitDepth)
+                video.BitDepth = record.BitDepth;
         }
 
         // Derived rows are rebuilt from the record.
