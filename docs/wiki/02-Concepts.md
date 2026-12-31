@@ -96,7 +96,7 @@ When a file has saved settings, its title in the right pane has a **green** back
 
 A **red** background means the saved settings can't be used until you save them again. Point at the file to see why: for example, they were saved for an NVIDIA GPU and you've since switched to Intel.
 
-This matters for runs: when you click **Run Remux** or **Run Transcode**, files *with* settings get processed using them. Files *without* settings are copied as they are in Remux, and transcoded with the defaults in Transcode. (Turn off [Always Convert to HEVC](06c-Preferences-Encode) and Transcode copies them too.) You don't need to save settings for every file — you only save settings when you want to override the default behavior.
+This matters for runs: when you click **Run Remux** or **Run Transcode**, files *with* settings get processed using them. Files *without* settings are copied as they are in Remux, and transcoded with the defaults in Transcode. You don't need to save settings for every file — you only save settings when you want to override the default behavior.
 
 ### Editing, deleting, regenerating
 

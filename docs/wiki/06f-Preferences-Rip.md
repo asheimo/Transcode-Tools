@@ -2,6 +2,13 @@
 
 The settings for [Rip mode](02a-Rip-Backup-and-Play).
 
+## Automatic backup and eject
+
+Both are off to start with.
+
+- **Start backups automatically when a disc is inserted**: in Rip mode, a disc is backed up as soon as you put it in. If you haven't chosen a Backup Directory yet, the app asks for one and starts the backup once you have. A disc that was already in the drive when you opened the app or switched to Rip waits for you to click **Backup**. If a disc's name is already used, the app still asks what to do. If you cancel a backup, it doesn't start again until you click **Backup** or put the disc in again.
+- **Eject the disc when its backup completes**: a disc whose backup failed or was cancelled stays in the drive.
+
 ## Extras types offered when naming
 
 Plex has eight kinds of extras. Untick the ones you never use, and they are left out of the Type list when you name titles. A title that already has one of them keeps it.

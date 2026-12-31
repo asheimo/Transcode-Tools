@@ -3,9 +3,10 @@
      ============================================================
      Tabbed preferences window. Six tabs:
        1. Tool Paths   — external executable paths
-       2. Rip          — extras types, lookup sources, discs that span
-                         multiple seasons, discs ripped at once
-       3. Remux        — MKVMerge and RoboCopy defaults
+       2. Rip          — automatic backup and eject, extras types, lookup
+                         sources, discs that span multiple seasons, discs
+                         ripped at once
+       3. Remux        — MKVMerge options
        4. Encode       — GPU vendor, presets, quality flags, HEVC default
        5. File Management — title case, resolution append, auto-move
        6. Logging         — logging settings, folder history
@@ -161,12 +162,26 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                               Padding="20,16,20,16">
                     <StackPanel>
+                        <CheckBox x:Name="ChkAutoBackup"
+                                  Content="Start backups automatically when a disc is inserted"
+                                  HorizontalAlignment="Left"
+                                  Margin="0,0,0,4"/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Text="In Rip mode. A disc already in the drive when you open the app or switch to Rip waits for the Backup button."/>
+
+                        <CheckBox x:Name="ChkEjectAfterBackup"
+                                  Content="Eject the disc when its backup completes"
+                                  HorizontalAlignment="Left"
+                                  Margin="0,0,0,4"/>
+                        <TextBlock Style="{StaticResource HintText}"
+                                   Text="A disc whose backup failed or was cancelled stays in the drive."/>
+
                         <TextBlock Text="Extras types offered when naming"
                                    Style="{StaticResource PrefLabel}"
-                                   Margin="0,0,0,8"/>
+                                   Margin="0,12,0,8"/>
                         <!-- One checkbox per Plex extras type, built in code
                              from TitleType.Extras. -->
-                        <StackPanel x:Name="ExtraTypesPanel" Margin="22,0,0,4"/>
+                        <UniformGrid x:Name="ExtraTypesPanel" Columns="2" Margin="22,0,0,4"/>
                         <TextBlock Style="{StaticResource HintText}"
                                    Margin="22,0,0,10"
                                    Text="Main title is always offered. A file that already has a type keeps it in its list."/>
@@ -317,33 +332,22 @@
 
             <!-- ════════════════════════════════════════════════════
                  TAB 3 — REMUX
-                 MKVMerge and RoboCopy CLI flag defaults.
+                 MKVMerge CLI options.
                  ════════════════════════════════════════════════════ -->
             <TabItem Header="Remux">
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                               Padding="20,16,20,16">
-                    <Grid>
+                    <Grid VerticalAlignment="Top">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="160"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
 
-                        <TextBlock Grid.Row="0" Grid.Column="0"
+                        <TextBlock Grid.Column="0"
                                    Text="MKVMerge Options"
                                    Style="{StaticResource PrefLabel}"  Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="0" Grid.Column="1"
+                        <TextBox   Grid.Column="1"
                                    x:Name="TbxMKVMergeOptions"
-                                   VerticalContentAlignment="Center"   Margin="0,8,0,8" Padding="6,4"/>
-
-                        <TextBlock Grid.Row="1" Grid.Column="0"
-                                   Text="RoboCopy Defaults"
-                                   Style="{StaticResource PrefLabel}"  Margin="0,10,10,10"/>
-                        <TextBox   Grid.Row="1" Grid.Column="1"
-                                   x:Name="TbxRoboCopyDefaults"
                                    VerticalContentAlignment="Center"   Margin="0,8,0,8" Padding="6,4"/>
                     </Grid>
                 </ScrollViewer>
@@ -495,7 +499,7 @@
                                   HorizontalAlignment="Left"
                                   Margin="0,0,0,4"/>
                         <TextBlock Style="{StaticResource HintText}"
-                                   Text="When checked, files without saved settings are transcoded using the defaults above (HEVC output, all audio copied). When unchecked, files without saved settings are copied as they are."/>
+                                   Text="When checked, every file is transcoded to HEVC and Output Format is locked. When unchecked, you can choose HEVC or H.264 for each file. Dolby Vision video is always copied."/>
 
                     </StackPanel>
                 </ScrollViewer>

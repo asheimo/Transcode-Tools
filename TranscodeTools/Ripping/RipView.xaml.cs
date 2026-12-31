@@ -54,7 +54,15 @@
 // The drive row owns the backup. Its button reads Backup, then
 // Cancel while MakeMKV runs (the row fills green with MakeMKV's own
 // progress), then Eject on success or Log on failure (the row turns
-// red). Nothing appears in the jobs list until a backup completes.
+// red). Nothing appears in the jobs list until a backup completes. Its
+// right-click menu ejects the drive.
+//
+// With Preferences' automatic backup on, a disc put in is backed up by
+// itself (Andy, 2026-12-30). A disc already in a drive when the app opens
+// or Rip mode is switched to waits for the button. It is the same backup,
+// boxes included; one that comes while a box is open waits for it
+// (StartInsertedBackups). With automatic eject on, every completed backup
+// ejects its disc.
 //
 // Clicking Backup checks disk space first (DiskSpace): too little and
 // a message box refuses it. A running backup holds its space in a
@@ -126,6 +134,12 @@ public partial class RipView : UserControl
     // The map is read again only when they change (a drive added or
     // removed), not when a disc goes in or out (MakeMkv, drive map).
     private string _driveMapLetters = "";
+
+    // Drives whose new disc is waiting for its automatic backup to start.
+    private readonly Queue<OpticalDriveRow> _insertedDiscs = new();
+
+    // Whether the box asking for a Backup folder has been shown for them.
+    private bool _askedForFolder;
 
     // The window's message hook, used to hear about discs being inserted
     // or ejected. Held so it can be removed when the view unloads.
@@ -232,6 +246,9 @@ public partial class RipView : UserControl
             PlayerOverlay.Visibility = IsVisible ? Visibility.Visible : Visibility.Collapsed;
             if (!IsVisible) ClosePlayer();
         };
+
+        // A disc put in while a box was open starts once it closes.
+        ComponentDispatcher.LeaveThreadModal += (_, _) => Dispatcher.BeginInvoke(StartInsertedBackups);
     }
 
     // Loaded fires once the view is in the window, even while it is
@@ -338,6 +355,7 @@ public partial class RipView : UserControl
 
         LoadDiscs();
         RebuildJobs();
+        StartInsertedBackups();
     }
 
     // Nothing is read from the Output folder until the rip writes to it.
@@ -432,11 +450,17 @@ public partial class RipView : UserControl
             var row = Drives.FirstOrDefault(r => r.Letter.Equals(reading.Letter, StringComparison.OrdinalIgnoreCase));
             if (row != null)
             {
-                row.Update(reading.Label, reading.HasDisc);
+                var inserted = reading.HasDisc && (!row.HasDisc || reading.Label != row.Label);
+                row.Update(reading.Label, reading.HasDisc, reading.IsImage);
+                if (inserted && !reading.IsImage && !_insertedDiscs.Contains(row))
+                {
+                    _insertedDiscs.Enqueue(row);
+                    _askedForFolder = false;
+                }
                 continue;
             }
 
-            row = new OpticalDriveRow(reading.Letter, reading.Label, reading.HasDisc);
+            row = new OpticalDriveRow(reading.Letter, reading.Label, reading.HasDisc, reading.IsImage);
             int at = 0;
             while (at < Drives.Count && string.Compare(Drives[at].Letter, row.Letter, StringComparison.OrdinalIgnoreCase) < 0)
                 at++;
@@ -456,6 +480,35 @@ public partial class RipView : UserControl
             };
             StatusText.Text = readings.Count == 0 ? found : $"{found} Choose a Backup Directory to start a disc.";
         }
+
+        StartInsertedBackups();
+    }
+
+    // Backs up the discs just put in, as a click on Backup would. While a
+    // box is open they wait, so an automatic backup's own box never opens
+    // over it. A disc gets one try: cancelled, or turned down in a box, it
+    // is left for the Backup button. So is one put in outside Rip mode. With
+    // no Backup folder chosen yet a box asks for one, and the discs start
+    // once it is (Andy, 2026-12-30: only a disc already in when the app opens
+    // or Rip mode is switched to is left alone).
+    private void StartInsertedBackups()
+    {
+        if (!IsVisible || !AppSettings.Instance.AutoBackup)
+        {
+            _insertedDiscs.Clear();
+            return;
+        }
+        if (_backupFolder.Length == 0)
+        {
+            if (_askedForFolder || ComponentDispatcher.IsThreadModal || !_insertedDiscs.Any(d => d.HasDisc)) return;
+            _askedForFolder = true;
+            ShowMessage("Choose a Backup Directory. The backup starts once you have.",
+                "No Backup Directory", DialogIcon.Information);
+            return;
+        }
+        while (!ComponentDispatcher.IsThreadModal && _insertedDiscs.TryDequeue(out var drive))
+            if (drive is { State: DriveState.Idle, HasDisc: true })
+                App.Forget(BackupAsync(drive));
     }
 
     // One button per drive row. What it does follows the row's state:
@@ -479,6 +532,10 @@ public partial class RipView : UserControl
     // (InterruptedJobs).
     private async Task BackupAsync(OpticalDriveRow drive, TrackedJob? continued = null)
     {
+        // A disc read late at start-up can start by itself just as the backup
+        // it was cut off from is continued.
+        if (drive.State == DriveState.BackingUp) return;
+
         // Each refusal says what is wrong. The button's IsEnabled already
         // covers a missing disc, but if the two ever disagree a silent
         // return leaves a button that does nothing at all.
@@ -656,6 +713,9 @@ public partial class RipView : UserControl
             reservation.Dispose();
             JobTracker.End(tracked);
         }
+
+        if (drive.State == DriveState.Done && drive.CanEject && AppSettings.Instance.EjectAfterBackup)
+            await EjectAsync(drive);
     }
 
     // ── Continuing jobs ──────────────────────────────────────────────
@@ -850,6 +910,13 @@ public partial class RipView : UserControl
             .Concat(Drives.Where(d => d.State == DriveState.Failed && d.Output.Count > 0).Select(d => d.Output))
             .ToList();
 
+    // Right-click on a drive row.
+    private async void EjectMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is OpticalDriveRow drive)
+            await EjectAsync(drive);
+    }
+
     private async Task EjectAsync(OpticalDriveRow drive)
     {
         try
@@ -1040,9 +1107,14 @@ public partial class RipView : UserControl
         var names = _records.Select(r => r.Name)
                             .Concat(DiscStore.BackupNames(_backupFolder))
                             .Distinct(StringComparer.OrdinalIgnoreCase)
-                            .Where(n => !backingUp.Contains(n))
-                            .Where(n => DiscStore.BackupExists(DiscStore.IsoPath(_backupFolder, n)) ||
-                                        !DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, n)));
+                            .Where(n => !backingUp.Contains(n));
+        ListDiscs(names);
+    }
+
+    // Adds a row for each of the discs that has none and belongs in the
+    // list: its backup is in ISO\, or it has none at all and isn't complete.
+    private void ListDiscs(IEnumerable<string> names)
+    {
         var unfinished = new List<RipJob>();
         foreach (var name in names)
         {
@@ -1050,6 +1122,8 @@ public partial class RipView : UserControl
 
             var hasBackup = DiscStore.BackupExists(DiscStore.IsoPath(_backupFolder, name));
             var record    = _records.FirstOrDefault(d => d.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (!hasBackup && (record is not { Complete: false } ||
+                               DiscStore.BackupExists(DiscStore.CompletedPath(_backupFolder, name)))) continue;
 
             var job = new RipJob(name, "", _backupFolder);
             if (record != null)
@@ -1065,6 +1139,33 @@ public partial class RipView : UserControl
 
         foreach (var job in unfinished)
             App.Forget(RunInfoJobAsync(job));
+    }
+
+    // ── Manage Files ─────────────────────────────────────────────────
+
+    // The discs under the folder that a job, the player, the title list or a
+    // running backup is using.
+    public HashSet<string> DiscsInUse(string backupFolder)
+    {
+        bool Here(string folder) => folder.Equals(backupFolder, StringComparison.OrdinalIgnoreCase);
+
+        var discs = Jobs.Where(j => (j.IsRunning || ReferenceEquals(j, _playerJob)) && Here(j.BackupFolder)).Select(j => j.Disc)
+            .Concat(Drives.Where(d => d.State == DriveState.BackingUp && Here(d.BackupFolder)).Select(d => d.BackupDisc))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (_selectedDisc != null && Here(_backupFolder)) discs.Add(_selectedDisc.Name);
+        return discs;
+    }
+
+    // These discs' backups were restored or deleted: their rows are made
+    // again from what is on disk now.
+    public void BackupsChanged(string backupFolder, IEnumerable<string> discs)
+    {
+        if (!backupFolder.Equals(_backupFolder, StringComparison.OrdinalIgnoreCase)) return;
+
+        var idle = discs.Except(DiscsInUse(backupFolder), StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var disc in idle)
+            if (FindJob(disc, backupFolder) is { } job) Jobs.Remove(job);
+        ListDiscs(idle);
     }
 
     // A backup of a disc that already has a row resets that row rather
@@ -1265,20 +1366,22 @@ public partial class RipView : UserControl
 
     private static string Count(int n, string noun) => n == 1 ? $"1 {noun}" : $"{n} {noun}s";
 
-    private sealed record DriveReading(string Letter, string Label, bool HasDisc);
+    // IsImage: a mounted ISO, not a disc in a real drive.
+    private sealed record DriveReading(string Letter, string Label, bool HasDisc, bool IsImage);
 
     private static DriveReading ReadDrive(DriveInfo drive)
     {
-        var letter = drive.Name.TrimEnd('\\');
+        var letter  = drive.Name.TrimEnd('\\');
+        var isImage = OpticalDrive.IsImage(letter);
         try
         {
-            if (!drive.IsReady) return new DriveReading(letter, "No disc", false);
+            if (!drive.IsReady) return new DriveReading(letter, "No disc", false, isImage);
             var label = string.IsNullOrEmpty(drive.VolumeLabel) ? "(no label)" : drive.VolumeLabel;
-            return new DriveReading(letter, label, true);
+            return new DriveReading(letter, label, true, isImage);
         }
         catch (IOException)
         {
-            return new DriveReading(letter, "No disc", false);
+            return new DriveReading(letter, "No disc", false, isImage);
         }
     }
 
@@ -3295,11 +3398,17 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
 {
     public string Letter { get; }
 
-    public OpticalDriveRow(string letter, string label, bool hasDisc)
+    // A mounted ISO. Ejecting it would only empty the drive Windows made for
+    // it, so that is left to Explorer, which takes the drive away too (Andy,
+    // 2026-12-30).
+    public bool IsImage { get; private set; }
+
+    public OpticalDriveRow(string letter, string label, bool hasDisc, bool isImage)
     {
         Letter   = letter;
         _label   = label;
         _hasDisc = hasDisc;
+        IsImage  = isImage;
     }
 
     private string _label;
@@ -3343,11 +3452,12 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
     // From a drive refresh. A finished or failed backup belongs to the
     // disc it was of: once that disc is out, the row is ready for the
     // next. A running backup is never touched.
-    public void Update(string label, bool hasDisc)
+    public void Update(string label, bool hasDisc, bool isImage)
     {
         bool discChanged = hasDisc != HasDisc || label != Label;
         Label   = label;
         HasDisc = hasDisc;
+        IsImage = isImage;
 
         if (discChanged && State is DriveState.Done or DriveState.Failed)
             State = DriveState.Idle;
@@ -3387,15 +3497,18 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
         _                    => "Backup",
     };
 
-    // Disabled only for a drive with no disc. A missing Backup folder
+    // Disabled only for a drive with no disc, or where it would eject a
+    // mounted ISO. A missing Backup folder
     // does not disable it: a disabled button raises no click, so all it
     // could offer is a tooltip, which is too quiet for that mistake.
-    public bool CanPress => State != DriveState.Idle || HasDisc;
+    public bool CanPress => State == DriveState.Done ? CanEject : State != DriveState.Idle || HasDisc;
+
+    public bool CanEject => State != DriveState.BackingUp && !IsImage;
 
     public string ButtonHint => State switch
     {
         DriveState.BackingUp => $"Backing up {BackupDisc}: {Progress:P0}. Click to cancel.",
-        DriveState.Done      => $"Eject {BackupDisc}.",
+        DriveState.Done      => IsImage ? "A mounted ISO. Eject it in Explorer." : $"Eject {BackupDisc}.",
         DriveState.Failed    => BackupLogged
                                     ? $"The backup of {BackupDisc} failed. Open its log folder."
                                     : $"The backup of {BackupDisc} failed. Show its output.",
@@ -3435,6 +3548,7 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
         OnPropertyChanged(nameof(State));
         OnPropertyChanged(nameof(ButtonText));
         OnPropertyChanged(nameof(CanPress));
+        OnPropertyChanged(nameof(CanEject));
         OnPropertyChanged(nameof(ButtonHint));
         OnPropertyChanged(nameof(RowBrush));
         OnPropertyChanged(nameof(HasRowBrush));
@@ -3446,15 +3560,35 @@ public sealed class OpticalDriveRow : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-// Ejects an optical drive's tray. .NET has no call for this, so it
-// goes to the drive directly: open the volume, then send it
-// IOCTL_STORAGE_EJECT_MEDIA.
+// Ejects an optical drive's tray, and tells a mounted ISO from a real
+// drive. .NET has no call for either, so both go to the drive directly:
+// open the volume, then send it IOCTL_STORAGE_EJECT_MEDIA or
+// IOCTL_STORAGE_QUERY_PROPERTY.
 internal static class OpticalDrive
 {
     private const uint GenericRead           = 0x80000000;
     private const uint FileShareReadWrite    = 0x00000003;
     private const uint OpenExisting          = 3;
     private const uint IoctlStorageEjectMedia = 0x002D4808;
+    private const uint IoctlStorageQueryProperty = 0x002D1400;
+
+    // STORAGE_BUS_TYPE: how Windows says the drive is attached.
+    private const int BusTypeVirtual           = 14;
+    private const int BusTypeFileBackedVirtual = 15;
+
+    // STORAGE_PROPERTY_QUERY; all zero asks for the device's descriptor.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyQuery { public int PropertyId, QueryType, Additional; }
+
+    // STORAGE_DEVICE_DESCRIPTOR, down to the bus type.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DeviceDescriptor
+    {
+        public int  Version, Size;
+        public byte DeviceType, DeviceTypeModifier, RemovableMedia, CommandQueueing;
+        public int  VendorIdOffset, ProductIdOffset, ProductRevisionOffset, SerialNumberOffset;
+        public int  BusType;
+    }
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateFile(
@@ -3465,6 +3599,24 @@ internal static class OpticalDrive
     private static extern bool DeviceIoControl(
         SafeFileHandle device, uint code, IntPtr inBuffer, uint inSize,
         IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle device, uint code, in PropertyQuery inBuffer, int inSize,
+        out DeviceDescriptor outBuffer, int outSize, out int returned, IntPtr overlapped);
+
+    // Whether the drive is a mounted ISO. A drive that doesn't answer is
+    // taken for a real one.
+    public static bool IsImage(string driveLetter)
+    {
+        using var handle = CreateFile(
+            $@"\\.\{driveLetter.TrimEnd('\\')}", 0, FileShareReadWrite,
+            IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+        return !handle.IsInvalid &&
+               DeviceIoControl(handle, IoctlStorageQueryProperty, new PropertyQuery(), Marshal.SizeOf<PropertyQuery>(),
+                   out var device, Marshal.SizeOf<DeviceDescriptor>(), out _, IntPtr.Zero) &&
+               device.BusType is BusTypeVirtual or BusTypeFileBackedVirtual;
+    }
 
     // Throws Win32Exception with Windows' own message on failure.
     public static void Eject(string driveLetter)

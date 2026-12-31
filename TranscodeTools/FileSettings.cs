@@ -239,12 +239,16 @@ internal static class FileSettings
         // locks its OutputFormat).
         if (video != null && !video.HasDoVi)
         {
-            video.OutputFormat = record.OutputFormat;   // OutputFormat first: it resets BitDepth
+            // OutputFormat first: it resets BitDepth. Always Convert to HEVC
+            // keeps the row on HEVC whatever was saved (Andy, 2026-12-30).
+            if (video.CanChooseOutputFormat && video.OutputFormatOptions.Contains(record.OutputFormat))
+                video.OutputFormat = record.OutputFormat;
             // A record saved for the other vendor names a preset this one
             // doesn't have; the default stays.
             if (video.PresetOptions.Contains(record.Preset))
                 video.Preset = record.Preset;
-            if (record.BitDepth.Length > 0 && video.CanChooseBitDepth)
+            // A bit depth saved for the other format isn't this one's.
+            if (record.BitDepth.Length > 0 && record.OutputFormat == video.OutputFormat && video.CanChooseBitDepth)
                 video.BitDepth = record.BitDepth;
         }
 

@@ -37,12 +37,13 @@ public partial class UserPreferences : Window
         string FFprobe_Path,
         string MKVMerge_Path,
         string MakeMKV_Path,
+        bool   AutoBackup,
+        bool   EjectAfterBackup,
         List<string> RipHiddenExtraTypes,
         List<LookupSourceSetting> LookupSources,
         List<MultiSeasonShow> MultiSeasonShows,
         int    RipDiscsAtOnce,
         string MKVMerge_Options,
-        string RoboCopy_Defaults,
         bool   AlwaysConvertToHevc,
         string GpuVendor,
         string DefaultPreset,
@@ -80,12 +81,13 @@ public partial class UserPreferences : Window
             s.FFprobe_Path,
             s.MKVMerge_Path,
             s.MakeMKV_Path,
+            s.AutoBackup,
+            s.EjectAfterBackup,
             s.RipHiddenExtraTypes.ToList(),
             s.LookupSources.Select(x => x.Copy()).ToList(),
             s.MultiSeasonShows.Select(x => x.Copy()).ToList(),
             s.RipDiscsAtOnce,
             s.MKVMerge_Options,
-            s.RoboCopy_Defaults,
             s.AlwaysConvertToHevc,
             s.GpuVendor,
             s.DefaultPreset,
@@ -134,6 +136,8 @@ public partial class UserPreferences : Window
         TbxMakeMKV.Text        = s.MakeMKV_Path;
 
         // Rip tab
+        ChkAutoBackup.IsChecked       = s.AutoBackup;
+        ChkEjectAfterBackup.IsChecked = s.EjectAfterBackup;
         ExtraTypesPanel.Children.Clear();
         foreach (var type in TitleType.Extras)
         {
@@ -184,8 +188,7 @@ public partial class UserPreferences : Window
         ChkAlwaysConvertToHevc.IsChecked = s.AlwaysConvertToHevc;
 
         // Remux tab
-        TbxMKVMergeOptions.Text  = s.MKVMerge_Options;
-        TbxRoboCopyDefaults.Text = s.RoboCopy_Defaults;
+        TbxMKVMergeOptions.Text = s.MKVMerge_Options;
 
         // File Names tab
         ChkTitleCase.IsChecked              = s.TitleCaseEnabled;
@@ -226,6 +229,8 @@ public partial class UserPreferences : Window
         s.MakeMKV_Path      = TbxMakeMKV.Text;
 
         // Rip
+        s.AutoBackup       = ChkAutoBackup.IsChecked == true;
+        s.EjectAfterBackup = ChkEjectAfterBackup.IsChecked == true;
         s.RipHiddenExtraTypes = ExtraTypesPanel.Children.OfType<CheckBox>()
             .Where(c => c.IsChecked != true)
             .Select(c => (string)c.Tag)
@@ -252,8 +257,7 @@ public partial class UserPreferences : Window
         s.AlwaysConvertToHevc   = ChkAlwaysConvertToHevc.IsChecked == true;
 
         // Remux
-        s.MKVMerge_Options  = TbxMKVMergeOptions.Text;
-        s.RoboCopy_Defaults = TbxRoboCopyDefaults.Text;
+        s.MKVMerge_Options = TbxMKVMergeOptions.Text;
 
         // File Names
         s.TitleCaseEnabled        = ChkTitleCase.IsChecked == true;
@@ -301,12 +305,13 @@ public partial class UserPreferences : Window
         s.FFprobe_Path            = _snapshot.FFprobe_Path;
         s.MKVMerge_Path           = _snapshot.MKVMerge_Path;
         s.MakeMKV_Path            = _snapshot.MakeMKV_Path;
+        s.AutoBackup              = _snapshot.AutoBackup;
+        s.EjectAfterBackup        = _snapshot.EjectAfterBackup;
         s.RipHiddenExtraTypes     = _snapshot.RipHiddenExtraTypes.ToList();
         s.LookupSources           = _snapshot.LookupSources.Select(x => x.Copy()).ToList();
         s.MultiSeasonShows        = _snapshot.MultiSeasonShows.Select(x => x.Copy()).ToList();
         s.RipDiscsAtOnce          = _snapshot.RipDiscsAtOnce;
         s.MKVMerge_Options        = _snapshot.MKVMerge_Options;
-        s.RoboCopy_Defaults       = _snapshot.RoboCopy_Defaults;
         s.AlwaysConvertToHevc     = _snapshot.AlwaysConvertToHevc;
         s.GpuVendor               = _snapshot.GpuVendor;
         s.DefaultPreset           = _snapshot.DefaultPreset;

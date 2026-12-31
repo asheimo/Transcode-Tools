@@ -8,8 +8,8 @@
 // them and drops the oldest past its limit; the log file keeps them all.
 //
 // Unlike a disc's output it has a progress line: the last line, which
-// each update replaces (ffmpeg's frame=, mkvmerge's Progress:,
-// robocopy's percentage, and the verbose-logging ticker).
+// each update replaces (ffmpeg's frame=, mkvmerge's and a copy's
+// Progress:, and the verbose-logging ticker).
 // ============================================================
 
 using System.Text;

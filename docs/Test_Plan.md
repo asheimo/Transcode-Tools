@@ -170,7 +170,7 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | V-T1 | Cancel, then finish a DVD | PASSED on rerun | 2026-12-15 |
 | V-T2 | A Blu-ray and a DVD at once | PASSED | 2026-12-15 |
 | V-T3 | MakeMKV refuses the connection | PASSED | 2026-12-15 |
-| W-T1 | The next Blu-ray rip | PENDING | |
+| W-T1 | The next Blu-ray rip | PASSED | 2026-12-29 |
 | X-T1 | Rename a disc whose label is used | PASSED | 2026-12-15 |
 | X-T2 | A name being backed up | PASSED | 2026-12-15 |
 | Y-T1 | The published app plays discs | PASSED on rerun | 2026-12-15 |
@@ -198,8 +198,8 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AE-T4 | Play first, then a Blu-ray | PASSED | 2026-12-15 |
 | AF-T1 | Title case rules | PASSED | 2026-12-16 |
 | AF-T2 | Subtitle order | PASSED | 2026-12-16 |
-| AF-T3 | Always Convert to HEVC | PASSED | 2026-12-16 |
-| AF-T4 | Publishing the wiki | PENDING | |
+| AF-T3 | Always Convert to HEVC | PASSED, replaced by BP-T1 and BP-T2 | 2026-12-16 |
+| AF-T4 | Publishing the wiki | PASSED | 2026-12-17 |
 | AF-T5 | Burning: text greyed out, deinterlacing | PASSED | 2026-12-16 |
 | AF-T6 | Resolution label by width | PASSED | 2026-12-16 |
 | AF-T7 | Files in a show's own folder | PASSED | 2026-12-16 |
@@ -246,8 +246,8 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AN-T6 | A held pick is skipped like every other pick | PASSED | 2026-12-20 |
 | AO-T1 | A popped-out picture comes back by itself | PASSED | 2026-12-22 |
 | AO-T2 | The disc stays where it was | PASSED | 2026-12-22 |
-| AO-T3 | Leaving Remux closes the Play window | PENDING | |
-| AO-T4 | Both players as before | PENDING | |
+| AO-T3 | Leaving Remux closes the Play window | PASSED | 2026-12-30 |
+| AO-T4 | Both players as before | PASSED | 2026-12-30 |
 | AO-T5 | A picture left in VLC's window is shown again | PENDING | |
 | AP-T1 | 101 Dalmatians' first bonus feature is picked | PASSED | 2026-12-22 |
 | AP-T2 | 101 Dalmatians' start-up after the language pick | PASSED | 2026-12-22 |
@@ -260,8 +260,8 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AR-T3 | Other held picks as before | PASSED | 2026-12-22 |
 | AS-T1 | TOY_STORY_5_DISC2 loads | PASSED | 2026-12-22 |
 | AS-T2 | Other DVDs as before | PASSED | 2026-12-23 |
-| AT-T1 | Blues Brothers UHD's main title is -2160p | PENDING | |
-| AT-T2 | Blues Brothers DOM beside it | PENDING | |
+| AT-T1 | Blues Brothers UHD's main title is -2160p | PASSED | 2026-12-29 |
+| AT-T2 | Blues Brothers DOM beside it | PASSED | 2026-12-29 |
 | AT-T3 | A main title already there is asked about | PASSED | 2026-12-23 |
 | AT-T4 | A TV disc as before | PASSED | 2026-12-23 |
 | AU-T1 | Rip Disc straight after Load Disc | PASSED | 2026-12-23 |
@@ -272,14 +272,14 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | AW-T1 | Closing the app during an info run | PASSED | 2026-12-23 |
 | AW-T2 | An info run leaves no java.exe | PASSED | 2026-12-23 |
 | AW-T3 | A held Blu-ray log doesn't stop the player | PASSED | 2026-12-23 |
-| AW-T4 | Subtitle Edit stays open | PENDING | |
+| AW-T4 | Subtitle Edit stays open | PASSED | 2026-12-30 |
 | AW-T5 | A rip as before | PASSED | 2026-12-23 |
 | AX-T1 | Weird Al's title 3 listed as 3.1 and 3.2 | PASSED | 2026-12-23 |
 | AX-T2 | Each menu button picks its own part | PASSED | 2026-12-23 |
 | AX-T3 | Both parts rip | PASSED | 2026-12-23 |
 | AX-T4 | Another DVD as before | PASSED | 2026-12-23 |
 | AY-T1 | Looney Tunes discs' info completes | PASSED | 2026-12-23 |
-| AY-T2 | A cartoon picks and rips as before | PENDING | |
+| AY-T2 | A cartoon picks and rips as before | PASSED | 2026-12-27 |
 | BF-T1 | Chuck Jones, joined and run | PASSED | 2026-12-28 |
 | BF-T2 | Deleting settings, and Separate | PASSED | 2026-12-28 |
 | BF-T3 | Shift, Rename, and a name in use | PASSED | 2026-12-28 |
@@ -311,6 +311,22 @@ LOGICAL_VOLUME_ID, SPYxFAMILY_P1_D1, STAR TREK PICARD S1 D1, 1776,
 | BL-T5 | A burn into 10-bit H.264 | PASSED | 2026-12-29 |
 | BL-T6 | The run lists only the tracks it uses | PENDING | |
 | BL-T7 | The preset list goes by the GPU vendor | PASSED | 2026-12-29 |
+| BM-T1 | The two settings, and extras in two columns | PASSED | 2026-12-30 |
+| BM-T2 | A disc already in waits, one put in starts | PASSED | 2026-12-30 |
+| BM-T3 | Cancel leaves the disc alone | PASSED | 2026-12-30 |
+| BM-T4 | Two discs that each need a box | PASSED | 2026-12-30 |
+| BM-T5 | Leaving Rip mode | PASSED | 2026-12-30 |
+| BM-T6 | Eject by right-click | PASSED | 2026-12-30 |
+| BM-T7 | A mounted ISO is left alone | PASSED | 2026-12-30 |
+| BM-T8 | A disc put in before a Backup Directory is chosen | PASSED on rerun | 2026-12-30 |
+| BM-T9 | No Eject for a mounted ISO | PASSED | 2026-12-30 |
+| BO-T1 | View Command: Transcode | PASSED | 2026-12-30 |
+| BO-T2 | View Command: Remux | PASSED | 2026-12-30 |
+| BO-T3 | View Command: settings that can't be used | PASSED | 2026-12-30 |
+| BP-T1 | Always Convert to HEVC on: the format is locked | PASSED | 2026-12-30 |
+| BP-T2 | Always Convert to HEVC off: the row decides | PASSED | 2026-12-30 |
+| BQ-T1 | A Remux file with nothing saved is copied | PASSED | 2026-12-30 |
+| BQ-T2 | Cancel stops a copy | PASSED on rerun | 2026-12-30 |
 
 ## Group A — Error handling (code review 2026-11-27: items 3, 6, 11, 12, 13)
 
@@ -2192,7 +2208,7 @@ extensive testing and adjust the range later if needed.
   of its own.
 - **Steps:** Rip a Blu-ray as usual. Claude checks rip.log's ratios. Expect: no title rejected for its
   size.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-29 by the logs: no Blu-ray title rejected for its size (Andy)
 
 ## Group X — Renaming a disc at Backup (plan item 8, Andy 2026-12-15)
 
@@ -2440,13 +2456,13 @@ Test files: F:\rips\af_test (Input) and F:\rips\af_out, af_out2 (Outputs), remov
   Always Convert to HEVC, OK. Transcode, Input F:\rips\af_test, Output F:\rips\af_out2. Run Transcode, tick
   Isaac Asimov, Start. Expect: a robocopy command. Tick the setting again, run The Return of the King.
   Expect: an ffmpeg command.
-- **Result:** PASSED 2026-12-16
+- **Result:** PASSED 2026-12-16. The setting no longer copies files (Andy, 2026-12-30); BP-T1 and BP-T2 replace this test.
 
 ### AF-T4 — Publishing the wiki
 - **Description:** `tools\publish_wiki.bat` puts the repo's pages on the wiki.
 - **Steps:** At the release: run it, check the list of changes, press Y. Expect: Help, User Guide opens the new
   pages, and their links work. Preferences, Rip, a source's More information opens the Lookup Keys page.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-17: the pages went to the wiki with 2.0.0 (Andy, 2026-12-29)
 
 ### AF-T5 — Burning: text greyed out, deinterlacing
 - **Description:** a text subtitle can't be burned; an interlaced source is deinterlaced when one is.
@@ -2970,14 +2986,14 @@ leaving Remux closes the Play window, as leaving Rip already stops the Rip playe
 - **Description:** each mode runs on its own (Andy, 2026-12-22).
 - **Steps:** In Remux, select a file and press Play; let it play. Switch to Rip. Expect: the Play window closes. Switch back to
   Remux and Play the same file. Expect: it opens and plays. Then Play again, switch to Transcode. Expect: the Play window closes.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-30
 
 ### AO-T4 — Both players as before
 - **Description:** the Rip player watches for VLC's own window while it runs; nothing else should change.
 - **Steps:** In Remux, Play a file: seek, change audio and subtitle tracks, change the volume, close with Esc. Expect: as before.
   In Rip, Load Disc on a Blu-ray (BLUES_BROTHERS_DOM) and a DVD; pick a title on each; Stop. Expect: picks as before; any
   "VLC opened its own video window" line is followed by a restart, as in AO-T1. Close the app with a disc loaded. Expect: it closes as before (I-T1).
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-30
 
 ## Group AP — A playlist that plays a checked clip title (Andy 2026-12-22)
 
@@ -3136,7 +3152,7 @@ backlog item left open: a failed final move still deletes the finished rip (Rip 
   BLUESBROTHERS_UPK1 again (so its info run keeps the video sizes), name as before and Rip Disc. Expect: rip.log has "title
   29: video 3840x2160, 2160p" and the main title is "The Blues Brothers (1980) {tmdb-525}-2160p.mkv"; the edition likewise
   ends "-2160p"; the featurettes have no label.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-29 by the files: the main title and the edition end "-2160p", the featurettes have no label (Andy)
 
 ### AT-T2 — Blues Brothers DOM beside it
 - **Description:** the second disc of the same movie.
@@ -3144,7 +3160,7 @@ backlog item left open: a failed final move still deletes the finished rip (Rip 
   there); its main title and edition end "-1080p" beside the 2160p ones; for each featurette rip.log says "kept the 1080p copy
   already at ..." or "this 1080p rip replaces the 2160p copy at ...", by the 4K disc's featurettes' size; the trailer, only on
   this disc, is moved in. The row completes. In Plex, the movie shows two versions.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-29 by the files and rip.log: both "-1080p" files beside the 2160p ones, one copy of each featurette, the trailer moved in (Andy)
 
 ### AT-T3 — A main title already there is asked about
 - **Description:** the question stays for everything but extras.
@@ -3252,7 +3268,7 @@ Setup, done 2026-12-23: MARVEL_STUDIOS_THUNDERBOLTS_HD.iso moved from Completed\
 ### AW-T4 — Subtitle Edit stays open
 - **Description:** a program the user works in is not ended with the app.
 - **Steps:** Remux: select a file, Open in SubtitleEdit, then close the app. Expect: Subtitle Edit stays open.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-30
 
 ### AW-T5 — A rip as before
 - **Description:** the ripping connection still works with its clean-up, and the "already exists" question still replaces the
@@ -3399,7 +3415,7 @@ moved into the shared `AltKeys`, so it is tested again here.
 - **Description:** Alt+A can't reopen a finished disc.
 - **Steps:** With a complete disc loaded (the button reads Edit), hold Alt, then press A. Expect: no boxes; nothing happens; Edit still
   works with the mouse.
-- **Result:** PENDING
+- **Result:** PASSED 2026-12-30
 
 ## Group BB — The disc list from the keyboard (Andy 2026-12-27)
 
@@ -3744,6 +3760,138 @@ stayed in Ripping\ and Rip Disc again only moved them).
   p1 to p7. Select News (saved for NVIDIA). Expect: red, and under the video table "Saved for NVIDIA, GPU Vendor is now set to Intel". Preferences, back to NVIDIA, OK. Expect: the
   warning gone. Select the first file again. Expect: p5, and None and p1 to p7 only.
 - **Result:** PASSED 2026-12-29
+
+## Group BM — Automatic backup and eject (Andy 2026-12-30)
+
+Open_Items 5 and 6. A disc put in starts by itself; one already in the drive on opening the app or switching to Rip waits for the button. Run first on a
+copy of the app under Wine with stand-in drives and a stand-in for MakeMKV: the waiting, the one box at a time, Cancel and the mode switch. Ejecting and
+mounted ISOs can only be tested on Reliant. Backup Directory for the group: `F:\rips\auto_test`.
+
+### BM-T1 — The two settings, and extras in two columns
+- **Description:** both settings are off by default and at the top of the Rip tab (Andy, 2026-12-30).
+- **Steps:** Preferences, Rip. Expect: "Start backups automatically when a disc is inserted" and "Eject the disc when its backup completes" at the top, both
+  unticked; the extras types in two columns under them. Tick both, OK, open Preferences again. Expect: both still ticked.
+- **Result:** PASSED 2026-12-30
+
+### BM-T2 — A disc already in waits, one put in starts
+- **Description:** only a disc already in the drive when the app opens waits for the button (Andy, 2026-12-30). The first build waited for a first Backup click
+  even for a disc put in afterwards; changed the same day, when Andy ejected a disc, put it back and nothing started.
+- **Steps:** Both settings on. Close the app, put disc 1 in, start the app in Rip mode and choose F:\rips\auto_test as the Backup Directory. Expect: nothing starts.
+  Take the disc out and put it back. Expect: its backup starts by itself, and it ejects when it finishes. Put disc 2 in. Expect: the same.
+- **Result:** PASSED 2026-12-30
+
+### BM-T3 — Cancel leaves the disc alone
+- **Description:** each disc gets one automatic try, and a cancelled backup doesn't eject.
+- **Steps:** After BM-T2, put disc 3 in. When its backup starts, Cancel. Expect: the disc stays in and nothing starts again. Take it out and put it back. Expect: its
+  backup starts. Cancel.
+- **Result:** PASSED 2026-12-30
+
+### BM-T4 — Two discs that each need a box
+- **Description:** the second drive's box waits for the first one's answer (Andy, 2026-12-30).
+- **Steps:** After BM-T3, put disc 1 in one drive and disc 2 in the other. Expect: one "already exists" box. Cancel. Expect: then the other disc's box. Cancel.
+  Expect: both discs stay in and nothing starts.
+- **Result:** PASSED 2026-12-30
+
+### BM-T5 — Leaving Rip mode
+- **Description:** a mode switch never starts a backup for a disc already in; one put in after it starts (Andy, 2026-12-30).
+- **Steps:** After BM-T4, with both discs still in, switch to Remux and back to Rip. Expect: no box, nothing starts. Take a disc out and put it back. Expect: its
+  "already exists" box. Cancel.
+- **Result:** PASSED 2026-12-30
+
+### BM-T6 — Eject by right-click
+- **Description:** Eject on a drive's right-click menu (Andy, 2026-12-30).
+- **Steps:** Right-click a drive with a disc in it, Eject. Expect: the tray opens. Put disc 3 in, click Backup, right-click the drive. Expect: Eject is greyed out. Cancel the
+  backup, right-click, Eject. Expect: the tray opens.
+- **Result:** PASSED 2026-12-30
+
+### BM-T7 — A mounted ISO is left alone
+- **Description:** Windows shows a mounted ISO as an optical drive; it isn't a disc put in.
+- **Steps:** In Rip mode with the Backup Directory chosen, double-click an ISO in Explorer. Expect: it shows as a drive and no backup or box starts for it. Eject the
+  mounted ISO in Explorer.
+- **Result:** PASSED 2026-12-30
+
+### BM-T8 — A disc put in before a Backup Directory is chosen
+- **Description:** only a disc already in when the app opens or Rip is switched to is left alone (Andy, 2026-12-30).
+- **Steps:** Open the app with the drives empty and put a disc in. Expect: a box asks for a Backup Directory. OK, choose F:\rips\auto_test. Expect: the backup starts by itself,
+  or its "already exists" box comes up.
+- **Result:** FAILED 2026-12-30: nothing started. A disc put in with no Backup Directory chosen was ignored.
+- **Remediation:** the box asks for one, and the disc waits and starts once it is chosen.
+- **Rerun result:** PASSED 2026-12-30
+
+### BM-T9 — No Eject for a mounted ISO
+- **Description:** ejecting one from the app left an empty drive behind until it was ejected in Explorer (Andy, 2026-12-30, during BM-T7), so the app doesn't offer it.
+- **Steps:** Double-click an ISO in Explorer. In Rip, right-click its drive. Expect: Eject is greyed out. Right-click a real drive. Expect: Eject can be clicked. Eject the ISO in
+  Explorer. Expect: its drive leaves the app's list.
+- **Result:** PASSED 2026-12-30
+
+## Group BO — View Command: saved and on screen (Andy 2026-12-30)
+
+Open_Items 12. Replaces H-T6's "differ" warning. Run first on a copy of the app under Wine with stand-ins for ffprobe and mkvmerge: each case below came
+out as written. Joined and split titles weren't run there.
+
+### BO-T1 — View Command: Transcode
+- **Description:** the saved command uses the file's own quality flags; only what was changed on screen is highlighted.
+- **Steps:** Transcode, choose Input and Output. Select a file with two audio tracks and nothing saved, View Command. Expect: "Current settings - Not Saved", Not
+  Saved in red. Close it, Save Transcode Settings, View Command. Expect: "Saved settings" and one command. In Preferences, Encode, change the quality flags'
+  `-cq` number, OK. Select another file, then this one again. Expect: the amber line under the video table. View Command. Expect: one command, with the old number.
+  Untick an audio track, View Command. Expect: Saved settings above Current settings - Not Saved, both with the old number, and only the audio track's
+  parts highlighted. Put the number in Preferences back.
+- **Result:** PASSED 2026-12-30
+
+### BO-T2 — View Command: Remux
+- **Description:** the button works for every file. A file with nothing saved and nothing changed is copied, so there is no command to show.
+- **Steps:** Remux, choose Input and Output. Select a file with nothing saved, View Command. Expect: "No saved settings. A run copies this file as it is." Tick
+  its tracks, View Command. Expect: Current settings - Not Saved. Save Remux Settings, View Command. Expect: Saved settings. Tick or untick a
+  subtitle, View Command. Expect: both commands, with the subtitle's parts highlighted. Copy to Clipboard on each and paste. Expect: each gives its own command.
+- **Result:** PASSED 2026-12-30
+
+### BO-T3 — View Command: settings that can't be used
+- **Description:** a run refuses a red file's saved settings, so the reason is shown with the on-screen command.
+- **Steps:** Transcode, with a file that has saved settings. Preferences, Encode: set GPU Vendor to Intel, OK. Expect: the file is red. Select it, View Command. Expect:
+  "The saved settings can't be used", that they were saved for NVIDIA, then Current settings - Not Saved. Set GPU Vendor back to NVIDIA. Expect: green again.
+  Open the File menu. Expect: no Manage Files.
+- **Result:** PASSED 2026-12-30
+
+## Group BP — Always Convert to HEVC locks the format (Andy 2026-12-30)
+
+The setting was meant to force HEVC and lock Output Format. It did neither: it only decided whether files with nothing saved were copied. Transcode never copies a
+whole file now. Run first on a copy of the app under Wine with a stand-in for ffmpeg: the lock, the tooltip, both states and the run's commands came out as
+written. No real encode was made there, and Dolby Vision was a made-up probe.
+
+### BP-T1 — Always Convert to HEVC on: the format is locked
+- **Description:** every file is HEVC, whatever was saved for it.
+- **Steps:** Preferences, Encode: Always Convert to HEVC ticked. Transcode, select a file. Expect: Output Format on hevc (default), greyed out, with a question mark
+  beside it. Hover over either. Expect: a tip saying the setting is on and where to turn it off. Select a Dolby Vision file. Expect: copy (DoVi), greyed out, and a
+  tip about Dolby Vision.
+- **Result:** PASSED 2026-12-30
+
+### BP-T2 — Always Convert to HEVC off: the row decides
+- **Description:** the format saved with the file is used, a file with nothing saved is still transcoded, and turning the setting on overrides H.264 without losing it.
+- **Steps:** Select a file, then untick Always Convert to HEVC in Preferences, OK. Expect: Output Format offers only hevc (default) and h.264, and the question mark is gone. Choose h.264, Save.
+  File, Run Transcode: tick that file and one with nothing saved, with Test Mode off, Start. Expect: an ffmpeg command for each, h264_nvenc for the first and
+  hevc_nvenc for the second, and no robocopy. Cancel once the second starts. Tick the setting again and select the first file. Expect: hevc (default), locked, and
+  hevc_nvenc in View Command. Untick it. Expect: h.264 is back. Put the setting back as you want it.
+- **Result:** PASSED 2026-12-30
+
+## Group BQ — The app copies files itself (Andy 2026-12-30)
+
+Open_Items 13. Run first on a copy of the app under Wine: a 1.5 GB copy matched byte for byte and kept its date, Cancel left nothing behind, and a full disk failed
+the file without touching the one already in Output. Folders: Input `F:\rips\copy_test\Input` (a copy of Space Buddies), Output `F:\rips\copy_test\Output`.
+
+### BQ-T1 — A Remux file with nothing saved is copied
+- **Description:** the copy shows progress and lands in Output with the source's date and size.
+- **Steps:** Preferences, Remux. Expect: only MKVMerge Options. Remux with the group's folders, save nothing. File, Run Remux, tick Space Buddies, Start. Expect: a
+  "Copying:" line, Progress climbing to 100%, then "Copied" and the size, for each file; no robocopy. The folder turns green and moves to Completed. Play the
+  copied movie. Expect: it plays. Claude checks the copies against the originals.
+- **Result:** PASSED 2026-12-30. All four copies matched byte for byte and kept their dates.
+
+### BQ-T2 — Cancel stops a copy
+- **Description:** Cancel works during a copy and leaves no partial file.
+- **Steps:** The group's folders, with Cancel Test (2001) in Input: an 80 GB dummy file, since Reliant copies 4 GB in two seconds. File, Run Remux, tick Cancel Test, Start,
+  and Cancel while Progress is climbing. Expect: "Job cancelled." within a second or so, and no Cancel Test or Processing folder in Output. Refresh, tick it, Start.
+  Expect: it copies to 100%.
+- **Result:** PASSED on rerun 2026-12-30. The first run stopped Visual Studio's debugger at the cancel's exception (handled, not a crash); the copy now stops without
+  one. The last step, copying it in full afterwards, wasn't run; BQ-T1 covers a full copy.
 
 ## Before this document
 

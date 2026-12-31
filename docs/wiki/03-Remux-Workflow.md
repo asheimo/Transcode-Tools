@@ -133,11 +133,10 @@ Sometimes it's hard to tell from the table alone whether a track is what you thi
 
 ## 3.8 Saving Settings
 
-Once you've got the file the way you want it, click **Save Remux Settings**. Three things happen:
+Once you've got the file the way you want it, click **Save Remux Settings**. Two things happen:
 
 1. A `Remux\` folder is created in your input directory (if it doesn't already exist), with a subfolder for the movie and a settings file inside it holding your choices.
 2. The file's title in the right pane gets a **green** background.
-3. **View Command** becomes available for the file.
 
 You don't have to save settings for every file. Files without saved settings will still be **copied through** to the output during a run — they just don't get any track changes. So the typical pattern is: save settings for the few files that need cleanup, leave the rest alone.
 
@@ -147,13 +146,17 @@ The app does a few things to help you spot when something doesn't match expectat
 
 - **Green file titles** — file has saved settings.
 - **Red file titles** — the saved settings can't be used. Point at the file to see why, then save them again.
-- **Amber warning** in the View Command window — your current UI selections differ from what's in the saved settings file. This shows up when you load a file that already has saved settings, then change something in the UI without re-saving. It's a "did you mean to do that?" reminder.
 
 These mostly come into play when you re-open old work, not when you're saving fresh. Don't worry about them on first pass.
 
 ### View Command
 
-The **View Command** button, next to Save, shows you the mkvmerge command for the file. It needs an Output Directory, and the file must have saved settings. Useful for double-checking your work before committing, or for debugging if a run produces unexpected output. It always shows the command for the choices on the screen, even if you've changed them since saving.
+The **View Command** button, next to Save, shows you the mkvmerge command for the file. It needs an Output Directory. Useful for double-checking your work before committing, or for debugging if a run produces unexpected output.
+
+- **Saved settings** — what a run will use.
+- **Current settings - Not Saved** — what's on the screen. A run won't use it until you save.
+
+If you've changed something since saving, you see both, with the differences highlighted. A file with nothing saved and nothing changed has no command, because a run copies it as it is.
 
 ## 3.9 Running the Remux
 

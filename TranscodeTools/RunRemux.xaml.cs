@@ -8,9 +8,8 @@
 //     from the input directory
 //   - Process checked items when Start is clicked:
 //       * Files with a settings record → run the command built from it
-//       * Files without one → Remux copies them (robocopy); Transcode
-//         runs from defaults, or copies them when Always Convert to
-//         HEVC is off
+//       * Files without one → Remux copies them (FileCopy); Transcode
+//         runs from defaults
 //     Each file is written to <Output>\Processing\ and moved into
 //     place only when it finishes cleanly; output files that already
 //     exist are asked about once, at Start
@@ -47,6 +46,7 @@ public partial class RunRemux : Window
     // ── Processing state ─────────────────────────────────────────────
     private Process?         _currentProcess;
     private bool             _cancelRequested;
+    private CancellationTokenSource _copyCancel = new();   // the run's; stops a copy
     private bool             _isRunning;
 
     // What the OUTPUT box shows (RunOutput). Any thread may add to it.
@@ -952,6 +952,8 @@ public partial class RunRemux : Window
         // Switch to running state
         _isRunning          = true;
         _cancelRequested    = false;
+        _copyCancel.Dispose();
+        _copyCancel         = new CancellationTokenSource();
         _processingComplete = false;
         StartBtn.IsEnabled      = false;
         CancelCloseBtn.Content  = "Cancel";
@@ -1434,11 +1436,12 @@ public partial class RunRemux : Window
             // StartBtn_Click will re-enable it as "Close" once the move
             // worker has drained the queue.
             _cancelRequested         = true;
+            _copyCancel.Cancel();
             CancelCloseBtn.Content   = "Please wait\u2026";
             CancelCloseBtn.IsEnabled = false;
             // Only this run's own process (and anything it started) is
             // killed. Killing by name also stopped every other mkvmerge,
-            // ffmpeg or robocopy on the PC, Rip mode's chapter check included.
+            // or ffmpeg on the PC, Rip mode's chapter check included.
             try
             {
                 _currentProcess?.Kill(entireProcessTree: true);
@@ -1456,11 +1459,9 @@ public partial class RunRemux : Window
 
     // ── Process a single file ─────────────────────────────────────────
     // A file with a settings record runs the command built from it. With
-    // no record, Remux copies the file as it is (robocopy), or joins or splits
-    // a title with every track kept; Transcode runs
-    // a command built from defaults (not saved), or copies the file too
-    // when Always Convert to HEVC is off. A Test Mode file is always
-    // encoded, since that is what it was ticked for.
+    // no record, Remux copies the file as it is (FileCopy), or joins or splits
+    // a title with every track kept; Transcode runs a command built from
+    // defaults (not saved).
     //
     // Every file is written to <Output>\Processing\<folder>\ and moved to
     // <Output>\<folder>\ only when it finishes cleanly, so a cancelled or
@@ -1519,10 +1520,11 @@ public partial class RunRemux : Window
             logWriter?.WriteLine(message);
         }
 
-        // Shows the command as it runs, then where the file will end up.
-        void LogCommand(string command)
+        // Says what is done with the file, such as the command run, then
+        // where it will end up.
+        void LogStart(string what)
         {
-            LogLine($"Command: {command}");
+            LogLine(what);
             LogLine($"Output:  {(file.IsSplit ? Path.GetDirectoryName(finalPath) : finalPath)}");
             LogLine("");
         }
@@ -1547,14 +1549,13 @@ public partial class RunRemux : Window
                 joinOptions = options;
             }
 
-            var encodeFromDefaults = _isTranscodeMode && (settings.AlwaysConvertToHevc || _testMode);
-            if (File.Exists(settingsFile) || encodeFromDefaults || file.IsJoined || file.IsSplit)
+            if (_isTranscodeMode || File.Exists(settingsFile) || file.IsJoined || file.IsSplit)
             {
                 if (await BuildCommandAsync(file, settingsFile, inputFiles, stagePath, joinOptions,
                                             ffmpegVerboseLogging, mkvMergeVerbose, LogLine) is not { } run)
                     return;
 
-                LogCommand(run.Command);
+                LogStart($"Command: {run.Command}");
                 if (_isTranscodeMode)
                     await LogTranscodeSummaryAsync(run.Command, run.BitDepth, logWriter);
 
@@ -1578,20 +1579,8 @@ public partial class RunRemux : Window
             }
             else
             {
-                // No settings record — robocopy into the staging folder.
-                var sourceFolder = Path.Combine(_inputDirectory, file.FolderName);
-                var stageFolder  = Path.GetDirectoryName(stagePath)!;
-                var robocopyArgs = $"\"{sourceFolder}\" \"{stageFolder}\" \"{file.FileName}\" " +
-                                   AppSettings.Instance.RoboCopy_Defaults;
-
-                LogCommand($"robocopy {robocopyArgs}");
-
-                var (exitCode, _) = await RunProcessAsync("robocopy", robocopyArgs, logWriter: logWriter,
-                                   verboseLogging: false);
-                // Robocopy uses a bitmask exit code — values 0–7 are all success
-                // (bits indicate files copied/skipped/extras, not errors).
-                // Exit code 8 or higher signals at least one failure.
-                succeeded = exitCode is >= 0 and <= 7;
+                // Remux, no settings record.
+                succeeded = await CopyFileAsync(inputFiles[0], stagePath, LogStart, LogLine);
             }
 
             if (succeeded && file.IsSplit)
@@ -2168,6 +2157,27 @@ public partial class RunRemux : Window
         return command.Substring(start + 1, end - start - 1);
     }
 
+    // ── Copy a file as it is ──────────────────────────────────────────
+    // Returns false when it failed, logged, or was cancelled. The caller
+    // deletes what was written.
+    private async Task<bool> CopyFileAsync(string source, string stagePath, Action<string> logStart, Action<string> log)
+    {
+        logStart($"Copying: {source} (no saved settings)");
+        try
+        {
+            var bytes = await FileCopy.CopyAsync(source, stagePath,
+                percent => _output.SetProgress($"Progress: {percent}%"), _copyCancel.Token);
+            if (bytes is not { } copied) return false;   // the run says it was cancelled
+            log($"Copied {ManagedFiles.SizeText(copied)}.");
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"  Not copied: {ex.Message}");
+            return false;
+        }
+    }
+
     // ── Run an external process and stream output to the log ──────────
     // Uses async/await so the UI stays responsive throughout. The tool's
     // lines are taken as they are read, on background threads: to the log
@@ -2308,8 +2318,7 @@ public partial class RunRemux : Window
     // none goes to the plain log file.
     private static bool IsProgressLine(string display) =>
         display.StartsWith("frame=",    StringComparison.OrdinalIgnoreCase) ||
-        display.StartsWith("Progress:", StringComparison.OrdinalIgnoreCase) ||
-        display.EndsWith("%");
+        display.StartsWith("Progress:", StringComparison.OrdinalIgnoreCase);
 
     // Adds a status message, such as "--- Processing ---", to the output.
     private void AppendLog(string message) => _output.Add(message);

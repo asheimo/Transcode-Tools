@@ -1,6 +1,6 @@
 # Transcode Tools — User Guide
 
-Welcome! This is the user guide for **Transcode Tools**, a Windows GUI for ripping your own discs and for remuxing and transcoding MKV video files. It wraps MakeMKV, `mkvmerge`, `ffmpeg`, `ffprobe`, and `robocopy` behind a single interface focused on shrinking your media library without sacrificing quality you'd actually notice.
+Welcome! This is the user guide for **Transcode Tools**, a Windows GUI for ripping your own discs and for remuxing and transcoding MKV video files. It wraps MakeMKV, `mkvmerge`, `ffmpeg` and `ffprobe` behind a single interface focused on shrinking your media library without sacrificing quality you'd actually notice.
 
 If you're brand new, start with the **Quick Start**. If you've used the app for a while and want to dig into something specific, jump straight to the relevant section below.
 

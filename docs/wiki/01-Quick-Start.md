@@ -4,7 +4,7 @@ Goal: get you from "I just downloaded this" to your first finished file in about
 
 ## 1.1 Welcome & Overview
 
-Transcode Tools is a Windows GUI that drives a handful of media command-line tools (MakeMKV, `mkvmerge`, `ffmpeg`, `ffprobe`, `robocopy`) so you don't have to. It's built for people who rip their own movies and TV shows and want to clean them up for a media server like Plex without memorizing a dozen ffmpeg flags.
+Transcode Tools is a Windows GUI that drives a handful of media command-line tools (MakeMKV, `mkvmerge`, `ffmpeg`, `ffprobe`) so you don't have to. It's built for people who rip their own movies and TV shows and want to clean them up for a media server like Plex without memorizing a dozen ffmpeg flags.
 
 There are three modes you'll switch between:
 

@@ -32,6 +32,8 @@ The box on the left lists your optical drives. Put a disc in and click **Backup*
 
 - The backup needs free space of 1¼ times the size of the disc. If there isn't enough, the app says so before it starts.
 - With more than one drive you can back up several discs at once.
+- To take a disc out at any other time, right-click its drive and choose **Eject**.
+- For a stack of discs, [Preferences](06f-Preferences-Rip#automatic-backup-and-eject) can start each backup when you put a disc in and eject it when it's done.
 - Windows can go to sleep during a long backup. See [Before a long job](01-Quick-Start#before-a-long-job).
 - A failed backup turns the row red, and its button becomes **Log**.
 - If the app closes during a backup, it [offers to start it over](08-Logging-and-Troubleshooting#the-app-closed-before-a-job-finished) the next time you start it.

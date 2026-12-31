@@ -309,7 +309,26 @@ public class TranscodeVideoTrack : ObservableBase
         }
     }
 
-    private bool IsH264 => OutputFormat.Equals("h.264", StringComparison.OrdinalIgnoreCase);
+    public const string HevcFormat = "hevc (default)";
+    public const string H264Format = "h.264";
+    public const string DoViFormat = "copy (DoVi)";
+
+    // Copying is never a choice: a file is Dolby Vision or it isn't
+    // (Andy, 2026-12-30).
+    public IReadOnlyList<string> OutputFormatOptions =>
+        HasDoVi ? [DoViFormat] : [HevcFormat, H264Format];
+
+    // Why the output format can't be chosen, or "" when it can. Shown as the
+    // dropdown's tooltip and the question mark's beside it.
+    public string OutputFormatNote =>
+        HasDoVi ? "Dolby Vision video is copied.\nTranscoding it would lose the Dolby Vision data."
+        : AppSettings.Instance.AlwaysConvertToHevc
+            ? "Always Convert to HEVC is on, so every file is transcoded to HEVC.\nTo choose H.264, turn it off in Preferences, on the Encode tab."
+            : "";
+
+    public bool CanChooseOutputFormat => OutputFormatNote.Length == 0;
+
+    private bool IsH264 => OutputFormat == H264Format;
 
     // The output's bit depth, "8-bit" or "10-bit". Choosing an output format
     // sets it to that format's default (Andy, 2026-12-29).
@@ -326,7 +345,7 @@ public class TranscodeVideoTrack : ObservableBase
     // HEVC is 10-bit. H.264 is 8-bit, since few players take it in 10-bit,
     // unless the source is HDR.
     public string DefaultBitDepth(string outputFormat) =>
-        outputFormat.Equals("h.264", StringComparison.OrdinalIgnoreCase) && !IsHdr ? EightBit : TenBit;
+        outputFormat == H264Format && !IsHdr ? EightBit : TenBit;
 
     // Not for HDR, which stays 10-bit, Dolby Vision, which is copied, or
     // H.264 on Intel, whose encoder takes 8-bit only.

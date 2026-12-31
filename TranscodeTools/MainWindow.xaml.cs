@@ -31,8 +31,6 @@ public partial class MainWindow : Window
     // DataGridViewComboBoxColumn.Items collection in the Designer.
     public static readonly IReadOnlyList<string> VideoResolutionOptions =
         ["Keep", "480p", "720p", "1080p", "2160p"];
-    public static readonly IReadOnlyList<string> VideoOutputFormatOptions =
-        ["hevc (default)", "h.264"];
     public static readonly IReadOnlyList<string> VideoFrameRateOptions =
         ["Keep", "30000/1001", "24000/1001"];
     public static readonly IReadOnlyList<string> AudioFormatOptions =
@@ -200,16 +198,9 @@ public partial class MainWindow : Window
         var btnRemux = new[] { PlayBtn, OpenInSubtitleEditBtn, OpenFolderBtn };
         if (SaveTranscodeBtn == null) return;
 
-        SaveRemuxBtn.Visibility            = _isTranscodeMode ? Visibility.Collapsed : Visibility.Visible;
-        SaveTranscodeBtn.Visibility        = _isTranscodeMode ? Visibility.Visible   : Visibility.Collapsed;
-        ViewRemuxCommandBtn.Visibility     = _isTranscodeMode ? Visibility.Collapsed : Visibility.Visible;
-        ViewTranscodeCommandBtn.Visibility = _isTranscodeMode ? Visibility.Visible   : Visibility.Collapsed;
-        RunMenuItem.Header                 = _isTranscodeMode ? "Run Transcode"       : "Run Remux";
-
-        // Remux View Command is only valid when a settings file exists.
-        // Reset to disabled on mode switch — it will be re-enabled when a
-        // leaf with a green background is selected.
-        ViewRemuxCommandBtn.IsEnabled = false;
+        SaveRemuxBtn.Visibility     = _isTranscodeMode ? Visibility.Collapsed : Visibility.Visible;
+        SaveTranscodeBtn.Visibility = _isTranscodeMode ? Visibility.Visible   : Visibility.Collapsed;
+        RunMenuItem.Header          = _isTranscodeMode ? "Run Transcode"       : "Run Remux";
 
         foreach (var btn in btnRemux)
             if (btn != null)
@@ -1325,9 +1316,6 @@ public partial class MainWindow : Window
         // between them leaves the tables, and any choices not saved yet, as they are.
         if (TitleOf(e.NewValue) is not { } leaf || TitleOf(e.OldValue) == leaf) return;
 
-        // Remux View Command is only offered when the file has saved settings.
-        ViewRemuxCommandBtn.IsEnabled = leaf.HasSettings;
-
         var fullPath = Path.Combine(_inputDirectory, _selectedMovieFolder, leaf.SourceFiles[0]);
         ShowSelectedFileBar(Path.GetFileNameWithoutExtension(leaf.FileName));
 
@@ -1403,13 +1391,7 @@ public partial class MainWindow : Window
             if (SelectedTitle is { } leaf)
                 LoadSettingsForFile(leaf);
 
-            // ── Auto-select single audio track ────────────────────────
-            // If there is exactly one audio track and no settings were loaded
-            // (i.e. the track is still unselected), select it automatically.
-            // We only do this for a single track — more than one requires the
-            // user to make an explicit choice to avoid unintended selections.
-            if (RemuxAudioTracks.Count == 1 && !RemuxAudioTracks[0].IsSelected)
-                RemuxAudioTracks[0].IsSelected = true;
+            SelectOnlyAudio(RemuxAudioTracks);
 
             // Set initial drag state based on how many tracks are selected.
             // The PropertyChanged wires above keep this current as the user
@@ -1430,6 +1412,13 @@ public partial class MainWindow : Window
                 "FFprobe Error",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    // Ticks a Remux file's audio track when it has just one. With more, the
+    // choice is the user's, so none is ticked for them.
+    private static void SelectOnlyAudio(IReadOnlyList<RemuxAudioTrack> audio)
+    {
+        if (audio.Count == 1 && !audio[0].IsSelected) audio[0].IsSelected = true;
     }
 
     // ── Load saved settings for a file ───────────────────────────────
@@ -2507,8 +2496,8 @@ public partial class MainWindow : Window
 
     // ── Right-click Delete Settings File (file leaf context menu) ────
     // Deletes the settings record for the current mode (Remux or Transcode).
-    // Prompts for confirmation first. Clears the green leaf background and
-    // disables View Command after a successful delete.
+    // Prompts for confirmation first. Clears the green leaf background
+    // after a successful delete.
     private void DeleteSettingsFile_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem menuItem) return;
@@ -2548,9 +2537,6 @@ public partial class MainWindow : Window
             // Clear the green (or red) highlight — no settings any more.
             leaf.HasSettings = false;
             MarkSettingsProblem(leaf, null);
-            // Disable View Command — no settings file to view.
-            if (!_isTranscodeMode)
-                ViewRemuxCommandBtn.IsEnabled = false;
         }
         catch (Exception ex)
         {
@@ -2841,10 +2827,6 @@ public partial class MainWindow : Window
                 video.SettingsWarning = "";
             RefreshVideoNotes();
         }
-        else
-        {
-            ViewRemuxCommandBtn.IsEnabled = true;
-        }
     }
 
     // Why the on-screen choices can't be saved or run, or null.
@@ -2863,10 +2845,10 @@ public partial class MainWindow : Window
     }
 
     // ── View Command ──────────────────────────────────────────────────
-    // Shows the command built from the on-screen choices, as saving them
-    // and running would give (the Output Directory box stands in for the
-    // run's Output). When the file has saved settings and the on-screen
-    // choices differ from them, an amber warning says so.
+    // Shows the command for the saved settings, for the choices on screen,
+    // or both when they differ (Andy, 2026-12-30). The saved one is built
+    // as a run builds it: from a fresh probe with the record applied. The
+    // Output Directory box stands in for the run's Output.
     private async void ViewCommand_Click(object sender, RoutedEventArgs e)
     {
         if (SelectedTitle is not { } leaf) return;
@@ -2881,157 +2863,109 @@ public partial class MainWindow : Window
         var inputFiles = leaf.SourceFiles
             .Select(name => Path.Combine(_inputDirectory, _selectedMovieFolder, name)).ToList();
         var outputFile = Path.Combine(OutputDirectoryBox.Text, _selectedMovieFolder, leaf.FileName);
+        var button     = (Button)sender;
 
-        string command;
+        string? note;
+        List<CommandView> views;
+        button.IsEnabled = false;   // a second click would open a second window
         try
         {
-            command = _isTranscodeMode
-                ? CommandBuilder.BuildTranscodeCommand(
-                    outputFile, inputFiles[0], TranscodeVideoTracks, TranscodeAudioTracks, TranscodeSubtitleTracks)
-                : CommandBuilder.BuildRemuxCommand(
-                    outputFile, inputFiles, RemuxAudioTracks, RemuxSubtitleTracks,
-                    leaf.IsSplit
-                        ? await SplitTitles.SplitOptionAsync(inputFiles[0], leaf.NewFiles.Select(row => row.ToPart()).ToList())
-                        : await JoinCuts.SplitOptionAsync(JoinInputs(leaf)));
+            var probe     = await FfprobeService.ProbeFileAsync(inputFiles[0]);
+            var cutsSplit = _isTranscodeMode ? ""
+                : leaf.IsSplit ? await SplitTitles.SplitOptionAsync(inputFiles[0], leaf.NewFiles.Select(row => row.ToPart()).ToList())
+                : await JoinCuts.SplitOptionAsync(JoinInputs(leaf));
+
+            // Another file was selected meanwhile: the tables are no longer this one's.
+            if (SelectedTitle != leaf) return;
+
+            (note, views) = _isTranscodeMode
+                ? TranscodeCommands(leaf, outputFile, inputFiles[0], probe)
+                : RemuxCommands(leaf, outputFile, inputFiles, probe, cutsSplit);
         }
         catch (Exception ex)
         {
-            // CommandBuilder's own checks, or a failed probe of the cuts
-            // (FfprobeService reports that as a plain Exception).
+            // CommandBuilder's own checks, a record that can't be read, or a
+            // failed probe (FfprobeService reports that as a plain Exception).
             MessageBox.Show(ex.Message, "View Command",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+        finally
+        {
+            button.IsEnabled = true;
+        }
 
-        ShowCommandPreview(command, leaf.FileName, ChoicesDifferFromSaved(leaf));
+        if (views.Count == 0)
+            MessageDialog.Show(this, note ?? "", "View Command", DialogIcon.Information);
+        else
+            CommandPreview.Show(this, leaf.FileName, note, views);
     }
 
-    // True when the file has saved settings and the on-screen choices
-    // differ from them. The GPU vendor and quality flags are left out: they
-    // aren't chosen on screen (the line under the video table reports flags that differ
-    // from Preferences). A record that can't be read counts as differing.
-    private bool ChoicesDifferFromSaved(FileLeafNode leaf)
+    // Both commands use the file's saved quality flags, so only what was
+    // changed on screen differs. With none saved, they come from Preferences.
+    private (string? Note, List<CommandView> Views) TranscodeCommands(
+        FileLeafNode leaf, string outputFile, string inputFile, FfprobeService.ProbeResult probe)
     {
-        var path = FileSettings.PathFor(_inputDirectory, _isTranscodeMode, _selectedMovieFolder, leaf.FileName);
-        try
-        {
-            if (_isTranscodeMode)
-            {
-                if (FileSettings.Read<TranscodeSettings>(path) is not { } saved) return false;
-                var video   = TranscodeVideoTracks.FirstOrDefault();
-                var current = FileSettings.FromTranscode(video, TranscodeAudioTracks, TranscodeSubtitleTracks);
-                if (saved.BitDepth.Length == 0 && video != null)
-                    saved.BitDepth = video.DefaultBitDepth(saved.OutputFormat);
-                current.GpuVendor    = saved.GpuVendor;
-                current.QualityFlags = saved.QualityFlags;
-                return !FileSettings.SameChoices(current, saved);
-            }
+        var record  = UsableRecord<TranscodeSettings>(leaf);
+        var current = CommandBuilder.BuildTranscodeCommand(
+            outputFile, inputFile, TranscodeVideoTracks, TranscodeAudioTracks, TranscodeSubtitleTracks,
+            qualityFlags: record?.QualityFlags);
+        if (record == null) return (ProblemNote(leaf), [new CommandView(current, IsSaved: false)]);
 
-            return FileSettings.Read<RemuxSettings>(path) is { } savedRemux &&
-                   !FileSettings.SameChoices(FileSettings.FromRemux(RemuxAudioTracks, RemuxSubtitleTracks), savedRemux);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return true;
-        }
+        var video     = new ObservableCollection<TranscodeVideoTrack>(probe.TranscodeVideo);
+        var audio     = new ObservableCollection<TranscodeAudioTrack>(probe.TranscodeAudio);
+        var subtitles = new ObservableCollection<TranscodeSubtitleTrack>(probe.TranscodeSubtitle);
+        FileSettings.ApplyTranscode(record, video.FirstOrDefault(), audio, subtitles);
+
+        return (null, SavedAndCurrent(CommandBuilder.BuildTranscodeCommand(
+            outputFile, inputFile, video, audio, subtitles, qualityFlags: record.QualityFlags), current));
     }
 
-    // Opens a small owned window showing the full command string in a
-    // selectable, word-wrapped TextBox with a Copy button.
-    // showStaleWarning: true when the displayed command was read from a settings
-    // file that differs from the current UI state — prompts the user to re-save.
-    private void ShowCommandPreview(string command, string fileName, bool showStaleWarning = false)
+    // A file with nothing saved and nothing changed on screen has no Remux
+    // command: a run copies it. A joined or split title does have one, which
+    // keeps every track.
+    private (string? Note, List<CommandView> Views) RemuxCommands(
+        FileLeafNode leaf, string outputFile, List<string> inputFiles, FfprobeService.ProbeResult probe, string cutsSplit)
     {
-        // ── Window shell ──────────────────────────────────────────────
-        var win = new Window
+        var record    = UsableRecord<RemuxSettings>(leaf);
+        var audio     = new ObservableCollection<RemuxAudioTrack>(probe.RemuxAudio);
+        var subtitles = new ObservableCollection<RemuxSubtitleTrack>(probe.RemuxSubtitle);
+
+        if (record == null && !leaf.HasSettings)
         {
-            Title           = $"Command — {fileName}",
-            Width           = 800,
-            Height          = showStaleWarning ? 340 : 300,
-            MinWidth        = 400,
-            MinHeight       = 160,
-            Owner           = this,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background      = (System.Windows.Media.Brush)
-                                  FindResource("WindowBg"),
-            ResizeMode      = ResizeMode.CanResizeWithGrip,
-            ShowInTaskbar   = false
-        };
-
-        // ── Layout ────────────────────────────────────────────────────
-        var grid = new Grid { Margin = new Thickness(12) };
-
-        var rowIdx = 0;
-
-        // Warning row (only added when needed)
-        if (showStaleWarning)
-        {
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(8) });
-
-            var warning = new TextBlock
-            {
-                Text         = "⚠ The current selections differ from the saved settings file. " +
-                               "This command shows the current selections. " +
-                               "Save the settings to update them.",
-                TextWrapping = TextWrapping.Wrap,
-                Foreground   = new System.Windows.Media.SolidColorBrush(
-                                   System.Windows.Media.Color.FromRgb(0xFF, 0xC1, 0x07)),
-                FontSize     = 12,
-                Padding      = new Thickness(4, 2, 4, 2)
-            };
-            Grid.SetRow(warning, rowIdx++);
-            grid.Children.Add(warning);
-            rowIdx++; // skip spacer row
+            SelectOnlyAudio(audio);
+            if (FileSettings.SameChoices(FileSettings.FromRemux(audio, subtitles),
+                                         FileSettings.FromRemux(RemuxAudioTracks, RemuxSubtitleTracks)))
+                return leaf.IsJoined || leaf.IsSplit
+                    ? ("No saved settings. A run keeps every track.",
+                       [new CommandView(CommandBuilder.BuildKeepAllCommand(outputFile, inputFiles, cutsSplit), IsSaved: false)])
+                    : ("No saved settings. A run copies this file as it is.", []);
         }
 
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(8) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var current = CommandBuilder.BuildRemuxCommand(
+            outputFile, inputFiles, RemuxAudioTracks, RemuxSubtitleTracks, cutsSplit);
+        if (record == null) return (ProblemNote(leaf), [new CommandView(current, IsSaved: false)]);
 
-        // ── Command TextBox ───────────────────────────────────────────
-        var textBox = new TextBox
-        {
-            Text              = command,
-            IsReadOnly        = true,
-            TextWrapping      = TextWrapping.Wrap,
-            VerticalScrollBarVisibility   = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            FontFamily        = new System.Windows.Media.FontFamily("Consolas"),
-            FontSize          = 12,
-            Foreground        = (System.Windows.Media.Brush)FindResource("ForegroundColor"),
-            Background        = (System.Windows.Media.Brush)FindResource("SurfaceBg"),
-            BorderBrush       = (System.Windows.Media.Brush)FindResource("BorderColor"),
-            BorderThickness   = new Thickness(1),
-            Padding           = new Thickness(8),
-            IsReadOnlyCaretVisible = true
-        };
-        Grid.SetRow(textBox, rowIdx++);
-        rowIdx++; // skip spacer row
-
-        // ── Copy button ───────────────────────────────────────────────
-        var copyBtn = new Button
-        {
-            Content             = "Copy to Clipboard",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Style               = (Style)FindResource("AccentButton")
-        };
-        copyBtn.Click += (_, _) =>
-        {
-            Clipboard.SetText(command);
-            copyBtn.Content = "Copied!";
-        };
-        Grid.SetRow(copyBtn, rowIdx);
-
-        grid.Children.Add(textBox);
-        grid.Children.Add(copyBtn);
-        win.Content = grid;
-
-        // Select all text immediately so the user can Ctrl+C without clicking
-        win.Loaded += (_, _) => textBox.SelectAll();
-
-        win.ShowDialog();
+        FileSettings.ApplyRemux(record, audio, subtitles);
+        return (null, SavedAndCurrent(CommandBuilder.BuildRemuxCommand(
+            outputFile, inputFiles, audio, subtitles, cutsSplit), current));
     }
+
+    // The file's record, or null when it has none or a run would refuse it
+    // (a red file).
+    private T? UsableRecord<T>(FileLeafNode leaf) where T : class =>
+        leaf.HasSettingsProblem
+            ? null
+            : FileSettings.Read<T>(FileSettings.PathFor(
+                _inputDirectory, _isTranscodeMode, _selectedMovieFolder, leaf.FileName));
+
+    private static string? ProblemNote(FileLeafNode leaf) =>
+        leaf.HasSettingsProblem ? $"The saved settings can't be used. {leaf.SettingsProblem}" : null;
+
+    private static List<CommandView> SavedAndCurrent(string saved, string current) =>
+        saved == current
+            ? [new CommandView(saved, IsSaved: true)]
+            : [new CommandView(saved, IsSaved: true), new CommandView(current, IsSaved: false)];
 
     // Returns the full path to the currently selected file in the TreeView,
     // or null if nothing is selected.
@@ -3049,13 +2983,17 @@ public partial class MainWindow : Window
     // Internal: ToolPaths opens it when a mode's tools are missing.
     internal void OpenPreferences()
     {
-        var vendor = AppSettings.Instance.GpuVendor;
-        var prefs  = new UserPreferences { Owner = this };
+        var vendor     = AppSettings.Instance.GpuVendor;
+        var alwaysHevc = AppSettings.Instance.AlwaysConvertToHevc;
+        var prefs      = new UserPreferences { Owner = this };
         prefs.ShowDialog();
 
         // The presets, bit depths and burning offered, and which saved
-        // settings can run, go by the GPU vendor.
-        if (_isTranscodeMode && _selectedMovieFolder.Length > 0 && AppSettings.Instance.GpuVendor != vendor)
+        // settings can run, go by the GPU vendor; the output format's lock
+        // goes by Always Convert to HEVC.
+        var changed = AppSettings.Instance.GpuVendor != vendor ||
+                      AppSettings.Instance.AlwaysConvertToHevc != alwaysHevc;
+        if (_isTranscodeMode && _selectedMovieFolder.Length > 0 && changed)
             RelistFiles(SelectedTitle?.FileName ?? "");
 
         UpdateSubtitleEditButton();
@@ -3128,6 +3066,22 @@ public partial class MainWindow : Window
     private void About_Click(object sender, RoutedEventArgs e) => AboutDialog.Show(this);
 
     private void Preferences_Click(object sender, RoutedEventArgs e) => OpenPreferences();
+
+    // Off the File menu while Manage Files is tabled (Andy, 2026-12-30).
+    // The Play window closes first: it may be holding a file that is about
+    // to be deleted. The folder list is read again when files have gone.
+    private async void ManageFiles_Click(object sender, RoutedEventArgs e)
+    {
+        await PlayWindow.CloseOpenAsync();
+        var window = new ManageFiles(this, RipContent);
+        window.ShowDialog();
+
+        if (!window.FoldersChanged || _inputDirectory.Length == 0) return;
+        LoadMovieFolders(_inputDirectory);
+        FileTree.Items.Clear();
+        ClearTrackTables();
+        HideSelectedFileBar();
+    }
 
     // Window menu (Rip mode): one Show Output item per disc with output,
     // listed afresh each time the menu opens (group M).

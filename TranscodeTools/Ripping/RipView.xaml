@@ -28,7 +28,8 @@
 
      A drive row's button reads Backup, Cancel, Eject or Log by the
      row's backup state; the row fills green with the backup's
-     progress and turns red when it fails. A job row turns red when
+     progress and turns red when it fails. Its right-click menu ejects
+     the drive unless a backup is running or it is a mounted ISO. A job row turns red when
      its job fails; its text keeps the theme colour.
      ============================================================ -->
 <UserControl x:Class="TranscodeTools.RipView"
@@ -55,6 +56,13 @@
             <MenuItem Header="Cancel"
                       IsEnabled="{Binding IsRunning}"
                       Click="CancelJob_Click"/>
+        </ContextMenu>
+
+        <!-- Right-click menu on a drive row, one per row as above. -->
+        <ContextMenu x:Key="DriveRowMenu" x:Shared="False">
+            <MenuItem Header="Eject"
+                      IsEnabled="{Binding CanEject}"
+                      Click="EjectMenu_Click"/>
         </ContextMenu>
 
         <!-- Title rows: the theme's DataGridRow style, the row's note as its
@@ -117,6 +125,7 @@
              outranks; a plain setter would be hidden by hover. -->
         <Style x:Key="DriveRowStyle" TargetType="ListViewItem"
                BasedOn="{StaticResource {x:Type ListViewItem}}">
+            <Setter Property="ContextMenu" Value="{StaticResource DriveRowMenu}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding HasRowBrush}" Value="True">
                     <Setter Property="Background" Value="{Binding RowBrush}"/>

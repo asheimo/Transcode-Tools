@@ -67,14 +67,13 @@ public sealed class AppSettings
     public string MakeMKV_Path         { get; set; } = "";
 
     // ── Default/options strings ──────────────────────────────────────
-    // These match the original My.Settings defaults exactly.
+    // Matches the original My.Settings default exactly.
     public string MKVMerge_Options        { get; set; } = "--no-buttons --no-attachments";
-    public string RoboCopy_Defaults       { get; set; } = "/is /njs /ndl /nc /ns";
 
     // ── Transcode behaviour ──────────────────────────────────────────
-    // When true, files without a settings file in Transcode mode are
-    // automatically built from defaults and run. When false, they are
-    // copied as they are (RunRemux.ProcessFileAsync).
+    // When true, every Transcode file is HEVC and its Output Format is
+    // locked. When false, the format chosen for the file is used
+    // (Andy, 2026-12-30). TranscodeVideoTrack.CanChooseOutputFormat.
     public bool AlwaysConvertToHevc { get; set; } = true;
 
     // ── GPU vendor selection ─────────────────────────────────────────
@@ -210,6 +209,9 @@ public sealed class AppSettings
     public List<string> RecentRipBackupFolders { get; set; } = new();
     public int RecentFolderHistorySize      { get; set; } = 6;
 
+    // The folder each tab of Manage Files looks in, by its stage's name.
+    public Dictionary<string, string> ManageFolders { get; set; } = new();
+
     // ── Rip mode window ──────────────────────────────────────────────
     // Rip mode remembers its window size; Remux and Transcode always open
     // at the size set in MainWindow.xaml. The default is taller than those
@@ -217,6 +219,12 @@ public sealed class AppSettings
     // MainWindow shrinks it to fit the screen it is shown on.
     public double RipWindowWidth  { get; set; } = 1000;
     public double RipWindowHeight { get; set; } = 1150;
+
+    // With AutoBackup, a disc put in while Rip mode is showing is backed up
+    // by itself (RipView). With EjectAfterBackup, a disc is ejected when its
+    // backup completes. Set on the Rip tab of Preferences.
+    public bool AutoBackup       { get; set; } = false;
+    public bool EjectAfterBackup { get; set; } = false;
 
     // The Plex extras types left out of the naming list's Type dropdown,
     // by suffix ("trailer"). Main title is always offered. Set on the Rip

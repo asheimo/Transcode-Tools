@@ -67,11 +67,6 @@
             <sys:String>1080p</sys:String>
             <sys:String>2160p</sys:String>
         </x:Array>
-        <x:Array x:Key="VideoOutputFormatOptions" Type="{x:Type sys:String}">
-            <sys:String>hevc (default)</sys:String>
-            <sys:String>h.264</sys:String>
-            <sys:String>copy (DoVi)</sys:String>
-        </x:Array>
         <x:Array x:Key="VideoBitDepthOptions" Type="{x:Type sys:String}">
             <sys:String>8-bit</sys:String>
             <sys:String>10-bit</sys:String>
@@ -195,18 +190,10 @@
                             Click="OpenFolderInExplorer_Click"/>
                 </StackPanel>
 
-                <!-- Right-aligned save button -->
+                <!-- Right-aligned command and save buttons -->
                 <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
-                    <Button x:Name="ViewRemuxCommandBtn"
-                            Content="View Command"
+                    <Button Content="View Command"
                             Style="{StaticResource FlatButton}"
-                            IsEnabled="False"
-                            Margin="0,0,8,0"
-                            Click="ViewCommand_Click"/>
-                    <Button x:Name="ViewTranscodeCommandBtn"
-                            Content="View Command"
-                            Style="{StaticResource FlatButton}"
-                            Visibility="Collapsed"
                             Margin="0,0,8,0"
                             Click="ViewCommand_Click"/>
                     <Button x:Name="SaveRemuxBtn"
@@ -747,15 +734,38 @@
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
                                     <!-- Output Format: hevc uses hevc_nvenc; h.264 uses h264_nvenc;
-                                         copy (DoVi) is set automatically when a Dolby Vision RPU is detected and
-                                         cannot be changed — re-encoding would destroy the DoVi metadata. -->
-                                    <GridViewColumn Header="Output Format" Width="140">
+                                         copy (DoVi) is set, and offered, only when a Dolby Vision RPU is detected, and
+                                         cannot be changed — re-encoding would destroy the DoVi metadata.
+                                         Always Convert to HEVC locks it on hevc. When locked, the question mark says why. -->
+                                    <GridViewColumn Header="Output Format" Width="162">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
-                                                <ComboBox SelectedItem="{Binding OutputFormat, Mode=TwoWay}"
-                                                          ItemsSource="{StaticResource VideoOutputFormatOptions}"
-                                                          IsEnabled="{Binding HasDoVi, Converter={StaticResource InverseBoolConverter}}"
-                                                          Width="130"/>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ComboBox ItemsSource="{Binding OutputFormatOptions}"
+                                                              SelectedItem="{Binding OutputFormat, Mode=TwoWay}"
+                                                              IsEnabled="{Binding CanChooseOutputFormat}"
+                                                              ToolTip="{Binding OutputFormatNote}"
+                                                              ToolTipService.ShowOnDisabled="True"
+                                                              ToolTipService.IsEnabled="{Binding CanChooseOutputFormat, Converter={StaticResource InverseBoolConverter}}"
+                                                              Width="130"/>
+                                                    <Border x:Name="FormatNoteMark"
+                                                            Width="15" Height="15" CornerRadius="7.5" Margin="4,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Background="Transparent" BorderThickness="1"
+                                                            BorderBrush="{DynamicResource AccentColor}"
+                                                            ToolTip="{Binding OutputFormatNote}"
+                                                            ToolTipService.InitialShowDelay="100"
+                                                            ToolTipService.ShowDuration="60000">
+                                                        <TextBlock Text="?" FontSize="10" FontWeight="SemiBold"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource AccentColor}"/>
+                                                    </Border>
+                                                </StackPanel>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding CanChooseOutputFormat}" Value="True">
+                                                        <Setter TargetName="FormatNoteMark" Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>

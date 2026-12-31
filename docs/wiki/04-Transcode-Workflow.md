@@ -74,7 +74,9 @@ The **Output Format** dropdown is your main choice:
 - **HEVC** (H.265) — the default and recommended choice. Smaller files at equivalent quality. Plays on virtually all modern devices.
 - **H.264** — older but more universally compatible. Good fallback for very old hardware. Larger files than HEVC at equivalent quality.
 
-It also includes **copy (DoVi)**, which is set automatically for Dolby Vision sources (more on that below). Don't select it yourself.
+It is greyed out on HEVC while [Always Convert to HEVC](06c-Preferences-Encode) is on, which is the default. Hover over the question mark beside it to see why it's locked. To choose H.264, turn that setting off.
+
+Dolby Vision files show **copy (DoVi)** instead, and it can't be changed (more on that below).
 
 ### Bit depth
 
@@ -247,7 +249,7 @@ When you've got the file the way you want it, click **Save Transcode Settings**.
 1. A `Transcode\` folder is created in the input directory (separate from `Remux\`), with a subfolder for the movie and a settings file holding your choices. The quality flags from Preferences are saved with them.
 2. The file's title in the right pane gets a **green** background.
 
-You don't have to save settings for every file. Files without saved settings get processed using the app's defaults — for transcode that means the default NVENC/QSV preset and quality flags, all audio and subtitle tracks copied through, no burn-ins. With [Always Convert to HEVC](06c-Preferences-Encode) unchecked, they are copied as they are instead.
+You don't have to save settings for every file. Files without saved settings get processed using the app's defaults — for transcode that means the default NVENC/QSV preset and quality flags, all audio and subtitle tracks copied through, no burn-ins.
 
 ### Visual indicators worth knowing about
 
@@ -255,7 +257,6 @@ A few things to spot when something doesn't match expectations:
 
 - **Green file titles** — file has saved settings.
 - **Red file titles** — the saved settings can't be used, for example because they were saved for the other GPU vendor. Point at the file to see why, then save them again.
-- **Amber warning** in the View Command window — current UI selections differ from the saved settings file. Shows up when you load a file that already has saved settings, then change something without re-saving.
 - **Preset field turns amber** — the saved file's preset differs from your current default in [User Preferences](06-User-Preferences). Useful for catching old settings files made before you changed your defaults.
 - **Warning under the video table** — the file was saved for the other GPU vendor, or its quality flags differ from the ones in Preferences. The warning says which. Save the file again to take the current ones. Same idea: spotting drift between old saved settings and current defaults. It shows only when something differs. DoVi files are exempt (they always copy, so quality flags don't apply).
 
@@ -263,7 +264,12 @@ These mostly come into play when you re-open old work, not when you're saving fr
 
 ### View Command
 
-The **View Command** button, next to Save, shows the ffmpeg command. It's always built from the choices on the screen. Useful for double-checking before running, or for debugging when output is unexpected.
+The **View Command** button, next to Save, shows the ffmpeg command. Useful for double-checking before running, or for debugging when output is unexpected.
+
+- **Saved settings** — what a run will use, with the quality flags saved with the file.
+- **Current settings - Not Saved** — what's on the screen. A run won't use it until you save.
+
+If you've changed something since saving, you see both, with the differences highlighted. If the saved settings can't be used (a red file), it says why.
 
 If something is missing (no output directory, no audio tracks selected), View Command tells you.
 

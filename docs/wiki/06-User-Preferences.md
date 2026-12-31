@@ -9,8 +9,8 @@ To open Preferences: **File → Preferences**.
 The Preferences window is organized into six tabs:
 
 - **[Tool Paths](06a-Preferences-Tool-Paths)** — Where the external tools (MakeMKV, mkvmerge, ffprobe, ffmpeg, Subtitle Edit) live on your system.
-- **[Rip](06f-Preferences-Rip)** — Extras types, TMDB and TheTVDB keys, shows whose discs span seasons, and how many discs rip at once.
-- **[Remux](06b-Preferences-Remux)** — Extra options for mkvmerge and robocopy.
+- **[Rip](06f-Preferences-Rip)** — Automatic backup and eject, extras types, TMDB and TheTVDB keys, shows whose discs span seasons, and how many discs rip at once.
+- **[Remux](06b-Preferences-Remux)** — Extra options for mkvmerge.
 - **[Encode](06c-Preferences-Encode)** — GPU vendor selection (NVIDIA vs Intel) and per-vendor quality settings. The one most worth tuning if you care about output quality.
 - **[File Management](06d-Preferences-File-Management)** — File-name corrections, the list of words written exactly as shown, and whether finished files are moved.
 - **[Logging](06e-Preferences-Logging)** — Master logging toggle, verbose options for each mode, and the size of the folder history.

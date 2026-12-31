@@ -125,10 +125,12 @@ The bit rate a converted audio track starts with when you add one with **+** in 
 
 ## Always Convert to HEVC
 
-What Transcode does with files that have no saved settings. Default **on**.
+Default **on**.
 
-- **On** — they are transcoded with the defaults on this tab: HEVC video, with all audio and subtitles copied.
-- **Off** — they are copied to the output as they are. Only files you saved settings for are transcoded.
+- **On** — every file is transcoded to HEVC, and **Output Format** is locked in Transcode. A file you saved as H.264 comes out as HEVC too, but keeps its H.264 choice for when you turn this off.
+- **Off** — you choose HEVC or H.264 for each file. It starts on HEVC.
+
+Dolby Vision video is copied either way.
 
 ## What's Next
 

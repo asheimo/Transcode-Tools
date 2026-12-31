@@ -269,13 +269,11 @@ public static class CommandBuilder
         // ── Dolby Vision: copy-only path ──────────────────────────────
         // DoVi RPU data cannot survive NVENC re-encoding — the encoder
         // discards it entirely. The only way to preserve Dolby Vision is
-        // to stream-copy the video track. We detect this via the
-        // OutputFormat value set by FfprobeService when DoVi is found.
+        // to stream-copy the video track.
         //
         // The copy path skips hwaccel/nvenc entirely and emits
         // a much simpler command: ffmpeg -i input -c:v copy + audio/subs.
-        var isDoVi = video != null &&
-            video.OutputFormat.Equals("copy (DoVi)", StringComparison.OrdinalIgnoreCase);
+        var isDoVi = video is { HasDoVi: true };
 
         // Build the loglevel/stats flags once — used in both paths below.
         // Verbose mode: the user-selected log level (output goes to the log
@@ -317,8 +315,7 @@ public static class CommandBuilder
 
         // ── Determine encode codec ────────────────────────────────────
         // User's OutputFormat choice drives this — same logic for both vendors.
-        var useHevc     = video == null ||
-            !video.OutputFormat.Equals("h.264", StringComparison.OrdinalIgnoreCase);
+        var useHevc     = video?.OutputFormat != TranscodeVideoTrack.H264Format;
 
         var encodeCodec = useIntel
             ? (useHevc ? "hevc_qsv" : "h264_qsv")

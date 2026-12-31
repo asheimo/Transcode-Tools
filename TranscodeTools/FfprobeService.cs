@@ -367,7 +367,7 @@ public static class FfprobeService
 
         // OutputFormat — locked to "copy (DoVi)" when DoVi is present;
         // otherwise default to hevc_nvenc.
-        var outputFormat = hasDoVi ? "copy (DoVi)" : "hevc (default)";
+        var outputFormat = hasDoVi ? TranscodeVideoTrack.DoViFormat : TranscodeVideoTrack.HevcFormat;
 
         return new TranscodeVideoTrack
         {
